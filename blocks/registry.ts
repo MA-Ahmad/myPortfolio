@@ -55,6 +55,22 @@ export const BLOCK_CATEGORIES: BlockCategory[] = [
 
 export const BLOCKS: BlockMeta[] = [
   {
+    name: 'pixel-progress',
+    title: 'Pixel progress',
+    description: 'A loading bar made of pixels: coloured cells fill in a drifting dither behind a white-hot leading edge, with sections under it that fill in turn. Pick a look and a pixel size.',
+    category: 'interactive',
+    createdAt: '2026-11-30',
+    files: ['pixel-progress.tsx', 'progress-bar.tsx', 'pixel-bar.ts', 'pixel-progress.module.css'],
+    iframeHeight: 560,
+    dependencies: ['lucide-react'],
+    // The block draws its own dark stage in either color mode, so one card serves both.
+    images: {
+      card: '/blocks/pixel-progress/card.webp',
+      og: '/blocks/pixel-progress/og.png',
+      alt: 'A pixel progress bar at 70%: blue, green and pink segments of dithered square pixels with a white-hot glowing leading edge, and Profile, Projects, Articles and Blocks listed under it with their own percentages.'
+    }
+  },
+  {
     name: 'friday-deploy',
     title: 'Friday deploy',
     description: 'A deploy key that cracks and blows apart into glass shards when you press it. Roll back and it pieces itself together.',

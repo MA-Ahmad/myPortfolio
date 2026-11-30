@@ -9,6 +9,7 @@ export const BLOCK_COMPONENTS: Record<string, ComponentType> = {
   'api-lifecycle': dynamic(() => import('./api-lifecycle/api-lifecycle')),
   'friday-deploy': dynamic(() => import('./friday-deploy/friday-deploy')),
   'chatgpt-postgres': dynamic(() => import('./chatgpt-postgres/chatgpt-postgres')),
+  'pixel-progress': dynamic(() => import('./pixel-progress/pixel-progress')),
   'movie-rack': dynamic(() => import('./movie-rack/movie-rack')),
   'world-globe': dynamic(() => import('./world-globe/world-globe'))
 };
