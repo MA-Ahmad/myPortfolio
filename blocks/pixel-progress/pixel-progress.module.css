@@ -24,13 +24,6 @@
   gap: 10px;
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-}
-
 /* A segmented control: a tray with the picked option raised in it. */
 .group {
   display: flex;
@@ -43,8 +36,7 @@
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
 }
 
-.option,
-.replay {
+.option {
   height: 28px;
   padding: 0 10px;
   border: 0;
@@ -61,8 +53,7 @@
   transition-timing-function: ease-out;
 }
 
-.option:focus-visible,
-.replay:focus-visible {
+.option:focus-visible {
   outline: 2px solid rgb(255 255 255 / 0.6);
   outline-offset: 1px;
 }
@@ -73,34 +64,9 @@
   color: #fff;
 }
 
-.replay {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.05);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
-}
-
-.replay svg {
-  width: 14px;
-  height: 14px;
-}
-
-.replay:active {
-  transform: scale(0.97);
-}
-
 @media (hover: hover) {
-  .option:hover,
-  .replay:hover {
+  .option:hover {
     color: #fff;
-  }
-
-  .replay:hover {
-    background: rgb(255 255 255 / 0.09);
   }
 }
 

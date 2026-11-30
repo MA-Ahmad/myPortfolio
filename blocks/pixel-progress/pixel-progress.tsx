@@ -6,7 +6,6 @@ import {
   BlocksIcon,
   BriefcaseBusinessIcon,
   NewspaperIcon,
-  RotateCcwIcon,
   UserRoundIcon
 } from 'lucide-react';
 import { BLUES, GREENS, PIXELS, SECTIONED, STRANDS, type BarStyle } from './pixel-bar';
@@ -21,9 +20,9 @@ const LOOKS: { name: string; style: BarStyle }[] = [
   { name: 'Pixels', style: PIXELS }
 ];
 
-/** Pixel sizes to pick from, px. The bar keeps about the same height at each. */
-const SIZES = [3, 4, 5, 6];
-const BAR_HEIGHT = 64;
+/** Pixel size (grid pitch) and rows of cells: a bar 64px tall. */
+const PIXEL = 4;
+const ROWS = 17;
 
 const SECTIONS: Section[] = [
   { name: 'Profile', share: 0.22, icon: <UserRoundIcon /> },
@@ -51,12 +50,10 @@ const REST_MS = 2200;
 /**
  * A progress bar made of pixels: colourful segments of cells fill from the left in an ordered
  * dither of drifting noise, the leading edge burns white-hot with a bloom and cools once the bar
- * is full, and the sections under it fill in turn. Pick a look and a pixel size; it loads again
- * on its own.
+ * is full, and the sections under it fill in turn. Pick a look; it loads again on its own.
  */
 export default function PixelProgress() {
   const [look, setLook] = useState(0);
-  const [pixel, setPixel] = useState(4);
   // Each run remounts the bar, so it starts empty.
   const [run, setRun] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -81,8 +78,6 @@ export default function PixelProgress() {
     return () => clearTimeout(timer);
   }, [done]);
 
-  const rows = Math.round(BAR_HEIGHT / pixel) + 1;
-
   return (
     <section className={styles.root}>
       <div className={styles.panel}>
@@ -90,8 +85,8 @@ export default function PixelProgress() {
           key={run}
           progress={progress}
           look={LOOKS[look].style}
-          pixel={pixel}
-          rows={rows}
+          pixel={PIXEL}
+          rows={ROWS}
           label={done ? 'Loaded' : 'Loading portfolio'}
           sections={SECTIONS}
           onDone={() => setDone(true)}
@@ -111,26 +106,6 @@ export default function PixelProgress() {
                 {name}
               </button>
             ))}
-          </div>
-          <div className={styles.row}>
-            <div className={styles.group} role="radiogroup" aria-label="Pixel size">
-              {SIZES.map((size) => (
-                <button
-                  key={size}
-                  type="button"
-                  role="radio"
-                  aria-checked={pixel === size}
-                  className={styles.option}
-                  onClick={() => restart(() => setPixel(size))}
-                >
-                  {size}px
-                </button>
-              ))}
-            </div>
-            <button type="button" className={styles.replay} onClick={() => restart()}>
-              <RotateCcwIcon aria-hidden />
-              Replay
-            </button>
           </div>
         </div>
       </div>
