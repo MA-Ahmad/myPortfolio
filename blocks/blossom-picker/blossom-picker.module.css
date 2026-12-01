@@ -1,0 +1,440 @@
+/* blossom-picker.module.css: the BlossomPicker (picker.tsx): overlapping petals on a dark glass disc, round the hue
+   wheel, and a curved shade bar beside it. Petals sit at --x, --y from the centre and bloom out one after another
+   (--i), folding back on closing. Their hover motion is on springs in BlossomPicker; the rest is here. */
+.picker {
+  --bp-size: 138px;
+  --bp-blank: #f4f1ea;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  width: var(--bp-size);
+  height: var(--bp-size);
+  min-width: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 50%;
+  isolation: isolate;
+  background: radial-gradient(circle at 50% 36%, rgba(54, 52, 50, 0.8), rgba(14, 13, 12, 0.9) 74%);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6);
+  backdrop-filter: blur(22px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 28px 64px -20px rgba(0, 0, 0, 0.62),
+    0 6px 16px -6px rgba(0, 0, 0, 0.4);
+  transform-origin: var(--bp-origin, 50% 50%);
+  transition:
+    opacity 180ms ease-out,
+    scale 280ms var(--ease-out);
+}
+.picker:focus-visible {
+  outline: none;
+}
+/* the rim: a thin ring in the outer petals' colours, and a soft halo of the same just outside it */
+.picker::before,
+.picker::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  background: var(--bp-rim);
+  /* (closest-side: 100% is the disc's edge; a plain circle measures to the box's corner and drew the ring under the petals) */
+  -webkit-mask: radial-gradient(
+    circle closest-side,
+    transparent calc(100% - 3.5px),
+    #000 calc(100% - 3px),
+    #000 calc(100% - 1px),
+    transparent calc(100% - 0.5px)
+  );
+  mask: radial-gradient(
+    circle closest-side,
+    transparent calc(100% - 3.5px),
+    #000 calc(100% - 3px),
+    #000 calc(100% - 1px),
+    transparent calc(100% - 0.5px)
+  );
+  pointer-events: none;
+  transition: opacity 240ms ease-out 80ms;
+}
+.picker::after {
+  inset: -3px;
+  filter: blur(9px);
+  opacity: 0.75;
+}
+.picker[data-starting-style],
+.picker[data-ending-style] {
+  opacity: 0;
+  scale: 0.72;
+}
+.picker[data-starting-style]::before,
+.picker[data-starting-style]::after {
+  opacity: 0;
+}
+.picker[data-ending-style] {
+  transition-duration: 170ms;
+  transition-timing-function: ease-in;
+}
+
+.petals {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+/* each petal: its button stays where it rests (the hit area, and the bloom and press), and its face, inside it, is
+   what moves and grows on hover (the picker springs it to layout.ts's place). (Keep any 44px touch hit-area rule
+   off these buttons: the petals overlap, so a widened hit area would hand a tap to the neighbour lying over it.) */
+.petal {
+  --d: 30px;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--d);
+  height: var(--d);
+  aspect-ratio: auto;
+  margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  cursor: pointer;
+  translate: var(--x) var(--y);
+  scale: 1;
+  /* stacking: the centre over the inner ring, the inner ring over the outer one; within a ring, the fan order, and the
+     picked petal over it (+100). Hovering never changes it: a petal under another stays under it as it grows, one over
+     another stays over it, and it shows more only as it grows outward. */
+  z-index: calc(var(--ring-z) + var(--z));
+  transition:
+    translate 320ms cubic-bezier(0.34, 1.32, 0.64, 1) calc(var(--i) * 16ms),
+    scale 160ms var(--ease-out),
+    opacity 180ms ease-out calc(var(--i) * 16ms);
+  -webkit-tap-highlight-color: transparent;
+}
+.petal[data-ring='outer'] {
+  --ring-z: 100;
+}
+.petal[data-ring='inner'] {
+  --d: 28px;
+  --ring-z: 400;
+}
+.petal[data-ring='centre'] {
+  --ring-z: 700;
+}
+.face {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 46%),
+    var(--bp-petal);
+  /* a hairline and a soft shade where it lies over its neighbour, so the overlaps read without gaps */
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.12),
+    0 1px 5px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  will-change: transform;
+  /* (the hovered petal's ring fades as it settles back: as slowly as it shrinks) */
+  transition: box-shadow 900ms cubic-bezier(0.25, 0.6, 0.35, 1);
+}
+.petal[data-ring='centre'] .face {
+  /* the centre picks the ink (the default) but shows white, as a blank */
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 46%),
+    var(--bp-blank);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.4);
+}
+/* the hovered petal: a white ring (round the part of it that shows), on at once */
+.petal[data-hovered] .face {
+  transition-duration: 70ms;
+  box-shadow:
+    0 0 0 1.25px #fff,
+    inset 0 -4px 8px rgba(0, 0, 0, 0.1),
+    0 6px 16px -4px rgba(0, 0, 0, 0.55);
+}
+.petal:active {
+  scale: 0.96;
+  transition-delay: 0ms;
+}
+/* the glow round the disc: at rest the rim's own colours (.picker::after); with a petal hovered, a halo of its colour
+   in dithered pixels (glow.tsx), fading in beside it and following the pointer */
+.glow {
+  position: absolute;
+  inset: -26px;
+  z-index: -1;
+  width: calc(100% + 52px);
+  height: calc(100% + 52px);
+  pointer-events: none;
+}
+.picker[data-hovering]::after {
+  opacity: 0.35;
+}
+
+/* the colour picked (or the one its shade comes from) carries a white ring */
+.petal[data-current] {
+  z-index: calc(var(--ring-z) + 100);
+}
+.petal[data-current] .face {
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.95),
+    0 0 0 2.75px rgba(0, 0, 0, 0.3),
+    0 6px 16px -4px rgba(0, 0, 0, 0.5);
+}
+.petal:focus-visible {
+  z-index: calc(var(--ring-z) + 150);
+}
+.petal:focus-visible .face {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 5px rgba(255, 255, 255, 0.35);
+}
+.picker[data-starting-style] .petal {
+  translate: 0 0;
+  scale: 0.35;
+  opacity: 0;
+}
+.picker[data-ending-style] .petal {
+  translate: 0 0;
+  scale: 0.4;
+  opacity: 0;
+  transition:
+    translate 170ms ease-in,
+    scale 170ms ease-in,
+    opacity 150ms ease-in;
+}
+
+/* the shade bar: hidden until a colour is picked, then it slides out from the disc */
+.shades {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  translate: -10px 0;
+  transition:
+    opacity 180ms ease-out,
+    translate 260ms var(--ease-out);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.shades[data-shown] {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
+}
+.picker[data-ending-style] .shades {
+  opacity: 0;
+  transition-duration: 120ms;
+}
+.arc {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.arc path {
+  fill: none;
+  stroke-linecap: round;
+}
+.arcEdge {
+  stroke: rgba(14, 13, 12, 0.85);
+  stroke-width: 13px;
+}
+.arcFill {
+  stroke-width: 10px;
+}
+.slider {
+  position: absolute;
+  touch-action: none;
+  cursor: pointer;
+}
+/* picker.tsx draws the thumb on the arc (--bp-thumb-x, --bp-thumb-y, --bp-thumb-color) */
+.thumb {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bp-thumb-color);
+  box-shadow:
+    0 0 0 3px #fff,
+    0 3px 10px rgba(0, 0, 0, 0.45);
+  translate: calc(var(--bp-thumb-x) - 50%) calc(var(--bp-thumb-y) - 50%);
+  outline: none;
+  transition: scale 160ms var(--ease-out);
+  cursor: grab;
+}
+/* its hit area: 32px with a mouse, 44px on touch */
+.thumb::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+@media (pointer: coarse) {
+  .thumb::after {
+    inset: -12px;
+  }
+}
+.slider[data-dragging] .thumb {
+  scale: 1.12;
+  cursor: grabbing;
+}
+.thumb:focus-visible {
+  box-shadow:
+    0 0 0 3px #fff,
+    0 0 0 6px rgba(255, 255, 255, 0.35),
+    0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picker,
+  .picker::before,
+  .picker::after,
+  .petal,
+  .face,
+  .shades,
+  .thumb,
+  .glow {
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
+  .picker[data-starting-style],
+  .picker[data-ending-style] {
+    scale: 1;
+  }
+  .picker[data-starting-style] .petal,
+  .picker[data-ending-style] .petal {
+    translate: var(--x) var(--y);
+    scale: 1;
+  }
+}
+/* the popover (popover.tsx): fixed over the page, the disc blooming out of the trigger */
+.popover {
+  position: fixed;
+  z-index: 1000;
+  width: var(--bp-size, 138px);
+  height: var(--bp-size, 138px);
+}
+
+/* ---- the block's own stage (blossom-picker.tsx): a warm paper ground in either color mode, the inline picker and
+   the paint button side by side, stacked on narrow screens */
+.stage {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 40px 16px;
+  background: #e5e0d6;
+  color: #1d1c1a;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.demo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 24px 56px;
+}
+.example {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  margin: 0;
+}
+/* the shade bar reaches ~64px past the disc's right edge, the glow 26px all round; the left padding matches the right
+   so the disc stays centred over its caption */
+.inline {
+  padding: 30px 90px;
+}
+.readout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 14px;
+}
+.chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.name {
+  font-weight: 500;
+}
+.hint {
+  color: #6b665d;
+}
+.hex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #6b665d;
+}
+/* the popover opens above the button, so the button sits low, level with the inline disc's bottom */
+.toolbar {
+  display: inline-flex;
+  margin-top: 150px;
+  padding: 5px;
+  border-radius: 22px;
+  background: #f0ece5;
+  box-shadow:
+    0 0 0 0.5px rgba(29, 28, 26, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 14px 34px -16px rgba(29, 28, 26, 0.5),
+    0 2px 6px -2px rgba(29, 28, 26, 0.14);
+}
+.tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #1d1c1a;
+  color: #fff;
+  cursor: pointer;
+  transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.tool:active {
+  scale: 0.96;
+}
+.tool:focus-visible {
+  outline: 2px solid #1d1c1a;
+  outline-offset: 2px;
+}
+.dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #f0ece5;
+}
+/* stacked on a phone, the inline picker above leaves the popover room enough */
+@media (max-width: 600px) {
+  .toolbar {
+    margin-top: 24px;
+  }
+}

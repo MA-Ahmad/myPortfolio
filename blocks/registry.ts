@@ -55,6 +55,31 @@ export const BLOCK_CATEGORIES: BlockCategory[] = [
 
 export const BLOCKS: BlockMeta[] = [
   {
+    name: 'blossom-picker',
+    title: 'Blossom picker',
+    description: 'A colour picker shaped like a flower: hover swells a petal while its neighbours give way on springs, and picking one slides out a curved bar of its shades.',
+    category: 'interactive',
+    createdAt: '2026-12-01',
+    files: [
+      'blossom-picker.tsx',
+      'picker.tsx',
+      'popover.tsx',
+      'layout.ts',
+      'color.ts',
+      'glow.tsx',
+      'pixel-field.ts',
+      'blossom-picker.module.css'
+    ],
+    iframeHeight: 560,
+    dependencies: ['framer-motion'],
+    // The block draws its own paper stage in either color mode, so one card serves both.
+    images: {
+      card: '/blocks/blossom-picker/card.webp',
+      og: '/blocks/blossom-picker/og.png',
+      alt: 'The blossom picker: rainbow petals overlapping on a dark glass disc, the sky-blue petal swollen with a dotted blue glow beside it, and a curved purple shade bar beside the picked grape petal.'
+    }
+  },
+  {
     name: 'pixel-progress',
     title: 'Pixel progress',
     description: 'A loading bar made of glowing pixels.',
