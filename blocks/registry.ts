@@ -72,7 +72,7 @@ export const BLOCKS: BlockMeta[] = [
     ],
     iframeHeight: 560,
     dependencies: ['framer-motion'],
-    // The block draws its own paper stage in either color mode, so one card serves both.
+    // The block draws its own dark stage in either color mode, so one card serves both.
     images: {
       card: '/blocks/blossom-picker/card.webp',
       og: '/blocks/blossom-picker/og.png',
