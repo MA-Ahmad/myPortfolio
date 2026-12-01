@@ -76,7 +76,7 @@ export const BLOCKS: BlockMeta[] = [
     images: {
       card: '/blocks/blossom-picker/card.webp',
       og: '/blocks/blossom-picker/og.png',
-      alt: 'The blossom picker: rainbow petals overlapping on a dark glass disc, the sky-blue petal swollen with a dotted blue glow beside it, and a curved purple shade bar beside the picked grape petal.'
+      alt: 'The blossom picker: rainbow petals overlapping on a white glass disc, the sky-blue petal swollen with a dotted blue glow beside it, and a curved purple shade bar beside the picked grape petal.'
     }
   },
   {

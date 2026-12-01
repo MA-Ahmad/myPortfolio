@@ -7,7 +7,7 @@ import { BlossomPopover } from './popover';
 import styles from './blossom-picker.module.css';
 
 /**
- * A colour picker shaped like a flower: 19 overlapping petals on a dark glass disc. Hover swells a
+ * A colour picker shaped like a flower: 19 overlapping petals on a white glass disc. Hover swells a
  * petal outward while its neighbours give way on springs, and a dotted glow lights up in its colour;
  * picking one slides out a curved bar of seven shades. It opens from a paint button, open to start.
  */

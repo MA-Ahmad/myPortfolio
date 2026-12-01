@@ -1,6 +1,6 @@
 'use client';
 
-// BlossomPicker: colours as a blossom of overlapping petals on a dark glass disc, with a curved shade bar that slides
+// BlossomPicker: colours as a blossom of overlapping petals on a white glass disc, with a curved shade bar that slides
 // out beside it once a colour is picked.
 //
 // - Twelve full colours on the outer ring, six soft tints on the inner ring, and a white centre (it picks the ink,
