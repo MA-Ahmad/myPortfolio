@@ -329,8 +329,8 @@
   height: var(--bp-size, 138px);
 }
 
-/* ---- the block's own stage (blossom-picker.tsx): a warm paper ground in either color mode, the inline picker and
-   the paint button side by side, stacked on narrow screens */
+/* ---- the block's own stage (blossom-picker.tsx): a warm paper ground in either color mode, and the paint button
+   with the picker open above it */
 .stage {
   display: grid;
   place-items: center;
@@ -345,24 +345,12 @@
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
-.demo {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 24px 56px;
-}
 .example {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 18px;
   margin: 0;
-}
-/* the shade bar reaches ~64px past the disc's right edge, the glow 26px all round; the left padding matches the right
-   so the disc stays centred over its caption */
-.inline {
-  padding: 30px 90px;
 }
 .readout {
   display: flex;
@@ -380,19 +368,16 @@
 .name {
   font-weight: 500;
 }
-.hint {
-  color: #6b665d;
-}
 .hex {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: #6b665d;
 }
-/* the popover opens above the button, so the button sits low, level with the inline disc's bottom */
+/* the popover opens above the button (138px disc, 16px gap, 26px of glow): room for it, so the two sit centred */
 .toolbar {
   display: inline-flex;
-  margin-top: 150px;
+  margin-top: 180px;
   padding: 5px;
   border-radius: 22px;
   background: #f0ece5;
@@ -431,10 +416,4 @@
   height: 9px;
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px #f0ece5;
-}
-/* stacked on a phone, the inline picker above leaves the popover room enough */
-@media (max-width: 600px) {
-  .toolbar {
-    margin-top: 24px;
-  }
 }
