@@ -53,7 +53,8 @@ export default function EmberIntroBlock() {
   };
 
   return (
-    <div ref={stage} className="relative h-[640px] overflow-hidden bg-[#0b0b0d] text-[#fafafa]">
+    // fills its window: 640 px in the block viewer, the whole screen in a new tab
+    <div ref={stage} className="relative h-svh min-h-[480px] overflow-hidden bg-[#0b0b0d] text-[#fafafa]">
       {/* the page the intro opens onto */}
       <div className="mx-auto flex h-full max-w-3xl flex-col justify-center gap-10 px-6">
         <div className="flex items-end gap-5">
@@ -61,7 +62,7 @@ export default function EmberIntroBlock() {
             <img src={AVATAR} alt="" className="size-full object-cover" />
           </div>
           <div className="min-w-0 pb-1">
-            <h1 data-ember-name className="w-max text-[1.75rem] leading-none font-medium tracking-tight">
+            <h1 data-ember-name className="w-max text-2xl leading-none font-medium tracking-tight sm:text-[1.75rem]">
               {NAME}
             </h1>
             <p className="mt-3 font-mono text-sm text-white/60">{LINE}</p>
