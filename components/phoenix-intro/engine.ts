@@ -1,19 +1,21 @@
 import { GLOW } from './glow-data';
 import { createGLRenderer, GlRenderer } from './gl';
+import { PALETTES, PaletteName } from './palettes';
 
 /*
- * Phoenix intro. Every value here is measured from the reference recording
+ * Phoenix intro. Timing and shapes are measured from a reference recording
  * (2270x1618, the avatar 198 px wide at 1131,711):
- * - the page dims and blurs, an orange glow pours in from the edges (GLOW, the
- *   grid in grid-data.ts),
+ * - the page dims and blurs, a glow pours in from the edges (GLOW, the grid in
+ *   grid-data.ts),
  * - the bird is the recording's own fire, lifted off its background as heat
  *   (scripts/phoenix-extract.py) and played back from /phoenix/fire.*, drawn
- *   through the same heat ramp as the glow and placed by the avatar,
- * - the avatar and title fade and sharpen in, then blur out (K).
+ *   through the palette's heat ramp together with the glow, placed by the avatar,
+ * - the avatar and title fade and sharpen in (K), then either blur out like the
+ *   reference ("fade") or fly into the page's own avatar and name ("handoff").
  */
 
-export const DURATION = 5250;
-const OUTRO_START = 3650;
+/** Where the reference starts its outro. */
+const REF_OUTRO = 3650;
 
 /** The fire video: frame 0 is t = 400 ms, 30 fps, 99 frames. */
 const FIRE_T0 = 400;
@@ -26,6 +28,11 @@ const REF_CX = 1131;
 const REF_CY = 711;
 /** Wingspan at its widest, in recording px; kept on screen on narrow viewports. */
 const REF_SPAN = 1800;
+
+/** Outro starts: the reference's, or as the wings reach the corners. */
+const OUTRO = { full: REF_OUTRO, short: 2700 };
+const FADE_MS = 1600;
+const HANDOFF_MS = 900;
 
 type Keys = [number, number][];
 
@@ -142,20 +149,27 @@ const CSS = `
   font-weight:100 900;font-stretch:62% 125%;font-display:block}
 .phx{position:fixed;inset:0;z-index:2147483000;pointer-events:auto;touch-action:none;
   overscroll-behavior:contain;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;contain:strict}
-.phx-backdrop{position:absolute;inset:0;background:rgba(8,1,0,.8);
+.phx-backdrop{position:absolute;inset:0;background:var(--phx-backdrop);
   -webkit-backdrop-filter:blur(14px) saturate(.6);backdrop-filter:blur(14px) saturate(.6);opacity:0;will-change:opacity}
-.phx-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.phx-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;will-change:opacity}
 .phx-video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .phx-center{position:absolute;left:0;top:0;width:var(--phx-L);display:flex;flex-direction:column;align-items:center;
   transform:translate(calc(var(--phx-cx) - 50%),calc(var(--phx-cy) - var(--phx-L) / 2))}
 .phx-avatar{width:var(--phx-L);height:var(--phx-L);flex:none;border-radius:22.5%;object-fit:cover;display:block;opacity:0;
   box-shadow:0 calc(var(--phx-L)*.05) calc(var(--phx-L)*.22) rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.08);
-  will-change:opacity,filter;-webkit-user-drag:none;pointer-events:none}
+  transform-origin:0 0;will-change:opacity,filter,transform;-webkit-user-drag:none;pointer-events:none}
+.phx-circle .phx-avatar{border-radius:50%}
 .phx-title{margin:calc(var(--phx-L)*.3) 0 0;font-family:"PhxArchivo",system-ui,sans-serif;
-  font-variation-settings:"wdth" 125;font-stretch:125%;font-weight:900;text-transform:uppercase;color:#fff;
+  font-variation-settings:"wdth" 125;font-stretch:125%;font-weight:900;text-transform:uppercase;color:var(--phx-text);
   font-size:calc(var(--phx-L)*.255);line-height:.86;letter-spacing:-.005em;text-align:center;white-space:nowrap;
   opacity:0;will-change:opacity,filter,transform;text-shadow:0 1px calc(var(--phx-L)*.08) rgba(40,4,0,.35)}
 .phx-title span{display:block}
+.phx-hero .phx-title{font-family:var(--font-inter),system-ui,sans-serif;font-variation-settings:normal;font-stretch:normal;
+  font-weight:500;text-transform:none;letter-spacing:-.025em;line-height:1;font-size:calc(var(--phx-L)*.2);
+  margin-top:calc(var(--phx-L)*.26);text-shadow:none;transform-origin:0 0}
+.phx-sub{display:block;margin-top:calc(var(--phx-L)*.1);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-weight:400;letter-spacing:0;font-size:calc(var(--phx-L)*.1);color:var(--phx-sub)}
+.phx-title .phx-name{display:block;width:max-content;margin:0 auto}
 `;
 
 function injectStyle() {
@@ -166,11 +180,32 @@ function injectStyle() {
   document.head.appendChild(s);
 }
 
+/** Hides the page's own avatar and name while the intro's fly into their place. */
+const HIDE_ATTR = 'data-phoenix-handoff';
+const HIDE_STYLE_ID = 'phx-hide-style';
+function injectHideStyle() {
+  if (document.getElementById(HIDE_STYLE_ID)) return;
+  const s = document.createElement('style');
+  s.id = HIDE_STYLE_ID;
+  s.textContent = `html[${HIDE_ATTR}] [data-phoenix-avatar],html[${HIDE_ATTR}] [data-phoenix-name]{visibility:hidden}`;
+  document.head.appendChild(s);
+}
+
+export type PhoenixText =
+  | { kind: 'welcome'; lines: string[] }
+  | { kind: 'hero'; name: string; sub?: string };
+
 export type PhoenixOptions = {
   /** avatar image */
   src: string;
   alt?: string;
-  lines?: string[];
+  text?: PhoenixText;
+  palette?: PaletteName;
+  ending?: 'fade' | 'handoff';
+  length?: 'full' | 'short';
+  shape?: 'squircle' | 'circle';
+  /** handoff: the page's avatar and name to fly into (found by data attribute if omitted) */
+  targets?: { avatar?: HTMLElement | null; name?: HTMLElement | null };
   /** start paused (use seek) */
   paused?: boolean;
   startAt?: number;
@@ -185,13 +220,39 @@ export type PhoenixIntro = {
   duration: number;
 };
 
+const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+/** Move the reference's outro keys (from 3.6 s on) by d ms. */
+const shiftOutro = (keys: Keys, d: number): Keys => keys.map(([t, v]) => [t >= 3600 ? t + d : t, v]);
+
 export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): PhoenixIntro {
   injectStyle();
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const palette = PALETTES[opts.palette ?? 'ember'];
+  const ending = opts.ending ?? 'fade';
+  const length = opts.length ?? 'full';
+  const text: PhoenixText = opts.text ?? { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] };
+  const outro = OUTRO[length];
+  const duration = outro + (ending === 'handoff' ? HANDOFF_MS : FADE_MS);
+  const d = outro - REF_OUTRO;
+  const keys = {
+    backdrop: shiftOutro(K.backdrop, d),
+    avatarOpacity: shiftOutro(K.avatarOpacity, d),
+    avatarBlur: shiftOutro(K.avatarBlur, d),
+    titleOpacity: shiftOutro(K.titleOpacity, d),
+    titleBlur: shiftOutro(K.titleBlur, d),
+    titleScale: K.titleScale,
+    shadow: K.shadow
+  };
 
   const root = document.createElement('div');
   root.className = 'phx';
+  if ((opts.shape ?? 'squircle') === 'circle') root.classList.add('phx-circle');
+  if (text.kind === 'hero') root.classList.add('phx-hero');
   root.setAttribute('aria-hidden', 'true');
+  root.style.setProperty('--phx-backdrop', palette.backdrop);
+  root.style.setProperty('--phx-text', palette.text);
+  root.style.setProperty('--phx-sub', palette.subText);
   const backdrop = document.createElement('div');
   backdrop.className = 'phx-backdrop';
   const canvas = document.createElement('canvas');
@@ -205,10 +266,25 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   img.src = opts.src;
   const title = document.createElement('div');
   title.className = 'phx-title';
-  for (const l of opts.lines ?? ['Welcome to', 'my portfolio']) {
-    const s = document.createElement('span');
-    s.textContent = l;
-    title.appendChild(s);
+  let nameEl: HTMLElement | null = null;
+  let subEl: HTMLElement | null = null;
+  if (text.kind === 'hero') {
+    nameEl = document.createElement('span');
+    nameEl.className = 'phx-name';
+    nameEl.textContent = text.name;
+    title.appendChild(nameEl);
+    if (text.sub) {
+      subEl = document.createElement('span');
+      subEl.className = 'phx-sub';
+      subEl.textContent = text.sub;
+      title.appendChild(subEl);
+    }
+  } else {
+    for (const l of text.lines) {
+      const sp = document.createElement('span');
+      sp.textContent = l;
+      title.appendChild(sp);
+    }
   }
   center.append(img, title);
 
@@ -223,16 +299,24 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     ['/phoenix/fire.webm', 'video/webm; codecs="vp9"'],
     ['/phoenix/fire.mp4', 'video/mp4']
   ]) {
-    const s = document.createElement('source');
-    s.src = src;
-    s.type = type;
-    video.appendChild(s);
+    const so = document.createElement('source');
+    so.src = src;
+    so.type = type;
+    video.appendChild(so);
   }
 
   const glr: GlRenderer | null = createGLRenderer(canvas);
+  glr?.setRamp(palette.ramp);
   root.append(backdrop, canvas, center, video);
   root.dataset.renderer = glr ? 'webgl' : 'none';
   host.appendChild(root);
+
+  const targets = {
+    avatar: opts.targets?.avatar ?? document.querySelector<HTMLElement>('[data-phoenix-avatar]'),
+    name: opts.targets?.name ?? document.querySelector<HTMLElement>('[data-phoenix-name]')
+  };
+  const canHandoff = ending === 'handoff' && !!targets.avatar;
+  if (canHandoff) injectHideStyle();
 
   let W = 0;
   let H = 0;
@@ -284,15 +368,36 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     fireReady = true;
   }
 
-  const last = new Map<string, string>();
+  const last = new Map<HTMLElement, Map<string, string>>();
   function set(el: HTMLElement, prop: string, v: string) {
-    const key = el.className + prop;
-    if (last.get(key) === v) return;
-    last.set(key, v);
+    let m = last.get(el);
+    if (!m) last.set(el, (m = new Map()));
+    if (m.get(prop) === v) return;
+    m.set(prop, v);
     (el.style as unknown as Record<string, string>)[prop] = v;
   }
 
+  /** The intro's avatar and name, laid out (untransformed) in the viewport. */
+  function from(el: HTMLElement) {
+    const prev = el.style.transform;
+    el.style.transform = 'none';
+    const r = el.getBoundingClientRect();
+    el.style.transform = prev;
+    return r;
+  }
+
+  let handoffOn = false;
+  function setHandoff(on: boolean) {
+    if (on === handoffOn) return;
+    handoffOn = on;
+    if (on) document.documentElement.setAttribute(HIDE_ATTR, '');
+    else document.documentElement.removeAttribute(HIDE_ATTR);
+  }
+
   function render(t: number) {
+    // the outro: the overlay's own light dies away
+    const outroP = clamp((t - outro) / (ending === 'handoff' ? HANDOFF_MS * 0.8 : 1200), 0, 1);
+    const glowFade = ending === 'fade' && length === 'full' ? 1 : 1 - smooth(outroP);
     if (glr) {
       syncFire(t);
       const fireOn = !reduced && fireReady && t >= FIRE_T0 && t < FIRE_END;
@@ -308,23 +413,59 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
         ph: reduced ? 1.2 : g[11],
         gridF: reduced ? 2700 / 80 : t / 80,
         gain: (reduced ? Math.min(1, g[1] / 120) : 1) * 1.22,
-        shadow: reduced ? 0 : kf(K.shadow, t) * 0.85,
+        shadow: reduced ? 0 : kf(keys.shadow, t) * 0.85 * (opts.palette === 'ink' ? 0 : 1),
         cx,
         cy: cy - 110 * s,
         sx: 190 * s,
         sy: 270 * s,
         fireRect: [cx - REF_CX * s, cy - REF_CY * s, REF_W * s, REF_H * s],
-        fireGain
+        fireGain,
+        edge: palette.edge
       });
     }
-    const ab = kf(K.avatarBlur, t) * L;
-    const tb = kf(K.titleBlur, t) * L;
-    set(backdrop, 'opacity', kf(K.backdrop, t).toFixed(3));
-    set(img, 'opacity', kf(K.avatarOpacity, t).toFixed(3));
+    set(canvas, 'opacity', glowFade.toFixed(3));
+
+    const handoff = canHandoff && t >= outro;
+    setHandoff(handoff);
+    if (handoff) {
+      // fly the avatar (and name) into the page's own
+      const p = easeInOut(clamp((t - outro) / HANDOFF_MS, 0, 1));
+      set(backdrop, 'opacity', (1 - smooth(clamp((t - outro - 120) / (HANDOFF_MS - 120), 0, 1))).toFixed(3));
+      set(img, 'opacity', '1');
+      set(img, 'filter', 'none');
+      const a = from(img);
+      const b = targets.avatar!.getBoundingClientRect();
+      const k = 1 + (b.width / a.width - 1) * p;
+      set(img, 'transform', `translate(${((b.left - a.left) * p).toFixed(2)}px,${((b.top - a.top) * p).toFixed(2)}px) scale(${k.toFixed(4)})`);
+      if (opts.shape !== 'circle') set(img, 'borderRadius', `${22.5 + 27.5 * p}%`);
+      set(img, 'boxShadow', p > 0.99 ? 'none' : '');
+      if (nameEl && targets.name) {
+        set(title, 'opacity', '1');
+        set(title, 'filter', 'none');
+        set(title, 'transform', 'none');
+        const na = from(nameEl);
+        const nb = targets.name.getBoundingClientRect();
+        // match the text's glyph box: the page's h1 is one line, leading-none
+        const nk = 1 + (nb.height / na.height - 1) * p;
+        set(nameEl, 'transform', `translate(${((nb.left - na.left) * p).toFixed(2)}px,${((nb.top - na.top) * p).toFixed(2)}px) scale(${nk.toFixed(4)})`);
+        set(nameEl, 'transformOrigin', '0 0');
+        if (subEl) set(subEl, 'opacity', (1 - smooth(clamp(p * 2.2, 0, 1))).toFixed(3));
+      } else {
+        set(title, 'opacity', (1 - smooth(clamp(p * 2, 0, 1))).toFixed(3));
+      }
+      return;
+    }
+    const ab = kf(keys.avatarBlur, t) * L;
+    const tb = kf(keys.titleBlur, t) * L;
+    set(backdrop, 'opacity', kf(keys.backdrop, t).toFixed(3));
+    set(img, 'opacity', kf(keys.avatarOpacity, t).toFixed(3));
     set(img, 'filter', ab > 0.2 ? `blur(${ab.toFixed(1)}px)` : 'none');
-    set(title, 'opacity', kf(K.titleOpacity, t).toFixed(3));
+    set(img, 'transform', 'none');
+    set(title, 'opacity', kf(keys.titleOpacity, t).toFixed(3));
     set(title, 'filter', tb > 0.2 ? `blur(${tb.toFixed(1)}px)` : 'none');
-    set(title, 'transform', `scale(${kf(K.titleScale, t).toFixed(3)})`);
+    set(title, 'transform', `scale(${kf(keys.titleScale, t).toFixed(3)})`);
+    if (nameEl) set(nameEl, 'transform', 'none');
+    if (subEl) set(subEl, 'opacity', '1');
   }
 
   let raf = 0;
@@ -336,7 +477,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     if (dead) return;
     if (!t0) t0 = now - cur;
     cur = now - t0;
-    if (cur >= DURATION) {
+    if (cur >= duration) {
       finish();
       return;
     }
@@ -352,14 +493,14 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   }
 
   function seek(ms: number) {
-    cur = clamp(ms, 0, DURATION - 1);
+    cur = clamp(ms, 0, duration - 1);
     t0 = 0;
     render(cur);
   }
 
   function skip() {
-    if (cur < OUTRO_START) {
-      cur = OUTRO_START;
+    if (cur < outro) {
+      cur = outro;
       t0 = 0;
       if (!playing) render(cur);
     }
@@ -376,6 +517,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     cancelAnimationFrame(raf);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKey);
+    setHandoff(false);
     video.pause();
     video.removeAttribute('src');
     root.remove();
@@ -386,8 +528,13 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     if (!playing) render(cur);
   };
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') skip();
+    if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      skip();
+    }
   };
+  // the page stays put underneath while the intro plays
+  root.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
   // a paused intro shows a frame once the video has it
   video.addEventListener('seeked', () => {
     if (!playing && !dead) render(cur);
@@ -407,11 +554,11 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     });
     const ready = Promise.all([
       img.decode?.().catch(() => {}),
-      document.fonts?.load('900 20px PhxArchivo').catch(() => {}),
+      text.kind === 'welcome' ? document.fonts?.load('900 20px PhxArchivo').catch(() => {}) : null,
       reduced ? null : videoReady
     ]);
-    Promise.race([ready, new Promise((r) => setTimeout(r, 1500))]).then(play);
+    Promise.race([ready, new Promise((r) => setTimeout(r, 1200))]).then(play);
   }
 
-  return { seek, play, skip, destroy, duration: DURATION };
+  return { seek, play, skip, destroy, duration };
 }

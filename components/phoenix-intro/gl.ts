@@ -1,34 +1,6 @@
 import { GRID_B64, GRID_FRAMES, GRID_H, GRID_W } from './grid-data';
 
-/** Heat (0-255) to colour, measured from the reference recording. */
-const RAMP: number[][] = [
-  [0, 0, 0, 0],
-  [5, 26, 0, 0],
-  [15, 38, 3, 0],
-  [25, 53, 10, 3],
-  [35, 71, 16, 4],
-  [45, 92, 21, 6],
-  [55, 112, 25, 10],
-  [65, 133, 30, 9],
-  [75, 154, 35, 11],
-  [85, 174, 39, 12],
-  [95, 193, 45, 12],
-  [105, 207, 53, 14],
-  [115, 219, 62, 16],
-  [125, 230, 72, 18],
-  [135, 239, 82, 20],
-  [145, 248, 95, 20],
-  [155, 253, 105, 24],
-  [165, 252, 122, 33],
-  [175, 251, 138, 42],
-  [185, 249, 153, 51],
-  [195, 247, 170, 63],
-  [205, 249, 184, 87],
-  [215, 246, 200, 130],
-  [225, 247, 212, 168],
-  [240, 245, 238, 225],
-  [255, 253, 252, 250]
-];
+import type { RampStop } from './palettes';
 
 const VS = `attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0); }`;
 
@@ -39,7 +11,7 @@ uniform sampler2D uRamp;
 uniform vec2 uRes; uniform float uProf[9]; uniform float uC2,uPh;
 uniform vec3 uShadow; uniform vec2 uShadowS;
 uniform sampler2D uGrid; uniform float uF0,uF1,uFm,uGain;
-uniform sampler2D uFire; uniform vec4 uFireRect; uniform float uFireGain;
+uniform sampler2D uFire; uniform vec4 uFireRect; uniform float uFireGain; uniform float uEdge;
 float prof(float d){
   float c0=.005,c1=.015,c2=.0275,c3=.045,c4=.0675,c5=.095,c6=.13,c7=.175,c8=.3;
   if(d<c0) return uProf[0];
@@ -79,7 +51,7 @@ void main(){
   float field=mix(f0,f1,uFm)*255.0*uGain;
   // thin bright rim the coarse grid can't hold
   float rim=max(0.0,prof(d)-prof(0.05))*mix(lLR,lTB,wTB);
-  float glow=field+rim;
+  float glow=(field+rim)*uEdge;
   // dark head/body silhouette behind the bird
   vec2 sd=(px-uShadow.xy)/uShadowS;
   glow*=1.0-uShadow.z*0.6*exp(-dot(sd,sd));
@@ -110,12 +82,16 @@ export type GlFrame = {
   /** css px: left, top, width, height of the fire frame */
   fireRect: [number, number, number, number];
   fireGain: number;
+  /** strength of the edge glow (the palette's) */
+  edge: number;
 };
 
 export type GlRenderer = {
   resize(pxW: number, pxH: number): void;
   /** Upload the fire video's current frame. */
   uploadFire(src: TexImageSource): void;
+  /** Heat-to-colour ramp: [heat 0-255, r, g, b] stops. */
+  setRamp(stops: RampStop[]): void;
   draw(f: GlFrame): void;
 };
 
@@ -173,18 +149,21 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
   g.bindBuffer(g.ARRAY_BUFFER, quad);
   g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
 
-  const lut = new Uint8Array(256 * 4);
-  for (let x = 0; x < 256; x++) {
-    let k = 1;
-    while (k < RAMP.length - 1 && RAMP[k][0] < x) k++;
-    const a = RAMP[k - 1];
-    const b = RAMP[k];
-    const u = Math.max(0, Math.min(1, (x - a[0]) / Math.max(1, b[0] - a[0])));
-    for (let c = 0; c < 3; c++) lut[x * 4 + c] = Math.round(a[c + 1] + (b[c + 1] - a[c + 1]) * u);
-    lut[x * 4 + 3] = 255;
-  }
   const rampTex = tex(g);
-  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 256, 1, 0, g.RGBA, g.UNSIGNED_BYTE, lut);
+  function setRamp(stops: RampStop[]) {
+    const lut = new Uint8Array(256 * 4);
+    for (let x = 0; x < 256; x++) {
+      let k = 1;
+      while (k < stops.length - 1 && stops[k][0] < x) k++;
+      const a = stops[k - 1];
+      const b = stops[k];
+      const u = Math.max(0, Math.min(1, (x - a[0]) / Math.max(1, b[0] - a[0])));
+      for (let c = 0; c < 3; c++) lut[x * 4 + c] = Math.round(a[c + 1] + (b[c + 1] - a[c + 1]) * u);
+      lut[x * 4 + 3] = 255;
+    }
+    g.bindTexture(g.TEXTURE_2D, rampTex);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 256, 1, 0, g.RGBA, g.UNSIGNED_BYTE, lut);
+  }
 
   const raw = atob(GRID_B64);
   const cells = new Uint8Array(raw.length);
@@ -212,7 +191,8 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
     fm: U('uFm'),
     gain: U('uGain'),
     fireRect: U('uFireRect'),
-    fireGain: U('uFireGain')
+    fireGain: U('uFireGain'),
+    edge: U('uEdge')
   };
   const aPos = g.getAttribLocation(prog, 'aPos');
   let fw = 1;
@@ -224,6 +204,9 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
       fh = Math.max(1, Math.round(pxH));
       canvas.width = fw;
       canvas.height = fh;
+    },
+    setRamp(stops) {
+      if (!lost) setRamp(stops);
     },
     uploadFire(src) {
       if (lost) return;
@@ -265,6 +248,7 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
       g.uniform2f(u.shadowS, f.sx, f.sy);
       g.uniform4f(u.fireRect, f.fireRect[0], f.fireRect[1], f.fireRect[2], f.fireRect[3]);
       g.uniform1f(u.fireGain, f.fireGain);
+      g.uniform1f(u.edge, f.edge);
       g.bindBuffer(g.ARRAY_BUFFER, quad);
       g.enableVertexAttribArray(aPos);
       g.vertexAttribPointer(aPos, 2, g.FLOAT, false, 0, 0);

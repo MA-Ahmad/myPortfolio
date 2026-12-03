@@ -4,7 +4,8 @@ import Meta from 'components/shared/meta';
 import type { PhoenixIntro } from 'components/phoenix-intro/engine';
 
 /*
- * A sandbox for the phoenix intro: a placeholder page sits behind it so the
+ * A sandbox for the phoenix intro as the reference plays it (the home page
+ * runs the site's own version): a placeholder page sits behind it so the
  * dim, blur and return can be judged. ?t=1200 freezes the intro at 1.2 s, for
  * comparing frames against the reference recording.
  */
@@ -19,7 +20,11 @@ const PhoenixPage = () => {
     const t = typeof q === 'string' && q !== '' ? Number(q) : null;
     intro.current = createPhoenixIntro(document.body, {
       src: '/assets/images/user_icon.png',
-      lines: ['Welcome to', 'my portfolio'],
+      text: { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] },
+      palette: 'ember',
+      ending: 'fade',
+      length: 'full',
+      shape: 'squircle',
       paused: t !== null,
       startAt: t ?? 0
     });

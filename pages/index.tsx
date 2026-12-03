@@ -24,6 +24,8 @@ import {
 const PlayToolbar = dynamic(() => import('components/play/play-toolbar'), { ssr: false });
 // Same for redraw: the agents, rulers and toolbar load on the first press.
 const Redraw = dynamic(() => import('components/redraw/redraw'), { ssr: false });
+// The phoenix intro: its engine and fire video load only when it plays.
+const HomeIntro = dynamic(() => import('components/phoenix-intro/home-intro'), { ssr: false });
 
 type RedrawRun = { id: number; origin?: RedrawOrigin };
 
@@ -66,6 +68,7 @@ const Index: NextPage<HomePageProps> = ({ contributions }) => {
       <PersonJsonLd />
       <Home contributions={contributions} />
       <StudioDock />
+      <HomeIntro />
       {isPlaying(router.query) && <PlayToolbar />}
       {run && (
         <Redraw key={run.id} origin={run.origin} onClose={closeRedraw} onRestart={restartRedraw} />

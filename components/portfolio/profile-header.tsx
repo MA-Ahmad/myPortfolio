@@ -30,7 +30,7 @@ export function ProfileHeader() {
         <RedrawCallout className="hidden sm:block" />
         <div data-web-cut className="screen-line-top mt-auto shrink-0 border-r border-line">
           <div className="mx-0.5 my-[3px] flex outline-none">
-            <div data-spider-avatar data-spider-grab="the avatar" className="relative z-[2] size-[7.5rem] rounded-full min-[24rem]:size-32 sm:size-40">
+            <div data-spider-avatar data-phoenix-avatar data-spider-grab="the avatar" className="relative z-[2] size-[7.5rem] rounded-full min-[24rem]:size-32 sm:size-40">
               <PixelAvatar src={`${PROFILE.avatar}&s=920`} alt={PROFILE.displayName} replayOnPress={false} />
               <div className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-foreground/30 dark:ring-foreground/10" />
             </div>
@@ -41,7 +41,7 @@ export function ProfileHeader() {
       <div className="flex flex-col">
         <div className="z-[1] mt-auto border-t border-line">
           <div className="flex -translate-x-px items-center gap-2 pl-4">
-            <h1 className="-translate-y-px text-[2rem] leading-none font-medium tracking-tight">
+            <h1 data-phoenix-name className="-translate-y-px text-[2rem] leading-none font-medium tracking-tight">
               {PROFILE.displayName}
             </h1>
           </div>
