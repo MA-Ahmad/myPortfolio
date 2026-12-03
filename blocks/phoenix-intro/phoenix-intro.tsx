@@ -16,6 +16,7 @@ const LINE = 'Full Stack Developer.';
 export default function PhoenixIntroBlock() {
   const stage = useRef<HTMLDivElement>(null);
   const intro = useRef<PhoenixIntro | null>(null);
+  const cover = useRef<HTMLDivElement>(null);
   const [palette, setPalette] = useState<Palette>('ember');
 
   const play = useCallback((p: Palette) => {
@@ -28,10 +29,14 @@ export default function PhoenixIntroBlock() {
       length: 'short',
       shape: 'circle',
       text: { kind: 'hero', name: NAME, sub: LINE },
+      // the loader comes first: the page is never seen before it
+      covered: true,
       onDone: () => {
         intro.current = null;
       }
     });
+    // the intro's own backdrop now covers the page; hand over in the same frame
+    if (cover.current) cover.current.style.display = 'none';
   }, []);
 
   useEffect(() => {
@@ -72,6 +77,13 @@ export default function PhoenixIntroBlock() {
           ))}
         </div>
       </div>
+
+      {/* the intro's dimmed backdrop, from the first paint until its script takes over */}
+      <div
+        ref={cover}
+        aria-hidden
+        className="absolute inset-0 z-10 bg-[rgba(8,1,0,.8)] backdrop-blur-[14px] backdrop-saturate-[.6]"
+      />
 
       {/* above the intro, so it can be switched while it plays */}
       <div

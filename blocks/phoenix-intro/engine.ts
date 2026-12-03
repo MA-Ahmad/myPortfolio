@@ -125,6 +125,13 @@ const K: Record<string, Keys> = {
   ]
 };
 
+/** The backdrop for `covered`: dimmed from the start, clearing as the reference's does. */
+const COVERED_BACKDROP: Keys = [
+  [0, 1],
+  [4650, 1],
+  [5250, 0]
+];
+
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
@@ -221,6 +228,8 @@ export type PhoenixOptions = {
   /** start paused (use seek) */
   paused?: boolean;
   startAt?: number;
+  /** open with the page already dimmed (a loader), instead of dimming it in */
+  covered?: boolean;
   onDone?: () => void;
 };
 
@@ -249,7 +258,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   const local = host !== document.body;
   const d = outro - REF_OUTRO;
   const keys = {
-    backdrop: shiftOutro(K.backdrop, d),
+    backdrop: shiftOutro(opts.covered ? COVERED_BACKDROP : K.backdrop, d),
     avatarOpacity: shiftOutro(K.avatarOpacity, d),
     avatarBlur: shiftOutro(K.avatarBlur, d),
     titleOpacity: shiftOutro(K.titleOpacity, d),

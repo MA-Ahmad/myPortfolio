@@ -57,7 +57,7 @@ export const BLOCKS: BlockMeta[] = [
   {
     name: 'phoenix-intro',
     title: 'Phoenix intro',
-    description: 'A loading intro: the page dims, a glow pours in from the edges and a phoenix of fire spreads its wings around the avatar, then the avatar and name fly into their places as the glow sweeps into the corners.',
+    description: 'A loading intro: a phoenix of fire spreads its wings around the avatar, then the avatar and name fly into place.',
     category: 'interactive',
     createdAt: '2026-12-03',
     files: ['phoenix-intro.tsx', 'engine.ts', 'gl.ts', 'palettes.ts', 'glow-data.ts', 'grid-data.ts'],
