@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
  * so it gets its own chunk and a page only downloads the blocks it shows.
  */
 export const BLOCK_COMPONENTS: Record<string, ComponentType> = {
+  'phoenix-intro': dynamic(() => import('./phoenix-intro/phoenix-intro')),
   'blossom-picker': dynamic(() => import('./blossom-picker/blossom-picker')),
   'api-lifecycle': dynamic(() => import('./api-lifecycle/api-lifecycle')),
   'friday-deploy': dynamic(() => import('./friday-deploy/friday-deploy')),

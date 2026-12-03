@@ -1,11 +1,11 @@
 import { ReactElement, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Meta from 'components/shared/meta';
-import type { PhoenixIntro } from 'components/phoenix-intro/engine';
+import type { PhoenixIntro } from 'blocks/phoenix-intro/engine';
 
 /*
- * A sandbox for the phoenix intro as the reference plays it (the home page
- * runs the site's own version): a placeholder page sits behind it so the
+ * A sandbox for the phoenix intro as the reference plays it (the block,
+ * blocks/phoenix-intro, plays the site's own version): a placeholder page sits behind it so the
  * dim, blur and return can be judged. ?t=1200 freezes the intro at 1.2 s, for
  * comparing frames against the reference recording.
  */
@@ -14,7 +14,7 @@ const PhoenixPage = () => {
   const intro = useRef<PhoenixIntro | null>(null);
 
   const start = useCallback(async () => {
-    const { createPhoenixIntro } = await import('components/phoenix-intro/engine');
+    const { createPhoenixIntro } = await import('blocks/phoenix-intro/engine');
     intro.current?.destroy();
     const q = router.query.t;
     const t = typeof q === 'string' && q !== '' ? Number(q) : null;

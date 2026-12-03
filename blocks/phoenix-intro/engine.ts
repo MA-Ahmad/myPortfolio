@@ -8,10 +8,15 @@ import { PALETTES, PaletteName } from './palettes';
  * - the page dims and blurs, a glow pours in from the edges (GLOW, the grid in
  *   grid-data.ts),
  * - the bird is the recording's own fire, lifted off its background as heat
- *   (scripts/phoenix-extract.py) and played back from /phoenix/fire.*, drawn
+ *   (scripts/phoenix-extract.py) and played back from fire.{webm,mp4}, drawn
  *   through the palette's heat ramp together with the glow, placed by the avatar,
  * - the avatar and title fade and sharpen in (K), then either blur out like the
- *   reference ("fade") or fly into the page's own avatar and name ("handoff").
+ *   reference ("fade") or fly into the page's own avatar and name ("handoff"),
+ * - either way the glow leaves as the reference's does: its lobes sweep on round
+ *   the edges and pull back into the corners while the page clears.
+ *
+ * It covers its host: the viewport when that is document.body, else the host's
+ * box (the host should be position: relative).
  */
 
 /** Where the reference starts its outro. */
@@ -31,8 +36,12 @@ const REF_SPAN = 1800;
 
 /** Outro starts: the reference's, or as the wings reach the corners. */
 const OUTRO = { full: REF_OUTRO, short: 2700 };
-const FADE_MS = 1600;
+/** From the outro to the end: the reference's 3.65 s to 5.25 s. */
+const OUTRO_MS = 1600;
+/** The avatar's flight; the page clears after it (backdrop keys). */
 const HANDOFF_MS = 900;
+/** Short: how quickly the glow skips the reference's hold to its outro. */
+const SKIP_MS = 400;
 
 type Keys = [number, number][];
 
@@ -169,6 +178,7 @@ const CSS = `
   margin-top:calc(var(--phx-L)*.26);text-shadow:none;transform-origin:0 0}
 .phx-sub{display:block;margin-top:calc(var(--phx-L)*.1);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   font-weight:400;letter-spacing:0;font-size:calc(var(--phx-L)*.1);color:var(--phx-sub)}
+.phx-local{position:absolute;z-index:10}
 .phx-title .phx-name{display:block;width:max-content;margin:0 auto}
 `;
 
@@ -187,7 +197,7 @@ function injectHideStyle() {
   if (document.getElementById(HIDE_STYLE_ID)) return;
   const s = document.createElement('style');
   s.id = HIDE_STYLE_ID;
-  s.textContent = `html[${HIDE_ATTR}] [data-phoenix-avatar],html[${HIDE_ATTR}] [data-phoenix-name]{visibility:hidden}`;
+  s.textContent = `[${HIDE_ATTR}] [data-phoenix-avatar],[${HIDE_ATTR}] [data-phoenix-name]{visibility:hidden}`;
   document.head.appendChild(s);
 }
 
@@ -204,7 +214,9 @@ export type PhoenixOptions = {
   ending?: 'fade' | 'handoff';
   length?: 'full' | 'short';
   shape?: 'squircle' | 'circle';
-  /** handoff: the page's avatar and name to fly into (found by data attribute if omitted) */
+  /** fire video, without extension (.webm and .mp4 are tried) */
+  fireSrc?: string;
+  /** handoff: the avatar and name to fly into (found by data attribute in the host if omitted) */
   targets?: { avatar?: HTMLElement | null; name?: HTMLElement | null };
   /** start paused (use seek) */
   paused?: boolean;
@@ -233,7 +245,8 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   const length = opts.length ?? 'full';
   const text: PhoenixText = opts.text ?? { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] };
   const outro = OUTRO[length];
-  const duration = outro + (ending === 'handoff' ? HANDOFF_MS : FADE_MS);
+  const duration = outro + OUTRO_MS;
+  const local = host !== document.body;
   const d = outro - REF_OUTRO;
   const keys = {
     backdrop: shiftOutro(K.backdrop, d),
@@ -246,7 +259,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   };
 
   const root = document.createElement('div');
-  root.className = 'phx';
+  root.className = local ? 'phx phx-local' : 'phx';
   if ((opts.shape ?? 'squircle') === 'circle') root.classList.add('phx-circle');
   if (text.kind === 'hero') root.classList.add('phx-hero');
   root.setAttribute('aria-hidden', 'true');
@@ -296,8 +309,8 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   video.setAttribute('muted', '');
   video.setAttribute('playsinline', '');
   for (const [src, type] of [
-    ['/phoenix/fire.webm', 'video/webm; codecs="vp9"'],
-    ['/phoenix/fire.mp4', 'video/mp4']
+    [`${opts.fireSrc ?? '/blocks/phoenix-intro/fire'}.webm`, 'video/webm; codecs="vp9"'],
+    [`${opts.fireSrc ?? '/blocks/phoenix-intro/fire'}.mp4`, 'video/mp4']
   ]) {
     const so = document.createElement('source');
     so.src = src;
@@ -312,8 +325,8 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   host.appendChild(root);
 
   const targets = {
-    avatar: opts.targets?.avatar ?? document.querySelector<HTMLElement>('[data-phoenix-avatar]'),
-    name: opts.targets?.name ?? document.querySelector<HTMLElement>('[data-phoenix-name]')
+    avatar: opts.targets?.avatar ?? host.querySelector<HTMLElement>('[data-phoenix-avatar]'),
+    name: opts.targets?.name ?? host.querySelector<HTMLElement>('[data-phoenix-name]')
   };
   const canHandoff = ending === 'handoff' && !!targets.avatar;
   if (canHandoff) injectHideStyle();
@@ -326,10 +339,10 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   let s = 1; // css px per recording px
 
   function layout() {
-    W = window.innerWidth;
-    H = window.innerHeight;
+    W = local ? host.clientWidth : window.innerWidth;
+    H = local ? host.clientHeight : window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, W * H > 1.2e6 ? 1.25 : 1.75);
-    L = clamp(Math.min(W * 0.088, H * 0.124), 72, 190);
+    L = clamp(Math.min(W * 0.088, H * 0.124), local ? 40 : 72, 190);
     cx = W / 2;
     cy = H * 0.4394;
     s = Math.min(L / REF_AVATAR, (W * 0.98) / REF_SPAN);
@@ -390,19 +403,19 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   function setHandoff(on: boolean) {
     if (on === handoffOn) return;
     handoffOn = on;
-    if (on) document.documentElement.setAttribute(HIDE_ATTR, '');
-    else document.documentElement.removeAttribute(HIDE_ATTR);
+    if (on) host.setAttribute(HIDE_ATTR, '');
+    else host.removeAttribute(HIDE_ATTR);
   }
 
   function render(t: number) {
-    // the outro: the overlay's own light dies away
-    const outroP = clamp((t - outro) / (ending === 'handoff' ? HANDOFF_MS * 0.8 : 1200), 0, 1);
-    const glowFade = ending === 'fade' && length === 'full' ? 1 : 1 - smooth(outroP);
+    // the glow's clock: short skips the reference's hold (2.7-3.65 s) so its
+    // outro, the lobes sweeping on and pulling back into the corners, starts now
+    const gt = t + (REF_OUTRO - outro) * smooth(clamp((t - outro) / SKIP_MS, 0, 1));
     if (glr) {
       syncFire(t);
       const fireOn = !reduced && fireReady && t >= FIRE_T0 && t < FIRE_END;
       if (fireOn) glr.uploadFire(video);
-      const g = glowRow(t);
+      const g = glowRow(gt);
       const fireGain = fireOn ? clamp((FIRE_END - t) / 200, 0, 1) : 0;
       glr.draw({
         W,
@@ -411,7 +424,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
         prof: g.slice(1, 10).map((v, k) => v * (k < 4 ? 1.12 : k < 8 ? 1.22 : 1.05)),
         c2: g[10],
         ph: reduced ? 1.2 : g[11],
-        gridF: reduced ? 2700 / 80 : t / 80,
+        gridF: reduced ? 2700 / 80 : gt / 80,
         gain: (reduced ? Math.min(1, g[1] / 120) : 1) * 1.22,
         shadow: reduced ? 0 : kf(keys.shadow, t) * 0.85 * (opts.palette === 'ink' ? 0 : 1),
         cx,
@@ -423,14 +436,13 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
         edge: palette.edge
       });
     }
-    set(canvas, 'opacity', glowFade.toFixed(3));
 
     const handoff = canHandoff && t >= outro;
     setHandoff(handoff);
     if (handoff) {
       // fly the avatar (and name) into the page's own
       const p = easeInOut(clamp((t - outro) / HANDOFF_MS, 0, 1));
-      set(backdrop, 'opacity', (1 - smooth(clamp((t - outro - 120) / (HANDOFF_MS - 120), 0, 1))).toFixed(3));
+      set(backdrop, 'opacity', kf(keys.backdrop, t).toFixed(3));
       set(img, 'opacity', '1');
       set(img, 'filter', 'none');
       const a = from(img);
@@ -516,6 +528,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     dead = true;
     cancelAnimationFrame(raf);
     window.removeEventListener('resize', onResize);
+    resizeObs?.disconnect();
     window.removeEventListener('keydown', onKey);
     setHandoff(false);
     video.pause();
@@ -543,6 +556,8 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     if (!playing && !dead) render(cur);
   });
   window.addEventListener('resize', onResize);
+  const resizeObs = local ? new ResizeObserver(onResize) : null;
+  resizeObs?.observe(host);
   window.addEventListener('keydown', onKey);
   root.addEventListener('pointerup', skip);
   render(cur);

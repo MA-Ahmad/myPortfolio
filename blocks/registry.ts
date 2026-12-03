@@ -55,6 +55,22 @@ export const BLOCK_CATEGORIES: BlockCategory[] = [
 
 export const BLOCKS: BlockMeta[] = [
   {
+    name: 'phoenix-intro',
+    title: 'Phoenix intro',
+    description: 'A loading intro: the page dims, a glow pours in from the edges and a phoenix of fire spreads its wings around the avatar, then the avatar and name fly into their places as the glow sweeps into the corners.',
+    category: 'interactive',
+    createdAt: '2026-12-03',
+    files: ['phoenix-intro.tsx', 'engine.ts', 'gl.ts', 'palettes.ts', 'glow-data.ts', 'grid-data.ts'],
+    iframeHeight: 640,
+    assets:
+      'The fire, as heat in a short greyscale video: `public/blocks/phoenix-intro/fire.webm` (73 KB) and `fire.mp4` (200 KB), set by the `fireSrc` option. Without them the glow, avatar and hand-off still play, with no bird. The avatar is any square image (`src`).',
+    images: {
+      card: '/blocks/phoenix-intro/card.webp',
+      og: '/blocks/phoenix-intro/og.png',
+      alt: 'A phoenix of orange fire with its wings spread around a round avatar and the name Muhammad Ahmad, on a dark page lit orange at its edges.'
+    }
+  },
+  {
     name: 'blossom-picker',
     title: 'Blossom picker',
     description: 'A colour picker shaped like a flower: hover swells a petal while its neighbours give way on springs, and picking one slides out a curved bar of its shades.',
