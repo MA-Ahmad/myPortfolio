@@ -55,19 +55,19 @@ export const BLOCK_CATEGORIES: BlockCategory[] = [
 
 export const BLOCKS: BlockMeta[] = [
   {
-    name: 'phoenix-intro',
-    title: 'Phoenix intro',
-    description: 'A loading intro: a phoenix of fire spreads its wings around the avatar, then the avatar and name fly into place.',
+    name: 'ember-intro',
+    title: 'Ember intro',
+    description: 'A loading intro: wings of fire spread around the avatar, then the avatar and name fly into place.',
     category: 'interactive',
     createdAt: '2026-12-03',
-    files: ['phoenix-intro.tsx', 'engine.ts', 'gl.ts', 'palettes.ts', 'glow-data.ts', 'grid-data.ts'],
+    files: ['ember-intro.tsx', 'engine.ts', 'gl.ts', 'palettes.ts', 'glow-data.ts', 'grid-data.ts'],
     iframeHeight: 640,
     assets:
-      'The fire, as heat in a short greyscale video: `public/blocks/phoenix-intro/fire.webm` (73 KB) and `fire.mp4` (200 KB), set by the `fireSrc` option. Without them the glow, avatar and hand-off still play, with no bird. The avatar is any square image (`src`).',
+      'The fire, as heat in a short greyscale video: `public/blocks/ember-intro/fire.webm` (73 KB) and `fire.mp4` (200 KB), set by the `fireSrc` option. Without them the glow, avatar and hand-off still play, with no bird. The avatar is any square image (`src`).',
     images: {
-      card: '/blocks/phoenix-intro/card.webp',
-      og: '/blocks/phoenix-intro/og.png',
-      alt: 'A phoenix of orange fire with its wings spread around a round avatar and the name Muhammad Ahmad, on a dark page lit orange at its edges.'
+      card: '/blocks/ember-intro/card.webp',
+      og: '/blocks/ember-intro/og.png',
+      alt: 'Wings of orange fire spread around a round avatar and the name Muhammad Ahmad, on a dark page lit orange at its edges.'
     }
   },
   {

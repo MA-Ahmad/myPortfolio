@@ -3,12 +3,12 @@ import { createGLRenderer, GlRenderer } from './gl';
 import { PALETTES, PaletteName } from './palettes';
 
 /*
- * Phoenix intro. Timing and shapes are measured from a reference recording
+ * Ember intro. Timing and shapes are measured from a reference recording
  * (2270x1618, the avatar 198 px wide at 1131,711):
  * - the page dims and blurs, a glow pours in from the edges (GLOW, the grid in
  *   grid-data.ts),
  * - the bird is the recording's own fire, lifted off its background as heat
- *   (scripts/phoenix-extract.py) and played back from fire.{webm,mp4}, drawn
+ *   (scripts/ember-extract.py) and played back from fire.{webm,mp4}, drawn
  *   through the palette's heat ramp together with the glow, placed by the avatar,
  * - the avatar and title fade and sharpen in (K), then either blur out like the
  *   reference ("fade") or fly into the page's own avatar and name ("handoff"),
@@ -159,34 +159,34 @@ function glowRow(t: number) {
   return a.map((v, k) => v + (b[k] - v) * u);
 }
 
-const STYLE_ID = 'phx-intro-style';
+const STYLE_ID = 'ember-intro-style';
 const CSS = `
-@font-face{font-family:"PhxArchivo";src:url(/assets/fonts/Archivo.woff2) format("woff2");
+@font-face{font-family:"EmberArchivo";src:url(/assets/fonts/Archivo.woff2) format("woff2");
   font-weight:100 900;font-stretch:62% 125%;font-display:block}
-.phx{position:fixed;inset:0;z-index:2147483000;pointer-events:auto;touch-action:none;
+.ember{position:fixed;inset:0;z-index:2147483000;pointer-events:auto;touch-action:none;
   overscroll-behavior:contain;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;contain:strict}
-.phx-backdrop{position:absolute;inset:0;background:var(--phx-backdrop);
+.ember-backdrop{position:absolute;inset:0;background:var(--ember-backdrop);
   -webkit-backdrop-filter:blur(14px) saturate(.6);backdrop-filter:blur(14px) saturate(.6);opacity:0;will-change:opacity}
-.phx-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;will-change:opacity}
-.phx-video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-.phx-center{position:absolute;left:0;top:0;width:var(--phx-L);display:flex;flex-direction:column;align-items:center;
-  transform:translate(calc(var(--phx-cx) - 50%),calc(var(--phx-cy) - var(--phx-L) / 2))}
-.phx-avatar{width:var(--phx-L);height:var(--phx-L);flex:none;border-radius:22.5%;object-fit:cover;display:block;opacity:0;
-  box-shadow:0 calc(var(--phx-L)*.05) calc(var(--phx-L)*.22) rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.08);
+.ember-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;will-change:opacity}
+.ember-video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.ember-center{position:absolute;left:0;top:0;width:var(--ember-L);display:flex;flex-direction:column;align-items:center;
+  transform:translate(calc(var(--ember-cx) - 50%),calc(var(--ember-cy) - var(--ember-L) / 2))}
+.ember-avatar{width:var(--ember-L);height:var(--ember-L);flex:none;border-radius:22.5%;object-fit:cover;display:block;opacity:0;
+  box-shadow:0 calc(var(--ember-L)*.05) calc(var(--ember-L)*.22) rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.08);
   transform-origin:0 0;will-change:opacity,filter,transform;-webkit-user-drag:none;pointer-events:none}
-.phx-circle .phx-avatar{border-radius:50%}
-.phx-title{margin:calc(var(--phx-L)*.3) 0 0;font-family:"PhxArchivo",system-ui,sans-serif;
-  font-variation-settings:"wdth" 125;font-stretch:125%;font-weight:900;text-transform:uppercase;color:var(--phx-text);
-  font-size:calc(var(--phx-L)*.255);line-height:.86;letter-spacing:-.005em;text-align:center;white-space:nowrap;
-  opacity:0;will-change:opacity,filter,transform;text-shadow:0 1px calc(var(--phx-L)*.08) rgba(40,4,0,.35)}
-.phx-title span{display:block}
-.phx-hero .phx-title{font-family:var(--font-inter),system-ui,sans-serif;font-variation-settings:normal;font-stretch:normal;
-  font-weight:500;text-transform:none;letter-spacing:-.025em;line-height:1;font-size:calc(var(--phx-L)*.2);
-  margin-top:calc(var(--phx-L)*.26);text-shadow:none;transform-origin:0 0}
-.phx-sub{display:block;margin-top:calc(var(--phx-L)*.1);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
-  font-weight:400;letter-spacing:0;font-size:calc(var(--phx-L)*.1);color:var(--phx-sub)}
-.phx-local{position:absolute;z-index:10}
-.phx-title .phx-name{display:block;width:max-content;margin:0 auto}
+.ember-circle .ember-avatar{border-radius:50%}
+.ember-title{margin:calc(var(--ember-L)*.3) 0 0;font-family:"EmberArchivo",system-ui,sans-serif;
+  font-variation-settings:"wdth" 125;font-stretch:125%;font-weight:900;text-transform:uppercase;color:var(--ember-text);
+  font-size:calc(var(--ember-L)*.255);line-height:.86;letter-spacing:-.005em;text-align:center;white-space:nowrap;
+  opacity:0;will-change:opacity,filter,transform;text-shadow:0 1px calc(var(--ember-L)*.08) rgba(40,4,0,.35)}
+.ember-title span{display:block}
+.ember-hero .ember-title{font-family:var(--font-inter),system-ui,sans-serif;font-variation-settings:normal;font-stretch:normal;
+  font-weight:500;text-transform:none;letter-spacing:-.025em;line-height:1;font-size:calc(var(--ember-L)*.2);
+  margin-top:calc(var(--ember-L)*.26);text-shadow:none;transform-origin:0 0}
+.ember-sub{display:block;margin-top:calc(var(--ember-L)*.1);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  font-weight:400;letter-spacing:0;font-size:calc(var(--ember-L)*.1);color:var(--ember-sub)}
+.ember-local{position:absolute;z-index:10}
+.ember-title .ember-name{display:block;width:max-content;margin:0 auto}
 `;
 
 function injectStyle() {
@@ -198,25 +198,25 @@ function injectStyle() {
 }
 
 /** Hides the page's own avatar and name while the intro's fly into their place. */
-const HIDE_ATTR = 'data-phoenix-handoff';
-const HIDE_STYLE_ID = 'phx-hide-style';
+const HIDE_ATTR = 'data-ember-handoff';
+const HIDE_STYLE_ID = 'ember-hide-style';
 function injectHideStyle() {
   if (document.getElementById(HIDE_STYLE_ID)) return;
   const s = document.createElement('style');
   s.id = HIDE_STYLE_ID;
-  s.textContent = `[${HIDE_ATTR}] [data-phoenix-avatar],[${HIDE_ATTR}] [data-phoenix-name]{visibility:hidden}`;
+  s.textContent = `[${HIDE_ATTR}] [data-ember-avatar],[${HIDE_ATTR}] [data-ember-name]{visibility:hidden}`;
   document.head.appendChild(s);
 }
 
-export type PhoenixText =
+export type EmberText =
   | { kind: 'welcome'; lines: string[] }
   | { kind: 'hero'; name: string; sub?: string };
 
-export type PhoenixOptions = {
+export type EmberOptions = {
   /** avatar image */
   src: string;
   alt?: string;
-  text?: PhoenixText;
+  text?: EmberText;
   palette?: PaletteName;
   ending?: 'fade' | 'handoff';
   length?: 'full' | 'short';
@@ -233,7 +233,7 @@ export type PhoenixOptions = {
   onDone?: () => void;
 };
 
-export type PhoenixIntro = {
+export type EmberIntro = {
   seek(ms: number): void;
   play(): void;
   skip(): void;
@@ -246,13 +246,13 @@ const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x 
 /** Move the reference's outro keys (from 3.6 s on) by d ms. */
 const shiftOutro = (keys: Keys, d: number): Keys => keys.map(([t, v]) => [t >= 3600 ? t + d : t, v]);
 
-export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): PhoenixIntro {
+export function createEmberIntro(host: HTMLElement, opts: EmberOptions): EmberIntro {
   injectStyle();
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   const palette = PALETTES[opts.palette ?? 'ember'];
   const ending = opts.ending ?? 'fade';
   const length = opts.length ?? 'full';
-  const text: PhoenixText = opts.text ?? { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] };
+  const text: EmberText = opts.text ?? { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] };
   const outro = OUTRO[length];
   const duration = outro + OUTRO_MS;
   const local = host !== document.body;
@@ -268,36 +268,36 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   };
 
   const root = document.createElement('div');
-  root.className = local ? 'phx phx-local' : 'phx';
-  if ((opts.shape ?? 'squircle') === 'circle') root.classList.add('phx-circle');
-  if (text.kind === 'hero') root.classList.add('phx-hero');
+  root.className = local ? 'ember ember-local' : 'ember';
+  if ((opts.shape ?? 'squircle') === 'circle') root.classList.add('ember-circle');
+  if (text.kind === 'hero') root.classList.add('ember-hero');
   root.setAttribute('aria-hidden', 'true');
-  root.style.setProperty('--phx-backdrop', palette.backdrop);
-  root.style.setProperty('--phx-text', palette.text);
-  root.style.setProperty('--phx-sub', palette.subText);
+  root.style.setProperty('--ember-backdrop', palette.backdrop);
+  root.style.setProperty('--ember-text', palette.text);
+  root.style.setProperty('--ember-sub', palette.subText);
   const backdrop = document.createElement('div');
-  backdrop.className = 'phx-backdrop';
+  backdrop.className = 'ember-backdrop';
   const canvas = document.createElement('canvas');
-  canvas.className = 'phx-canvas';
+  canvas.className = 'ember-canvas';
   const center = document.createElement('div');
-  center.className = 'phx-center';
+  center.className = 'ember-center';
   const img = document.createElement('img');
-  img.className = 'phx-avatar';
+  img.className = 'ember-avatar';
   img.alt = opts.alt ?? '';
   img.decoding = 'async';
   img.src = opts.src;
   const title = document.createElement('div');
-  title.className = 'phx-title';
+  title.className = 'ember-title';
   let nameEl: HTMLElement | null = null;
   let subEl: HTMLElement | null = null;
   if (text.kind === 'hero') {
     nameEl = document.createElement('span');
-    nameEl.className = 'phx-name';
+    nameEl.className = 'ember-name';
     nameEl.textContent = text.name;
     title.appendChild(nameEl);
     if (text.sub) {
       subEl = document.createElement('span');
-      subEl.className = 'phx-sub';
+      subEl.className = 'ember-sub';
       subEl.textContent = text.sub;
       title.appendChild(subEl);
     }
@@ -311,15 +311,15 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   center.append(img, title);
 
   const video = document.createElement('video');
-  video.className = 'phx-video';
+  video.className = 'ember-video';
   video.muted = true;
   video.playsInline = true;
   video.preload = 'auto';
   video.setAttribute('muted', '');
   video.setAttribute('playsinline', '');
   for (const [src, type] of [
-    [`${opts.fireSrc ?? '/blocks/phoenix-intro/fire'}.webm`, 'video/webm; codecs="vp9"'],
-    [`${opts.fireSrc ?? '/blocks/phoenix-intro/fire'}.mp4`, 'video/mp4']
+    [`${opts.fireSrc ?? '/blocks/ember-intro/fire'}.webm`, 'video/webm; codecs="vp9"'],
+    [`${opts.fireSrc ?? '/blocks/ember-intro/fire'}.mp4`, 'video/mp4']
   ]) {
     const so = document.createElement('source');
     so.src = src;
@@ -334,8 +334,8 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
   host.appendChild(root);
 
   const targets = {
-    avatar: opts.targets?.avatar ?? host.querySelector<HTMLElement>('[data-phoenix-avatar]'),
-    name: opts.targets?.name ?? host.querySelector<HTMLElement>('[data-phoenix-name]')
+    avatar: opts.targets?.avatar ?? host.querySelector<HTMLElement>('[data-ember-avatar]'),
+    name: opts.targets?.name ?? host.querySelector<HTMLElement>('[data-ember-name]')
   };
   const canHandoff = ending === 'handoff' && !!targets.avatar;
   if (canHandoff) injectHideStyle();
@@ -359,9 +359,9 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
       const res = clamp(Math.min(dpr, Math.sqrt(1.4e6 / (W * H))), 0.45, 2);
       glr.resize(W * res, H * res);
     }
-    root.style.setProperty('--phx-L', L + 'px');
-    root.style.setProperty('--phx-cx', cx + 'px');
-    root.style.setProperty('--phx-cy', cy + 'px');
+    root.style.setProperty('--ember-L', L + 'px');
+    root.style.setProperty('--ember-cx', cx + 'px');
+    root.style.setProperty('--ember-cy', cy + 'px');
   }
   layout();
 
@@ -578,7 +578,7 @@ export function createPhoenixIntro(host: HTMLElement, opts: PhoenixOptions): Pho
     });
     const ready = Promise.all([
       img.decode?.().catch(() => {}),
-      text.kind === 'welcome' ? document.fonts?.load('900 20px PhxArchivo').catch(() => {}) : null,
+      text.kind === 'welcome' ? document.fonts?.load('900 20px EmberArchivo').catch(() => {}) : null,
       reduced ? null : videoReady
     ]);
     Promise.race([ready, new Promise((r) => setTimeout(r, 1200))]).then(play);

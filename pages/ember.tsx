@@ -1,24 +1,24 @@
 import { ReactElement, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Meta from 'components/shared/meta';
-import type { PhoenixIntro } from 'blocks/phoenix-intro/engine';
+import type { EmberIntro } from 'blocks/ember-intro/engine';
 
 /*
- * A sandbox for the phoenix intro as the reference plays it (the block,
- * blocks/phoenix-intro, plays the site's own version): a placeholder page sits behind it so the
+ * A sandbox for the ember intro as the reference plays it (the block,
+ * blocks/ember-intro, plays the site's own version): a placeholder page sits behind it so the
  * dim, blur and return can be judged. ?t=1200 freezes the intro at 1.2 s, for
  * comparing frames against the reference recording.
  */
-const PhoenixPage = () => {
+const EmberPage = () => {
   const router = useRouter();
-  const intro = useRef<PhoenixIntro | null>(null);
+  const intro = useRef<EmberIntro | null>(null);
 
   const start = useCallback(async () => {
-    const { createPhoenixIntro } = await import('blocks/phoenix-intro/engine');
+    const { createEmberIntro } = await import('blocks/ember-intro/engine');
     intro.current?.destroy();
     const q = router.query.t;
     const t = typeof q === 'string' && q !== '' ? Number(q) : null;
-    intro.current = createPhoenixIntro(document.body, {
+    intro.current = createEmberIntro(document.body, {
       src: '/assets/images/user_icon.png',
       text: { kind: 'welcome', lines: ['Welcome to', 'my portfolio'] },
       palette: 'ember',
@@ -29,7 +29,7 @@ const PhoenixPage = () => {
       startAt: t ?? 0
     });
     if (t !== null) intro.current.seek(t);
-    (window as unknown as { __intro?: PhoenixIntro }).__intro = intro.current;
+    (window as unknown as { __intro?: EmberIntro }).__intro = intro.current;
   }, [router.query.t]);
 
   useEffect(() => {
@@ -43,7 +43,7 @@ const PhoenixPage = () => {
 
   return (
     <>
-      <Meta title="Phoenix intro" noindex />
+      <Meta title="Ember intro" noindex />
       <div className="min-h-screen bg-[#0b0b0d] text-[#e9e6e3]">
         <nav className="flex items-center justify-between border-b border-[#1c1c20] px-[clamp(16px,4vw,48px)] py-5">
           <b className="font-extrabold tracking-tight">AHMAD</b>
@@ -84,6 +84,6 @@ const PhoenixPage = () => {
   );
 };
 
-PhoenixPage.getLayout = (page: ReactElement) => page;
+EmberPage.getLayout = (page: ReactElement) => page;
 
-export default PhoenixPage;
+export default EmberPage;

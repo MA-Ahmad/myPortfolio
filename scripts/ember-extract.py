@@ -1,19 +1,19 @@
-"""Lift the phoenix's fire off the reference recording, as heat.
+"""Lift the fire off the reference recording, as heat.
 
     frame = app UI (static, dimmed) + edge glow (smooth) + fire (bright, thin)
 
 Each pixel's colour is read back to heat through the intro's own ramp (RAMP,
-EMBER in blocks/phoenix-intro/palettes.ts), so the fire can be drawn through that
+EMBER in blocks/ember-intro/palettes.ts), so the fire can be drawn through that
 ramp on top of the glow. Background = grey opening (removes anything narrower
 than the kernel) + blur; the UI is that residual on a frame before the bird.
 The avatar and title are painted over from the fire around them.
 
 Usage (needs numpy and opencv-python-headless):
     ffmpeg -ss 0.40 -t 3.30 -i reference.mov -vf fps=30 -start_number 0 src/f%03d.png
-    python3 scripts/phoenix-extract.py src heat 99 121
-    ffmpeg -framerate 30 -i heat/f%03d.png -c:v libvpx-vp9 -crf 30 -b:v 0 -pix_fmt yuv420p public/blocks/phoenix-intro/fire.webm
-    ffmpeg -framerate 30 -i heat/f%03d.png -c:v libx264 -preset veryslow -crf 18 -pix_fmt yuv420p -movflags +faststart public/blocks/phoenix-intro/fire.mp4
-Frame 0 is t = 400 ms of the intro (FIRE_T0 in blocks/phoenix-intro/engine.ts).
+    python3 scripts/ember-extract.py src heat 99 121
+    ffmpeg -framerate 30 -i heat/f%03d.png -c:v libvpx-vp9 -crf 30 -b:v 0 -pix_fmt yuv420p public/blocks/ember-intro/fire.webm
+    ffmpeg -framerate 30 -i heat/f%03d.png -c:v libx264 -preset veryslow -crf 18 -pix_fmt yuv420p -movflags +faststart public/blocks/ember-intro/fire.mp4
+Frame 0 is t = 400 ms of the intro (FIRE_T0 in blocks/ember-intro/engine.ts).
 """
 import sys, os
 import numpy as np, cv2

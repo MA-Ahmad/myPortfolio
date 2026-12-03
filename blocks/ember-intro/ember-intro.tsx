@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPhoenixIntro, type PhoenixIntro } from './engine';
+import { createEmberIntro, type EmberIntro } from './engine';
 
 type Palette = 'ember' | 'warm';
 
@@ -8,21 +8,21 @@ const NAME = 'Muhammad Ahmad';
 const LINE = 'Full Stack Developer.';
 
 /**
- * A loading intro: the page dims, a glow pours in from the edges and a phoenix of
- * fire spreads its wings around the avatar and name. As the wings reach the
+ * A loading intro: the page dims, a glow pours in from the edges and wings of
+ * fire spread around the avatar and name. As the wings reach the
  * corners the avatar and name fly into their places on the page, and the glow
  * sweeps round the edges and dies into the corners as the page clears.
  */
-export default function PhoenixIntroBlock() {
+export default function EmberIntroBlock() {
   const stage = useRef<HTMLDivElement>(null);
-  const intro = useRef<PhoenixIntro | null>(null);
+  const intro = useRef<EmberIntro | null>(null);
   const cover = useRef<HTMLDivElement>(null);
   const [palette, setPalette] = useState<Palette>('ember');
 
   const play = useCallback((p: Palette) => {
     if (!stage.current) return;
     intro.current?.destroy();
-    intro.current = createPhoenixIntro(stage.current, {
+    intro.current = createEmberIntro(stage.current, {
       src: AVATAR,
       palette: p,
       ending: 'handoff',
@@ -57,11 +57,11 @@ export default function PhoenixIntroBlock() {
       {/* the page the intro opens onto */}
       <div className="mx-auto flex h-full max-w-3xl flex-col justify-center gap-10 px-6">
         <div className="flex items-end gap-5">
-          <div data-phoenix-avatar className="size-24 shrink-0 overflow-hidden rounded-full ring-1 ring-inset ring-white/10 sm:size-28">
+          <div data-ember-avatar className="size-24 shrink-0 overflow-hidden rounded-full ring-1 ring-inset ring-white/10 sm:size-28">
             <img src={AVATAR} alt="" className="size-full object-cover" />
           </div>
           <div className="min-w-0 pb-1">
-            <h1 data-phoenix-name className="w-max text-[1.75rem] leading-none font-medium tracking-tight">
+            <h1 data-ember-name className="w-max text-[1.75rem] leading-none font-medium tracking-tight">
               {NAME}
             </h1>
             <p className="mt-3 font-mono text-sm text-white/60">{LINE}</p>
