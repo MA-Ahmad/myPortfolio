@@ -24,7 +24,7 @@ export const PROFILE = {
   ],
   // The opening lines on the home page.
   intro:
-    'Full stack software engineer with more than nine years of experience building web products. I work with React, Next.js, TypeScript and Ruby on Rails, and use AI for design to turn ideas into polished interfaces.',
+    'Full stack software engineer with more than nine years of experience building web products. I work with React, Next.js, TypeScript and Ruby on Rails, and use AI to design, build and ship faster.',
   address: 'Pakistan',
   website: SITE_URL,
   resumeUrl: 'https://resume.mahmad.me',
