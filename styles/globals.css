@@ -417,53 +417,45 @@ a.nav-link:hover {
   }
 }
 
-/* Port of tw-animate-css `enter`/`exit` used by components/ui/tooltip.tsx */
-@keyframes enter {
+/* The calendar's day tooltip (components/portfolio/github-contributions/day-tooltip.tsx). */
+.day-tooltip {
+  --from: 0.5rem;
+  animation: day-tooltip-in 0.15s ease;
+}
+
+.day-tooltip[data-side='bottom'] {
+  --from: -0.5rem;
+}
+
+.day-tooltip::after {
+  content: '';
+  position: absolute;
+  left: calc(50% + var(--arrow-shift, 0px) - 0.3125rem);
+  bottom: -0.25rem;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 0.125rem;
+  background: inherit;
+  rotate: 45deg;
+}
+
+.day-tooltip[data-side='bottom']::after {
+  top: -0.25rem;
+  bottom: auto;
+}
+
+@keyframes day-tooltip-in {
   from {
-    opacity: var(--tw-enter-opacity, 1);
-    transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0)
-      scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1));
+    opacity: 0;
+    translate: 0 var(--from);
+    scale: 0.95;
   }
 }
 
-@keyframes exit {
-  to {
-    opacity: var(--tw-exit-opacity, 1);
-    transform: translate3d(var(--tw-exit-translate-x, 0), var(--tw-exit-translate-y, 0), 0)
-      scale3d(var(--tw-exit-scale, 1), var(--tw-exit-scale, 1), var(--tw-exit-scale, 1));
+@media (prefers-reduced-motion: reduce) {
+  .day-tooltip {
+    animation: none;
   }
-}
-
-.tooltip-popup[data-side='top'] {
-  --tw-enter-translate-y: 0.5rem;
-}
-
-.tooltip-popup[data-side='bottom'] {
-  --tw-enter-translate-y: -0.5rem;
-}
-
-.tooltip-popup[data-side='left'] {
-  --tw-enter-translate-x: 0.5rem;
-}
-
-.tooltip-popup[data-side='right'] {
-  --tw-enter-translate-x: -0.5rem;
-}
-
-.tooltip-popup[data-open] {
-  --tw-enter-opacity: 0;
-  --tw-enter-scale: 0.95;
-  animation: enter var(--tw-duration, 0.15s) ease;
-}
-
-.tooltip-popup[data-closed] {
-  --tw-exit-opacity: 0;
-  --tw-exit-scale: 0.95;
-  animation: exit var(--tw-duration, 0.15s) ease;
-}
-
-.tooltip-popup[data-instant] {
-  --tw-duration: 0s;
 }
 
 /* Theme switch, see lib/pixel-transition.ts. Cells between the old and new clip paths show the edge color. */

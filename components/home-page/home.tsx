@@ -1,3 +1,4 @@
+import dynamic from 'next/dynamic';
 import { Activity } from 'lib/github-contributions';
 import { ProfileHeader } from 'components/portfolio/profile-header';
 import { SocialLinks } from 'components/portfolio/social-links';
@@ -9,7 +10,9 @@ import { Projects } from 'components/portfolio/projects';
 import { TechStack } from 'components/portfolio/tech-stack';
 import { Blocks } from 'components/portfolio/blocks';
 import { StripeSeparator } from 'components/portfolio/separator';
-import { Spider } from 'components/portfolio/spider';
+
+// Decoration that starts a moment after the page does, so it isn't part of the first load.
+const Spider = dynamic(() => import('components/portfolio/spider').then((mod) => mod.Spider), { ssr: false });
 
 export default function Home({
   contributions

@@ -65,6 +65,7 @@ type Hang = {
   knot: SVGCircleElement;
 };
 
+const VIEW_MARGIN = 80; // px the spider may be past the window before it stops moving
 const START_DELAY = 1600; // let the avatar's pixel intro finish first
 const DROP_MS = 4200;
 const PATROL_SPEED = 22; // px/s at 1×, deliberately slow
@@ -293,6 +294,9 @@ export function Spider() {
     let elapsed = 0;
     let last = 0;
     let raf = 0;
+    const wake = () => {
+      if (!raf) raf = requestAnimationFrame(frame);
+    };
     let isControlled = false;
     let boost = false;
     let hangs: Hang[] = [];
@@ -678,6 +682,7 @@ export function Spider() {
 
     // ── control ─────────────────────────────────────────────────────────────
     const activate = () => {
+      wake();
       if (isControlled) return;
       isControlled = true;
       setControlled(true);
@@ -701,6 +706,7 @@ export function Spider() {
       if (phase === 'player') go('idle');
     };
     const reset = () => {
+      wake();
       for (const h of hangs) h.mode = 'returning';
       if (weave) {
         weave = null;
@@ -771,8 +777,10 @@ export function Spider() {
     // the loop's transform writes; scrolling invalidates it.
     const onScroll = () => {
       layerRect = null;
+      wake();
     };
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', wake);
     const pointerAt = (event: PointerEvent): Vec => {
       const L = layerRect ?? (layerRect = layer.getBoundingClientRect());
       return [event.clientX - L.left, event.clientY - L.top];
@@ -927,7 +935,22 @@ export function Spider() {
       gait += dt * 22;
     };
 
+    // Everything it does on its own happens between the page's top and the stripe band. Once that and
+    // the spider are out of view the loop stops, and the next scroll or resize picks it up again.
+    const outOfView = () => {
+      if (isControlled || weave || drawing || hangs.some((h) => h.el !== avatar || h.mode !== 'hanging' || h.drag)) {
+        return false;
+      }
+      const top = layer.getBoundingClientRect().top;
+      return top + Math.max(y, patrol.bandY) + VIEW_MARGIN < 0 || top + Math.min(y, 0) - VIEW_MARGIN > window.innerHeight;
+    };
+
     const frame = (now: number) => {
+      if (outOfView()) {
+        raf = 0;
+        last = 0;
+        return;
+      }
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
       last = now;
@@ -1102,7 +1125,7 @@ export function Spider() {
       if (L) for (const h of [...hangs]) stepHang(h, dt, L);
       if (isControlled && L) updateHint(L);
     };
-    raf = requestAnimationFrame(frame);
+    wake();
 
     return () => {
       cancelAnimationFrame(raf);
@@ -1113,6 +1136,7 @@ export function Spider() {
       document.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', wake);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       document.removeEventListener('click', onClickCapture, true);

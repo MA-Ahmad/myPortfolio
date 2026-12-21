@@ -11,6 +11,7 @@ import NextLink from 'next/link';
 import { BlogPost } from '../../interfaces/interface';
 import { GetStaticPaths, GetStaticProps, NextPage } from 'next';
 import PageLayout from 'components/layouts/pageLayout';
+import { PrismGlobal } from 'components/theme/prism';
 import { blogRevalidate, getDevtoPostsOrNull, getLatestBlogPosts } from 'lib/blogPosts';
 import { SITE_URL } from 'data/constants';
 import { canOptimizeCover } from 'lib/cover-image';
@@ -39,6 +40,7 @@ const ArticlePage: NextPage<AllBlogProps> = ({ articleContent, blogDetails }) =>
       }
       animate={false}
     >
+      <PrismGlobal />
       <div className="h-12" />
 
       <div className="screen-line-bottom h-px" />

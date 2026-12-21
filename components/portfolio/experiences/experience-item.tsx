@@ -15,6 +15,8 @@ export function ExperienceItem({ experience }: { experience: ExperienceItemData 
               alt={`${experience.companyName} logo`}
               width={24}
               height={24}
+              loading="lazy"
+              decoding="async"
               className="rounded-full object-cover grayscale transition-[filter] duration-300 group-hover/experience:grayscale-0"
             />
           ) : (

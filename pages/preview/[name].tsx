@@ -1,6 +1,7 @@
 import { ReactElement } from 'react';
 import { GetStaticPaths, GetStaticProps } from 'next';
 import Meta from 'components/shared/meta';
+import { PrismGlobal } from 'components/theme/prism';
 import { BLOCKS, getBlock } from 'blocks/registry';
 import { BLOCK_COMPONENTS } from 'blocks/components';
 import type { NextPageWithLayout } from '../_app';
@@ -14,6 +15,7 @@ const BlockPreview: NextPageWithLayout<Props> = ({ name, title }) => {
   return (
     <>
       <Meta title={`${title} - Preview`} noindex />
+      <PrismGlobal />
       <div className="min-h-screen bg-background text-foreground">
         {/* The block viewer measures this to fit the iframe to the block (`fitContent`). */}
         <div data-block-root>{Block ? <Block /> : null}</div>

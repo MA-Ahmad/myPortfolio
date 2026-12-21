@@ -11,20 +11,12 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react"
-import type { Day as WeekDay } from "date-fns"
-import {
-  differenceInCalendarDays,
-  eachDayOfInterval,
-  formatISO,
-  getDay,
-  getMonth,
-  getYear,
-  nextDay,
-  parseISO,
-  subWeeks,
-} from "date-fns"
 
 import { cn } from "lib/cn"
+import { eachDay, MONTHS, weekdayOf } from "lib/dates"
+
+/** 0 is Sunday. */
+type WeekDay = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
 export type Activity = {
   date: string
@@ -49,20 +41,7 @@ type MonthLabel = {
   label: string
 }
 
-const DEFAULT_MONTH_LABELS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-]
+const DEFAULT_MONTH_LABELS = MONTHS
 
 const DEFAULT_LABELS: Labels = {
   months: DEFAULT_MONTH_LABELS,
@@ -142,12 +121,7 @@ const fillHoles = (activities: Activity[]): Activity[] => {
     return []
   }
 
-  return eachDayOfInterval({
-    start: parseISO(firstActivity.date),
-    end: parseISO(lastActivity.date),
-  }).map((day) => {
-    const date = formatISO(day, { representation: "date" })
-
+  return eachDay(firstActivity.date, lastActivity.date).map((date) => {
     if (calendar.has(date)) {
       return calendar.get(date) as Activity
     }
@@ -170,16 +144,10 @@ const groupByWeeks = (
 
   const normalizedActivities = fillHoles(activities)
   const firstActivity = normalizedActivities[0] as Activity
-  const firstDate = parseISO(firstActivity.date)
-  const firstCalendarDate =
-    getDay(firstDate) === weekStart
-      ? firstDate
-      : subWeeks(nextDay(firstDate, weekStart), 1)
+  const daysIntoWeek = (weekdayOf(firstActivity.date) - weekStart + 7) % 7
 
   const paddedActivities = [
-    ...(new Array(differenceInCalendarDays(firstDate, firstCalendarDate)).fill(
-      undefined
-    ) as Activity[]),
+    ...(new Array(daysIntoWeek).fill(undefined) as Activity[]),
     ...normalizedActivities,
   ]
 
@@ -206,7 +174,7 @@ const getMonthLabels = (
         )
       }
 
-      const month = monthNames[getMonth(parseISO(firstActivity.date))]
+      const month = monthNames[Number(firstActivity.date.slice(5, 7)) - 1]
 
       if (!month) {
         const monthName = new Date(firstActivity.date).toLocaleString("en-US", {
@@ -277,7 +245,7 @@ export const ContributionGraph = ({
   const labelHeight = fontSize + LABEL_MARGIN
 
   const year =
-    data.length > 0 ? getYear(parseISO(data[0].date)) : new Date().getFullYear()
+    data.length > 0 ? Number(data[0].date.slice(0, 4)) : new Date().getFullYear()
 
   const totalCount =
     typeof totalCountProp === "number"
@@ -344,6 +312,7 @@ export const ContributionGraphBlock = ({
   return (
     <rect
       className={className}
+      data-date={activity.date}
       data-level={activity.level}
       height={blockSize}
       rx={blockRadius || undefined}

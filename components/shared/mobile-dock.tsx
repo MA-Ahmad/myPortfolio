@@ -10,6 +10,7 @@ import { cn } from 'lib/cn';
 const LINKS: { name: string; href: string; external?: boolean }[] = [
   { name: 'Home', href: '/' },
   { name: 'Blocks', href: '/blocks' },
+  { name: 'Blog', href: '/blog' },
   { name: 'Resume', href: PROFILE.resumeUrl, external: true }
 ];
 

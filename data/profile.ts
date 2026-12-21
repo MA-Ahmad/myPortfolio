@@ -6,6 +6,11 @@ export const PROFILE = {
   displayName: 'Muhammad Ahmad',
   firstName: 'Ahmad',
   avatar: 'https://avatars2.githubusercontent.com/u/37842853?v=4',
+  // The same picture on this site, at the sizes the main pages draw it. Remake these from `avatar`
+  // when it changes: 96 for the nav, 384 for the header, and a full-size JPEG for crawlers.
+  avatarSmall: '/assets/images/avatar/ahmad-96.webp',
+  avatarLarge: '/assets/images/avatar/ahmad-384.webp',
+  avatarFull: '/assets/images/avatar/ahmad.jpg',
   flipSentences: [
     'Full Stack Developer.',
     'Open source lover.',
@@ -17,6 +22,9 @@ export const PROFILE = {
     'Before that I was a Senior Software Engineer at Big Wolf Games, building browser games and their backends with Rails, React and PixiJS, and at Phaedra Solutions, building Rails and React applications. I started my career at Brainplow and Brainx Technologies, and earned a Bachelor\'s degree in Computer Science from FAST-NUCES.',
     'Outside of work I write about web development on DEV, contribute to open source, and publish Blocks: interactive, copy-and-paste UI sections with their full source code.'
   ],
+  // The opening lines on the home page.
+  intro:
+    'Full stack software engineer with more than nine years of experience building web products. I work with React, Next.js, TypeScript and Ruby on Rails, and use AI to design, build and ship faster.',
   address: 'Pakistan',
   website: SITE_URL,
   resumeUrl: 'https://resume.mahmad.me',

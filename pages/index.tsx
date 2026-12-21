@@ -62,7 +62,10 @@ const Index: NextPage<HomePageProps> = ({ contributions }) => {
   }, []);
 
   return (
-    <PageLayout title="Muhammad Ahmad - Full Stack Developer">
+    <PageLayout
+      title="Muhammad Ahmad - Full Stack Developer"
+      description="Muhammad Ahmad is a full stack software engineer with 9+ years in React, Next.js, TypeScript and Ruby on Rails, using AI to design, build and ship faster."
+    >
       <PersonJsonLd />
       <Home contributions={contributions} />
       <StudioDock />

@@ -39,7 +39,7 @@ const PageLayout = ({
       canonical={canonical}
     />
     {animate ? (
-      <motion.main
+      <motion.div
         initial="hidden"
         animate="enter"
         exit="exit"
@@ -47,9 +47,9 @@ const PageLayout = ({
         transition={{ type: 'tween', ease: 'linear' }}
       >
         {children}
-      </motion.main>
+      </motion.div>
     ) : (
-      <main>{children}</main>
+      <div>{children}</div>
     )}
   </Fragment>
 )

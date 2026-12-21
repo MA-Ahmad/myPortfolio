@@ -8,8 +8,8 @@ import { cn } from 'lib/cn';
 import { PLAY_EXIT_EVENT, isPlaying } from 'lib/play';
 
 const pageLinks: { name: string; path: string }[] = [
-  // { name: 'Blog', path: '/blog' }
-  { name: 'Blocks', path: '/blocks' }
+  { name: 'Blocks', path: '/blocks' },
+  { name: 'Blog', path: '/blog' }
 ];
 
 interface NavLinkProps {
@@ -80,7 +80,9 @@ export default function TopNav({ wide = false }: { wide?: boolean }) {
           <img
             alt={PROFILE.displayName}
             className="size-8 rounded-full object-cover"
-            src={PROFILE.avatar}
+            src={PROFILE.avatarSmall}
+            width={32}
+            height={32}
           />
         </NextLink>
 

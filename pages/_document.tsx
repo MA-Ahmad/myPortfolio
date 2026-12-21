@@ -47,7 +47,8 @@ class MyDocument extends Document {
     return (
       <Html lang="en">
         <Head>
-          <link rel="icon" href="/favicon.ico" />
+          <link rel="icon" href="/favicon.ico" sizes="48x48" />
+          <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
           <ThemeFontPreloads />
           <Metrics />
         </Head>

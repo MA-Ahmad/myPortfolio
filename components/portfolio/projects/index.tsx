@@ -9,7 +9,6 @@ const MAX = 3;
 
 export function Projects() {
   const [open, setOpen] = useState(false);
-  const visible = open ? PROJECTS : PROJECTS.slice(0, MAX);
 
   return (
     <Panel id={ID}>
@@ -23,8 +22,9 @@ export function Projects() {
       </PanelHeader>
 
       <ul>
-        {visible.map((project) => (
-          <li key={project.id} className="border-b border-line last:border-b-0">
+        {/* All of them are in the server-rendered HTML; the rest only stay hidden until asked for. */}
+        {PROJECTS.map((project, index) => (
+          <li key={project.id} hidden={!open && index >= MAX} className="border-t border-line first:border-t-0">
             <ProjectItem project={project} />
           </li>
         ))}
@@ -34,6 +34,7 @@ export function Projects() {
         <div className="screen-line-top -mt-px flex items-center justify-center py-4">
           <button
             type="button"
+            aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
             className="inline-flex items-center gap-2 rounded-md border border-line bg-muted px-3 py-1.5 text-sm shadow-[inset_0_0_1px] shadow-foreground/20"
           >
