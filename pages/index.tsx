@@ -64,7 +64,7 @@ const Index: NextPage<HomePageProps> = ({ contributions }) => {
   return (
     <PageLayout
       title="Muhammad Ahmad - Full Stack Developer"
-      description="Muhammad Ahmad is a full stack software engineer with 9+ years of experience in React, Next.js, TypeScript and Ruby on Rails. See his projects and UI blocks."
+      description="Muhammad Ahmad is a full stack software engineer with 9+ years in React, Next.js, TypeScript and Ruby on Rails, using AI for design. See his projects and blocks."
     >
       <PersonJsonLd />
       <Home contributions={contributions} />
