@@ -1,4 +1,3 @@
-import { differenceInMonths, parse } from 'date-fns';
 import { BriefcaseBusinessIcon, InfinityIcon } from 'lucide-react';
 import { ExperienceItemData } from 'data/profile';
 import { IconTile } from '../icon-tile';
@@ -75,9 +74,8 @@ function formatDuration(start: string, end?: string): string {
     return years > 0 ? `${years}y` : '';
   }
 
-  const startDate = parsePeriodDate(start, 'first');
-  const endDate = end ? parsePeriodDate(end, 'last') : new Date();
-  const totalMonths = differenceInMonths(endDate, startDate) + 1;
+  // Both ends count as whole months, so January to January is one.
+  const totalMonths = periodMonth(end, 12) - periodMonth(start, 1) + 1;
   if (totalMonths <= 0) {
     return '';
   }
@@ -89,13 +87,12 @@ function formatDuration(start: string, end?: string): string {
   return months === 0 ? `${years}y` : `${years}y ${months}m`;
 }
 
-function parsePeriodDate(str: string, fallbackMonth: 'first' | 'last'): Date {
-  if (str.includes('.')) {
-    return parse(str, 'MM.yyyy', new Date());
+/** Months since year 0 for `MM.yyyy` or `yyyy`; no date means now. */
+function periodMonth(period: string | undefined, fallbackMonth: number): number {
+  if (!period) {
+    const now = new Date();
+    return now.getFullYear() * 12 + now.getMonth() + 1;
   }
-  return parse(
-    `${fallbackMonth === 'last' ? '12' : '01'}.${str}`,
-    'MM.yyyy',
-    new Date()
-  );
+  const [month, year] = period.includes('.') ? period.split('.').map(Number) : [fallbackMonth, Number(period)];
+  return year * 12 + month;
 }

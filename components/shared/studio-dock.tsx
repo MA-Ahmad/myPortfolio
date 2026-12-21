@@ -97,6 +97,7 @@ export function StudioDock({ look = 'site' }: { look?: DockLook }) {
   return (
     <NextLink
       href={HREF}
+      prefetch={false}
       onClick={open}
       onMouseEnter={() => router.prefetch(HREF)}
       className={styles.dock}

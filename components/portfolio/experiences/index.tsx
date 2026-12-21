@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDownIcon } from 'lucide-react';
-import { EXPERIENCES, ExperienceItemData } from 'data/profile';
+import { EXPERIENCES } from 'data/profile';
 import { Panel, PanelHeader, PanelTitle } from '../panel';
 import { ExperienceItem } from './experience-item';
 
@@ -9,7 +9,6 @@ const MAX = 3;
 
 export function Experiences() {
   const [open, setOpen] = useState(false);
-  const visible = open ? EXPERIENCES : EXPERIENCES.slice(0, MAX);
 
   return (
     <Panel id={ID}>
@@ -22,13 +21,19 @@ export function Experiences() {
       </PanelHeader>
 
       <div className="px-4">
-        <ExperienceList experiences={visible} />
+        {/* All of them are in the server-rendered HTML; the older ones only stay hidden until asked for. */}
+        {EXPERIENCES.map((experience, index) => (
+          <div key={experience.id} hidden={!open && index >= MAX}>
+            <ExperienceItem experience={experience} />
+          </div>
+        ))}
       </div>
 
       {EXPERIENCES.length > MAX ? (
         <div className="-mt-px flex items-center justify-center py-4">
           <button
             type="button"
+            aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
             className="inline-flex items-center gap-2 rounded-md border border-line bg-muted px-3 py-1.5 text-sm shadow-[inset_0_0_1px] shadow-foreground/20"
           >
@@ -38,15 +43,5 @@ export function Experiences() {
         </div>
       ) : null}
     </Panel>
-  );
-}
-
-function ExperienceList({ experiences }: { experiences: ExperienceItemData[] }) {
-  return (
-    <>
-      {experiences.map((experience) => (
-        <ExperienceItem key={experience.id} experience={experience} />
-      ))}
-    </>
   );
 }

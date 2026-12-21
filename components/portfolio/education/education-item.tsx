@@ -1,4 +1,4 @@
-import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/react';
+import { useId, useState } from 'react';
 import { ChevronsUpDownIcon, GraduationCapIcon, InfinityIcon } from 'lucide-react';
 import { EducationItemData } from 'data/profile';
 import { IconTile } from '../icon-tile';
@@ -8,6 +8,8 @@ import { VerticalDivider } from '../separator';
 export function EducationItem({ item }: { item: EducationItemData }) {
   const { start, end } = item.period ?? {};
   const isOngoing = !end;
+  const [open, setOpen] = useState(Boolean(item.isExpanded && item.description));
+  const panelId = useId();
 
   return (
     <div className="group/education-item relative before:absolute before:left-3 before:h-full before:w-px before:bg-border">
@@ -18,9 +20,13 @@ export function EducationItem({ item }: { item: EducationItemData }) {
         <span className="size-full -translate-y-2 rounded-bl-sm border-b border-l border-line" />
       </div>
 
-      <Disclosure defaultOpen={item.isExpanded && Boolean(item.description)}>
-        <DisclosureButton
+      <div>
+        <button
+          type="button"
           disabled={!item.description}
+          aria-expanded={item.description ? open : undefined}
+          aria-controls={item.description ? panelId : undefined}
+          onClick={() => setOpen((value) => !value)}
           className="group block w-full text-left outline-none disabled:cursor-default"
         >
           <div className="relative z-[1] mb-1 flex items-start gap-3 text-base">
@@ -57,16 +63,16 @@ export function EducationItem({ item }: { item: EducationItemData }) {
               </>
             ) : null}
           </dl>
-        </DisclosureButton>
+        </button>
 
         {item.description ? (
-          <DisclosurePanel className="overflow-hidden">
+          <div id={panelId} hidden={!open} className="overflow-hidden">
             <div className="min-w-0 whitespace-pre-wrap break-words pt-3 pb-1 pl-9 text-sm text-muted-foreground">
               {item.description.replace(/\*\*/g, '')}
             </div>
-          </DisclosurePanel>
+          </div>
         ) : null}
-      </Disclosure>
+      </div>
 
       {item.skills?.length ? (
         <ul className="flex flex-wrap gap-1.5 pt-3 pl-9">

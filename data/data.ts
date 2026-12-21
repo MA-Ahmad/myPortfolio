@@ -5,7 +5,7 @@ export const companies = [
     role: 'Senior Software Engineer',
     skills: ['web3', 'nextjs', 'rails', 'typescript', 'react', 'aws', 'heroku'],
     period: '2023 - Present',
-    logo: '/assets/images/logos/nalikes-studio.png'
+    logo: '/assets/images/logos/nalikes-studio.webp'
   },
   {
     title: 'Big Wolf Games',
@@ -13,7 +13,7 @@ export const companies = [
     role: 'Senior Software Engineer',
     skills: ['ruby', 'rails', 'typescript', 'react', 'pixi', 'aws', 'heroku', 'serverless'],
     period: '2021 - 2023',
-    logo: '/assets/images/logos/bigwolf.png'
+    logo: '/assets/images/logos/bigwolf.webp'
   },
   {
     title: 'Phaedra Solutions',
@@ -21,7 +21,7 @@ export const companies = [
     role: 'Senior Software Engineer',
     skills: ['ruby', 'rails', 'typescript', 'javascript', 'react', 'aws'],
     period: '2019 - 2021',
-    logo: '/assets/images/logos/phaedra.jpeg'
+    logo: '/assets/images/logos/phaedra.webp'
   },
   {
     title: 'Brainx Technologies',
@@ -29,7 +29,7 @@ export const companies = [
     role: 'Software Engineer',
     skills: ['ruby', 'rails', 'javascript', 'python'],
     period: '2018 - 2019',
-    logo: '/assets/images/logos/brainxtech.png'
+    logo: '/assets/images/logos/brainxtech.webp'
   },
   // {
   //   title: "Codenya Studio",
@@ -45,7 +45,7 @@ export const companies = [
     role: 'Software Engineer',
     skills: ['javascript', 'python', 'angular'],
     period: '2017 - 2018',
-    logo: '/assets/images/logos/brainplow.jpg'
+    logo: '/assets/images/logos/brainplow.webp'
   }
 ];
 
@@ -72,7 +72,7 @@ export const skillsArray = [
     name: 'Nextjs',
     description: 'Web development',
     type: 'Frontend',
-    image: '/assets/images/skills/nextjs.png'
+    image: '/assets/images/skills/nextjs.webp'
   },
   {
     name: 'Tailwind CSS',
@@ -168,7 +168,7 @@ export const skillsArray = [
     name: 'Figma',
     description: 'Collaborative Design',
     type: 'Design',
-    image: '/assets/images/skills/figma.png'
+    image: '/assets/images/skills/figma.webp'
   },
   {
     name: 'Photoshop',

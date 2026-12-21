@@ -2,6 +2,7 @@ import { GetStaticPaths, GetStaticProps } from 'next';
 import NextLink from 'next/link';
 import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
 import PageLayout from 'components/layouts/pageLayout';
+import { PrismGlobal } from 'components/theme/prism';
 import { BlockViewer } from 'components/blocks/block-viewer';
 import {
   BLOCKS,
@@ -35,6 +36,7 @@ export default function BlockPage({ block, category, files, previous, next }: Pr
       imageAlt={block.images?.alt}
       animate={false}
     >
+      <PrismGlobal />
       <div className="pt-12">
         <div className="px-4 pb-2 text-sm font-medium tracking-wider text-muted-foreground">
           {category.title}

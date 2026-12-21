@@ -13,7 +13,8 @@ export function BlockItem({ block, heading: Heading = 'h2' }: { block: BlockMeta
 
       <div className="flex flex-col gap-1 p-2">
         <Heading className="text-lg font-medium leading-snug text-balance">
-          <NextLink href={blockHref(block)} className="text-foreground no-underline">
+          {/* A block page carries its whole source, so it is fetched on hover, not as the card scrolls in. */}
+          <NextLink href={blockHref(block)} prefetch={false} className="text-foreground no-underline">
             <span className="absolute inset-0" aria-hidden />
             {block.title}
           </NextLink>

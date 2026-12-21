@@ -8,6 +8,7 @@ export function Overview() {
     <Panel className="screen-line-bottom-none screen-line-top-none">
       <h2 className="sr-only">Overview</h2>
       <PanelContent className="grid gap-y-2.5">
+        <p className="mb-1.5 text-pretty text-base leading-relaxed text-muted-foreground">{PROFILE.intro}</p>
         {PROFILE.jobs.map((job, index) => (
           <JobItem
             key={index}

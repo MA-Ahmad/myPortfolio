@@ -31,7 +31,7 @@ export function ProfileHeader() {
         <div data-web-cut className="screen-line-top mt-auto shrink-0 border-r border-line">
           <div className="mx-0.5 my-[3px] flex outline-none">
             <div data-spider-avatar data-spider-grab="the avatar" className="relative z-[2] size-[7.5rem] rounded-full min-[24rem]:size-32 sm:size-40">
-              <PixelAvatar src={`${PROFILE.avatar}&s=920`} alt={PROFILE.displayName} replayOnPress={false} />
+              <PixelAvatar src={PROFILE.avatarLarge} alt={PROFILE.displayName} replayOnPress={false} />
               <div className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-foreground/30 dark:ring-foreground/10" />
             </div>
           </div>

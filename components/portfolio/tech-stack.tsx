@@ -52,6 +52,10 @@ export function TechStack() {
                         <img
                           src={item.image}
                           alt=""
+                          width={14}
+                          height={14}
+                          loading="lazy"
+                          decoding="async"
                           className="pointer-events-none size-3.5 shrink-0 object-contain"
                         />
                         {item.name}

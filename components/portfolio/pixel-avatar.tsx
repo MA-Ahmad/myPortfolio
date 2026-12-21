@@ -35,7 +35,7 @@ export default function PixelAvatar({
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const showFinal = () => setShow(true);
 
-    const DURATION = 850, SPREAD = 1300, RISE = 1.1, FOCAL = 320, FOCUS_LEAD = 400, RIPPLE_MS = 800;
+    const DURATION = 650, SPREAD = 700, RISE = 1.1, FOCAL = 320, FOCUS_LEAD = 400, RIPPLE_MS = 800;
 
     // Sharp photo grows out from the center through a feathered circular mask.
     // At 220% the opaque core (70% of the mask's half-size) reaches past the corners.
@@ -239,6 +239,7 @@ export default function PixelAvatar({
         src={src}
         alt={alt}
         draggable={false}
+        fetchPriority="high"
         crossOrigin={cors ? 'anonymous' : undefined}
         onError={() => { if (cors) setCors(false); }}
         className={`relative z-[1] block size-full rounded-[inherit] object-cover ${show ? 'opacity-100' : 'opacity-0'}`}

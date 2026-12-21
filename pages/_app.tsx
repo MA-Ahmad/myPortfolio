@@ -5,7 +5,6 @@ import { Inter } from 'next/font/google';
 import { ThemeProvider } from 'next-themes';
 import { TooltipProvider } from '@radix-ui/react-tooltip';
 import AppLayout from 'components/layouts/appLayout';
-import { PrismGlobal } from 'components/theme/prism';
 import { useRouter } from 'next/router';
 import * as gtag from 'lib/gtag';
 import { AnimatePresence } from 'framer-motion';
@@ -57,7 +56,6 @@ function MyApp({ Component, pageProps }: AppPropsWithLayout) {
       `}</style>
       <div className={cn(inter.className, inter.variable)}>
         <TooltipProvider delayDuration={200}>
-          <PrismGlobal />
           {/* Theme Studio previews a page in a frame before opening it; that isn't a visit. */}
           <Analytics beforeSend={(event) => (window.self === window.top ? event : null)} />
           {getLayout(
