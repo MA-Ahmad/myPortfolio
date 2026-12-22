@@ -55,6 +55,24 @@ export const BLOCK_CATEGORIES: BlockCategory[] = [
 
 export const BLOCKS: BlockMeta[] = [
   {
+    name: 'football-stickers',
+    title: 'Football stickers',
+    description: 'A sheet of football club stickers to peel off, with the sound of it, and stick on a stamp-edged page.',
+    category: 'interactive',
+    createdAt: '2026-12-22',
+    files: ['football-stickers.tsx', 'sticker.tsx', 'stamp.tsx', 'peel.ts', 'carry.ts', 'sound.ts', 'clubs.ts', 'title.ts', 'football-stickers.module.css'],
+    iframeHeight: 640,
+    fitContent: true,
+    assets:
+      'The clubs’ crests, one per club in `clubs.ts`, at `public/blocks/football-stickers/logos/<id>.webp`. Without them the stickers are blank white die-cuts. The peel sounds, `peel-1.wav` to `peel-3.wav`, are in the folder above. The crests are the clubs’ trademarks.',
+    // One card for both color modes, on black like the other blocks'.
+    images: {
+      card: '/blocks/football-stickers/card.webp',
+      og: '/blocks/football-stickers/og.png',
+      alt: 'Eight football club crests as stickers on a grid page with a postage stamp’s edge, one half peeled off.'
+    }
+  },
+  {
     name: 'ember-intro',
     title: 'Ember intro',
     description: 'A loading intro: wings of fire spread around the avatar, then the avatar and name fly into place.',
