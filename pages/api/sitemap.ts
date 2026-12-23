@@ -3,7 +3,7 @@ import path from 'path';
 import matter from 'gray-matter';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { SITE_URL } from 'data/constants';
-import { blockHref, getBlocks, getUsedCategories } from 'blocks/registry';
+import { blockHref, getBlocks } from 'blocks/registry';
 
 // Theme and block preview pages are noindexed, and posts written on Dev.to name Dev.to as
 // canonical, so none of them are listed.
@@ -12,7 +12,6 @@ const PAGES = [
   '/blog',
   '/theme-studio',
   '/blocks',
-  ...getUsedCategories().map((category) => `/blocks/${category.name}`),
   ...getBlocks().map(blockHref)
 ];
 

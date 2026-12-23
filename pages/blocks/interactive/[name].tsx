@@ -3,22 +3,20 @@ import NextLink from 'next/link';
 import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
 import PageLayout from 'components/layouts/pageLayout';
 import { PrismGlobal } from 'components/theme/prism';
+import { BLOCKS_TITLE } from 'components/blocks/blocks-page';
 import { BlockViewer } from 'components/blocks/block-viewer';
 import {
   BLOCKS,
-  type BlockCategory,
   type BlockMeta,
   blockHref,
   getBlock,
-  getBlocks,
-  getCategory
+  getBlocks
 } from 'blocks/registry';
 import { type BlockFile, getBlockFiles } from 'lib/block-source';
 import { SITE_URL } from 'data/constants';
 
 type Props = {
   block: BlockMeta;
-  category: BlockCategory;
   files: BlockFile[];
   previous: BlockMeta | null;
   next: BlockMeta | null;
@@ -27,7 +25,7 @@ type Props = {
 const navButton =
   'inline-flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground no-underline transition-[color,transform] duration-150 ease-out hover:text-foreground active:scale-[0.94]';
 
-export default function BlockPage({ block, category, files, previous, next }: Props) {
+export default function BlockPage({ block, files, previous, next }: Props) {
   return (
     <PageLayout
       title={`${block.title} - Blocks`}
@@ -39,7 +37,7 @@ export default function BlockPage({ block, category, files, previous, next }: Pr
       <PrismGlobal />
       <div className="pt-12">
         <div className="px-4 pb-2 text-sm font-medium tracking-wider text-muted-foreground">
-          {category.title}
+          {BLOCKS_TITLE}
         </div>
         <h1 className="screen-line-top screen-line-bottom -translate-x-px px-4 text-4xl font-medium tracking-tight text-balance">
           {block.title}
@@ -51,11 +49,11 @@ export default function BlockPage({ block, category, files, previous, next }: Pr
 
       <div className="flex items-center justify-between gap-4 p-2 pl-4">
         <NextLink
-          href={`/blocks/${category.name}`}
+          href="/blocks"
           className="inline-flex h-7 items-center gap-2 text-sm text-muted-foreground no-underline transition-colors duration-150 hover:text-foreground"
         >
           <ArrowLeftIcon className="size-4" />
-          {category.title}
+          {BLOCKS_TITLE}
         </NextLink>
 
         <div className="flex items-center gap-2">
@@ -82,14 +80,13 @@ export default function BlockPage({ block, category, files, previous, next }: Pr
 }
 
 export const getStaticPaths: GetStaticPaths = async () => ({
-  paths: BLOCKS.map((block) => ({ params: { category: block.category, name: block.name } })),
+  paths: BLOCKS.map((block) => ({ params: { name: block.name } })),
   fallback: false
 });
 
 export const getStaticProps: GetStaticProps<Props> = async ({ params }) => {
   const block = getBlock(String(params?.name));
-  const category = block && getCategory(block.category);
-  if (!block || !category || block.category !== params?.category) return { notFound: true };
+  if (!block) return { notFound: true };
 
   const ordered = getBlocks();
   const index = ordered.findIndex((item) => item.name === block.name);
@@ -98,7 +95,6 @@ export const getStaticProps: GetStaticProps<Props> = async ({ params }) => {
   return {
     props: {
       block,
-      category,
       files,
       previous: ordered[index - 1] ?? null,
       next: ordered[index + 1] ?? null
