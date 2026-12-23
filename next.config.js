@@ -43,6 +43,12 @@ const nextConfig = {
         destination: '/theme-studio',
         permanent: true
       },
+      // Blocks had category pages; /blocks lists them all now.
+      {
+        source: '/blocks/interactive',
+        destination: '/blocks',
+        permanent: true
+      },
       // Pages removed in October 2026 whose content now lives on the home page.
       ...['/about', '/projects', '/tech-stack', '/open-source', '/developer-story'].map(
         (source) => ({ source, destination: '/', permanent: true })

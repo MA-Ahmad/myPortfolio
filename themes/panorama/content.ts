@@ -1,4 +1,4 @@
-import { BLOCKS } from 'blocks/registry';
+import { BLOCKS, blockHref } from 'blocks/registry';
 import { companies, skillsArray } from 'data/data';
 import { PROFILE } from 'data/profile';
 import { projectsList } from 'data/projectData';
@@ -69,7 +69,7 @@ export const PANORAMA_CONTENT = {
     .map((block) => ({
       title: block.title,
       text: block.description,
-      href: `/blocks/${block.category}/${block.name}`,
+      href: blockHref(block),
       image: block.images && {
         alt: block.images.alt,
         ...(typeof block.images.card === 'string'

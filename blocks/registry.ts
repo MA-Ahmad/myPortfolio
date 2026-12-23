@@ -1,23 +1,16 @@
 /**
- * Blocks: ready-made sections shown at /blocks, each with a live preview and its source.
+ * Blocks: animated, interactive pieces shown at /blocks, each with a live preview and its source.
  *
  * To add one, create `blocks/<name>/` with the component as `<name>.tsx` (default export) plus
  * any files it needs, list it in BLOCKS below, and add it to BLOCK_COMPONENTS in
  * `blocks/components.ts`. The files listed here are what the Code tab shows, read at build time.
  */
 
-export type BlockCategory = {
-  name: string;
-  title: string;
-  description: string;
-};
-
 export type BlockMeta = {
   /** Folder name and URL slug, e.g. `hero-01`. */
   name: string;
   title: string;
   description: string;
-  category: BlockCategory['name'];
   /** ISO date; listings show the newest first. */
   createdAt: string;
   /** Paths inside `blocks/<name>/`; the first is the entry file. */
@@ -43,22 +36,11 @@ export type BlockMeta = {
   images?: { card: string | { light: string; dark: string }; og: string; alt: string };
 };
 
-export const BLOCK_CATEGORIES: BlockCategory[] = [
-  { name: 'interactive', title: 'Interactive', description: 'Animated pieces you can scroll, drag and play with.' },
-  { name: 'hero', title: 'Hero', description: 'Opening sections that introduce a person or product.' },
-  { name: 'about', title: 'About', description: 'Profile, bio and social link sections.' },
-  { name: 'experience', title: 'Experience', description: 'Work history and timeline sections.' },
-  { name: 'projects', title: 'Projects', description: 'Project lists, cards and showcases.' },
-  { name: 'testimonials', title: 'Testimonials', description: 'Quotes and social proof.' },
-  { name: 'blog', title: 'Blog', description: 'Article lists and post layouts.' }
-];
-
 export const BLOCKS: BlockMeta[] = [
   {
     name: 'football-stickers',
     title: 'Football stickers',
     description: 'A sheet of football club stickers to peel off, with the sound of it, and stick on a stamp-edged page.',
-    category: 'interactive',
     createdAt: '2026-12-22',
     files: ['football-stickers.tsx', 'sticker.tsx', 'stamp.tsx', 'peel.ts', 'carry.ts', 'sound.ts', 'clubs.ts', 'title.ts', 'football-stickers.module.css'],
     iframeHeight: 640,
@@ -76,7 +58,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'ember-intro',
     title: 'Ember intro',
     description: 'A loading intro: wings of fire spread around the avatar, then the avatar and name fly into place.',
-    category: 'interactive',
     createdAt: '2026-12-03',
     files: ['ember-intro.tsx', 'engine.ts', 'gl.ts', 'palettes.ts', 'glow-data.ts', 'grid-data.ts'],
     iframeHeight: 640,
@@ -92,7 +73,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'blossom-picker',
     title: 'Blossom picker',
     description: 'A colour picker shaped like a flower: hover swells a petal while its neighbours give way on springs, and picking one slides out a curved bar of its shades.',
-    category: 'interactive',
     createdAt: '2026-12-01',
     files: [
       'blossom-picker.tsx',
@@ -117,7 +97,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'pixel-progress',
     title: 'Pixel progress',
     description: 'A loading bar made of glowing pixels.',
-    category: 'interactive',
     createdAt: '2026-11-30',
     files: ['pixel-progress.tsx', 'progress-bar.tsx', 'pixel-bar.ts', 'pixel-progress.module.css'],
     iframeHeight: 560,
@@ -133,7 +112,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'friday-deploy',
     title: 'Friday deploy',
     description: 'A deploy key that cracks and blows apart into glass shards when you press it. Roll back and it pieces itself together.',
-    category: 'interactive',
     createdAt: '2026-11-01',
     files: ['friday-deploy.tsx', 'blast.ts', 'fracture.ts', 'config.ts', 'blast.json', 'keycap.ts', 'server.tsx', 'sound.ts', 'friday-deploy.module.css'],
     iframeHeight: 720,
@@ -148,7 +126,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'world-globe',
     title: 'World globe',
     description: 'An isometric globe whose countries are separate plates: turn it any way, pull any country out of its socket, split it into its states or provinces, or break the whole map apart.',
-    category: 'interactive',
     createdAt: '2026-10-27',
     files: ['world-globe.tsx', 'live.tsx', 'country-find.tsx', 'globe.ts', 'camera.ts', 'use-fullscreen.ts', 'world-globe.module.css', 'divisions/index.json', 'divisions/build.mjs', 'iso-react.tsx', 'iso-kit.ts'],
     iframeHeight: 1040,
@@ -166,7 +143,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'chatgpt-postgres',
     title: 'ChatGPT Postgres',
     description: 'How OpenAI scaled PostgreSQL for 800 million ChatGPT users, animated: the first design and today’s, in normal traffic, a cache-miss spike and a primary failure.',
-    category: 'interactive',
     createdAt: '2026-10-27',
     files: [
       'chatgpt-postgres.tsx',
@@ -198,7 +174,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'api-lifecycle',
     title: 'API lifecycle',
     description: 'An isometric request bench that fetches a user profile through the gateway, server, cache and database.',
-    category: 'interactive',
     createdAt: '2026-10-26',
     files: [
       'api-lifecycle.tsx',
@@ -225,7 +200,6 @@ export const BLOCKS: BlockMeta[] = [
     name: 'movie-rack',
     title: 'Movie rack',
     description: 'A 3D rack of CD cases to scroll through, with a slot-machine pick.',
-    category: 'interactive',
     createdAt: '2026-10-25',
     files: ['movie-rack.tsx', 'rack-scene.ts', 'cover-texture.ts', 'movies.ts', 'movie-rack.module.css'],
     iframeHeight: 820,
@@ -247,24 +221,16 @@ export const DEFAULT_IFRAME_HEIGHT = 720;
 const byNewest = (a: BlockMeta, b: BlockMeta) =>
   new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
 
-export function getBlocks(category?: string): BlockMeta[] {
-  return BLOCKS.filter((block) => !category || block.category === category).sort(byNewest);
+export function getBlocks(): BlockMeta[] {
+  return [...BLOCKS].sort(byNewest);
 }
 
 export function getBlock(name: string): BlockMeta | undefined {
   return BLOCKS.find((block) => block.name === name);
 }
 
-export function getCategory(name: string): BlockCategory | undefined {
-  return BLOCK_CATEGORIES.find((category) => category.name === name);
-}
-
-/** Only categories that hold a block get a tab and a page. */
-export function getUsedCategories(): BlockCategory[] {
-  return BLOCK_CATEGORIES.filter((category) => BLOCKS.some((block) => block.category === category.name));
-}
-
-export const blockHref = (block: BlockMeta) => `/blocks/${block.category}/${block.name}`;
+/** `interactive` was a category; it stays in the URL so links to blocks keep working. */
+export const blockHref = (block: BlockMeta) => `/blocks/interactive/${block.name}`;
 
 /** The block as one Markdown document, for AI tools (pages/api/agents/blocks). */
 export const blockMarkdownPath = (block: BlockMeta) => `/blocks/${block.name}.md`;

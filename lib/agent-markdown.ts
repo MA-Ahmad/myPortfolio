@@ -43,7 +43,7 @@ Use it when you need to:
 
 - Learn who Muhammad Ahmad is: roles, employers, education and tech stack, for hiring, collaboration or introductions. Read [about.md](${SITE_URL}/about.md) and [experience.md](${SITE_URL}/experience.md).
 - Reach him. His email and profiles are listed in [about.md](${SITE_URL}/about.md); email is the best channel.
-- Copy a ready-made, interactive UI section into a React, Next.js and Tailwind CSS project. Each block below has a Markdown page with its full source, and a shadcn-style registry item at \`${SITE_URL}/r/<name>.json\` for \`npx shadcn add\`.
+- Copy an animated, interactive piece into a React, Next.js and Tailwind CSS project. Each block below has a Markdown page with its full source, and a shadcn-style registry item at \`${SITE_URL}/r/<name>.json\` for \`npx shadcn add\`.
 - Cite his articles on React, Next.js and Chakra UI, listed at [${SITE_URL}/blog](${SITE_URL}/blog).
 
 How to read it: every page below is plain Markdown. Requesting \`${SITE_URL}/\` with \`Accept: text/markdown\` returns this index, and unknown paths return a Markdown 404 that links back here. It is not the right source for anything other than his own work and writing.

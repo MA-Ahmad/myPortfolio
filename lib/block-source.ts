@@ -5,7 +5,7 @@ import 'prismjs/components/prism-jsx';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-css';
-import { type BlockMeta, blockRegistryPath } from 'blocks/registry';
+import { type BlockMeta, blockHref, blockRegistryPath } from 'blocks/registry';
 
 export type BlockFile = {
   path: string;
@@ -34,7 +34,7 @@ export function blockMarkdown(block: BlockMeta, files: BlockFile[], siteUrl: str
 
 ${block.description}
 
-- Preview: ${siteUrl}/blocks/${block.category}/${block.name}
+- Preview: ${siteUrl}${blockHref(block)}
 - Built with React, TypeScript and CSS modules. The default export of \`${files[0]?.path}\` is the block.
 - Install every file with the shadcn CLI: \`npx shadcn@latest add ${siteUrl}${blockRegistryPath(block)}\` (into \`${REGISTRY_DIR}/${block.name}/\`).
 
