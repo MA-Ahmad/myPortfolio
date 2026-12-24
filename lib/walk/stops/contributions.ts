@@ -8,6 +8,42 @@ const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) =
 const HOT = new THREE.Color('#ffffff').multiplyScalar(2.4);
 const HIGH = 5.6;
 
+/**
+ * A bar is one shape stretched to its height. Its top and foot are put back to their own size here,
+ * so a tall bar's bevel is as fine as a short one's.
+ */
+const keepBevel = (shader: { vertexShader: string }) => {
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <begin_vertex>',
+    `#include <begin_vertex>
+    float tall=length(instanceMatrix[1].xyz);float unstretch=min(1./tall,10.);
+    transformed.y=position.y>.5?1.-(1.-position.y)*unstretch:position.y*unstretch;`
+  );
+};
+
+const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
+  keepBevel(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float edge;varying float vEdge;varying float vHigh;varying float vRoof;')
+    .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal.y*=length(instanceMatrix[1].xyz);')
+    .replace('transformed.y=position.y>', 'vEdge=edge;vRoof=step(.9,normal.y);transformed.y=position.y>')
+    .replace('#include <project_vertex>', 'vHigh=transformed.y*tall;\n#include <project_vertex>');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vEdge;varying float vHigh;varying float vRoof;')
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      // Darker towards the foot, where bars stand close, and lighter on the roof and along the edges.
+      diffuseColor.rgb*=mix(.42,1.,smoothstep(0.,1.6,vHigh));
+      float line=vEdge*smoothstep(.1,.35,abs(dot(normalize(vNormal),normalize(vViewPosition))));
+      diffuseColor.rgb=diffuseColor.rgb*(1.+.35*vRoof)+(diffuseColor.rgb*.9+.05)*line;
+      // Reflections go wrong for a surface brighter than white, so what a lit bar has above that glows.
+      vec3 glow=max(diffuseColor.rgb-1.,0.)*step(1.6,vColor.r)*.5;
+      diffuseColor.rgb=min(diffuseColor.rgb,1.);`
+    )
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=glow;');
+};
+
 const blankYear = (): Activity[] =>
   Array.from({ length: 365 }, (_, i) => ({
     date: new Date(Date.now() - (364 - i) * 86400000).toISOString().slice(0, 10),
@@ -41,7 +77,7 @@ export class Contributions extends StopSet {
     const step = portrait ? { x: 0.62, z: 0.52 } : { x: 0.46, z: 0.8 };
     const rowGap = 7 * step.z + 3.6;
     const rows = Math.ceil(weeks / perRow);
-    this.size = { x: step.x * 0.76, z: step.z * 0.76 };
+    this.size = { x: step.x * 0.72, z: step.z * 0.72 };
     const most = Math.max(1, ...days.map((d) => d.count));
     const place = (week: number, day: number) => {
       const row = Math.floor(week / perRow);
@@ -52,12 +88,14 @@ export class Contributions extends StopSet {
       };
     };
 
-    const geometry = block(1, 1, 1, 0.07, 1);
-    const material = this.solid({ color: '#ffffff', edge: '#ffffff', metal: 0.3, rough: 0.4 });
-    // Bars carry their own shade, so their edges only lift it a little.
+    const geometry = block(this.size.x, 1, this.size.z, 0.035, 2);
+    const material = new THREE.MeshStandardMaterial({ metalness: 0.25, roughness: 0.42 });
     material.customProgramCacheKey = () => 'walk-bar';
-    material.onBeforeCompile = () => {};
+    material.onBeforeCompile = barShader;
     this.bars = new THREE.InstancedMesh(geometry, material, Math.max(1, days.length));
+    this.bars.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    this.bars.customDepthMaterial.customProgramCacheKey = () => 'walk-bar-depth';
+    this.bars.customDepthMaterial.onBeforeCompile = keepBevel;
     this.bars.castShadow = this.bars.receiveShadow = true;
     this.bars.frustumCulled = false;
     this.group.add(this.bars);
@@ -111,12 +149,13 @@ export class Contributions extends StopSet {
     this.thing('contributions', letters, [letters, plate]);
 
     this.tip = label(' ', { size: portrait ? 0.62 : 0.5 });
+    // Set before the outline, so both are drawn over the bars in front.
+    this.tip.material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, fog: false });
     this.tip.outlineWidth = '16%';
     this.tip.outlineColor = COLORS.background;
     this.tip.userData.unframed = true;
     this.tip.visible = false;
     this.tip.renderOrder = 5;
-    this.tip.material.depthTest = false;
     this.group.add(this.tip);
   }
 
@@ -132,7 +171,7 @@ export class Contributions extends StopSet {
     this.cells.forEach((c, i) => {
       // The field comes up in one sweep, inside the same time as any other set.
       const k = risen(away, c.order * 5, 6, 0.4);
-      this.m.makeScale(this.size.x, Math.max(0.02, c.h * k), this.size.z).setPosition(c.x, 0, c.z);
+      this.m.makeScale(1, Math.max(0.02, c.h * k), 1).setPosition(c.x, 0, c.z);
       this.bars.setMatrixAt(i, this.m);
     });
     this.bars.instanceMatrix.needsUpdate = true;

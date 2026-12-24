@@ -25,9 +25,13 @@ export type WalkOptions = {
 };
 
 /** Px of wheel travel from one stop to the next. */
-const WHEEL = 750;
-/** Quiet time after the last scroll before the walk drifts to the nearest stop. */
-const SETTLE = 320;
+const WHEEL = 1000;
+/** Quiet time after a scroll before the walk carries on to a stop: short, so it never pauses in between. */
+const SETTLE = 130;
+/** Share of the way that is enough to carry on instead of going back. */
+const ENOUGH = 0.22;
+/** Slow turns of a wheel this close together still add up. */
+const SAME_SCROLL = 1200;
 const KEY = new THREE.Vector3(-9, 17, 13).normalize();
 const SHADOW = 15;
 
@@ -62,6 +66,7 @@ export class Walk {
   private dead = false;
   private current = -1;
   private settle = 0;
+  private wheel = { from: 0, to: 0, at: -Infinity };
   private pointer = { x: 0, y: 0, dx: 0, dy: 0, inside: false };
   private lean = { x: 0, y: 0 };
   private ray = new THREE.Raycaster();
@@ -71,7 +76,7 @@ export class Walk {
   private drag: { id: number; x: number; y: number; from: number; moved: boolean; lastAt: number; lastP: number; speed: number } | null = null;
   private ratio: number;
   private shadowSize: number;
-  private pace = { frames: 0, time: 0, level: 0 };
+  private pace = { frames: 0, time: 0, level: 0, late: 0, before: 0, done: false };
   private veil: Veil | null = null;
   private removers: (() => void)[] = [];
   /** Turns the camera round what it looks at, in radians. Only for looking at the sets from the side. */
@@ -82,7 +87,7 @@ export class Walk {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     const phone = window.matchMedia('(pointer: coarse)').matches;
     this.ratio = Math.min(window.devicePixelRatio, 2);
-    this.shadowSize = phone ? 1024 : 2048;
+    this.shadowSize = phone ? 1024 : 4096;
     this.renderer.setClearColor(COLORS.haze);
     this.renderer.toneMapping = THREE.LinearToneMapping;
     this.renderer.toneMappingExposure = 1;
@@ -342,12 +347,31 @@ export class Walk {
 
   private scroll(delta: number) {
     if (this.options.reduced) return;
-    this.progress.to(clamp(this.progress.target + delta, 0, this.count - 1), 1.1);
+    const { wheel } = this;
+    const now = performance.now();
+    if (now - wheel.at > SAME_SCROLL || (wheel.to - wheel.from) * delta < 0) wheel.from = wheel.to = this.progress.target;
+    // The fading end of a trackpad's glide doesn't hold the walk back from settling.
+    const gliding = now - wheel.at < 100 && Math.abs(delta) * WHEEL < 6;
+    wheel.at = now;
+    wheel.to = clamp(wheel.to + delta, 0, this.count - 1);
+    if (gliding) return;
+    // Past `ENOUGH` it is one move to the next stop, so scrolling there has a single, even hill too.
+    const stop = this.headed();
+    const { target } = this.progress;
+    const ahead = delta > 0 ? Math.max(target, wheel.to, stop) : Math.min(target, wheel.to, stop);
+    if (ahead !== target) this.progress.to(ahead, moveTime(ahead - this.progress.value));
     window.clearTimeout(this.settle);
     this.settle = window.setTimeout(this.drift, SETTLE);
   }
+  /** The stop a scroll is on its way to. */
+  private headed() {
+    const { from, to } = this.wheel;
+    const stop = to > from ? Math.floor(to + 1 - ENOUGH) : to < from ? Math.ceil(to - 1 + ENOUGH) : Math.round(to);
+    return clamp(stop, 0, this.count - 1);
+  }
   private drift = () => {
-    this.progress.to(clamp(Math.round(this.progress.target), 0, this.count - 1), 1.8);
+    const stop = this.headed();
+    if (stop !== this.progress.target) this.progress.to(stop, moveTime(1));
   };
 
   // Pointing
@@ -522,15 +546,31 @@ export class Walk {
   private keepUp(real: number) {
     const { pace } = this;
     // Long gaps are a hidden tab, not slow graphics.
-    if (real <= 0 || real > 0.25) return;
+    if (pace.done || real <= 0 || real > 0.1) return;
     pace.frames++;
     pace.time += real;
     if (pace.time < 1.2) return;
-    const slow = pace.time / pace.frames > 1 / 50;
+    const took = pace.time / pace.frames;
+    const slow = took > 1 / 50;
     // Changing buffers takes a moment, so it waits until the camera is still.
     if (slow && this.moving) return;
     pace.frames = pace.time = 0;
-    if (!slow) return;
+    if (!slow) {
+      pace.late = pace.before = 0;
+      return;
+    }
+    // One bad moment is not a slow device.
+    if (++pace.late < 3) return;
+    const full = Math.min(window.devicePixelRatio, 2);
+    // Fewer pixels didn't help, so something else sets the pace (a Mac saving power draws 30 a second).
+    if (pace.before && took > pace.before * 0.9 && this.ratio < full) {
+      pace.done = true;
+      this.ratio = full;
+      this.renderer.setPixelRatio(full);
+      return;
+    }
+    pace.late = 0;
+    pace.before = took;
     if (this.ratio > 1) {
       this.ratio = Math.max(1, this.ratio - 0.25);
       this.renderer.setPixelRatio(this.ratio);

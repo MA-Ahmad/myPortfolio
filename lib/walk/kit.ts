@@ -134,6 +134,9 @@ export function block(w: number, h: number, d: number, radius = 0.06, segments =
   const geometry = new RoundedBoxGeometry(w, h, d, segments, radius);
   setEdges(geometry, (x, y, z) => (Math.max(x, y, z) > 0.985 ? 0 : 1));
   geometry.translate(0, h / 2, 0);
+  // Sides are made one by one and meet a hair apart; on exactly the same points no light gets through.
+  const at = geometry.getAttribute('position');
+  for (let i = 0; i < at.array.length; i++) at.array[i] = Math.round(at.array[i] * 8192) / 8192;
   return geometry;
 }
 
