@@ -1,14 +1,8 @@
 import * as THREE from 'three';
 
-/**
- * Bends the whole world in the vertex shaders, so everything keeps its real place on flat ground.
- * x: how much (0-1); y: radius; z: 0 the ground follows a curve laid out along the walk (`lay`), 1 the ground ahead of
- * the camera rolls up overhead; w: how far away that rolling starts.
- */
-export const bend = { value: new THREE.Vector4(0, 30, 1, 0) };
-const centre = { value: new THREE.Vector3() };
+/** Bends the whole world in the vertex shaders along a curve (`lay`), so everything keeps its real place on flat ground. */
 
-/** Places along the sheet, evenly spaced. Each has a point, how tall things stand there, and two directions. */
+/** Places along the ground, evenly spaced. Each has a point, how tall things stand there, and two directions. */
 export const PLACES = 256;
 const places = new Float32Array(PLACES * 3 * 4);
 const sheet = { value: null as THREE.DataTexture | null };
@@ -32,45 +26,31 @@ const PROJECT = `${plain.project}
   #if defined(STANDARD)||defined(LAMBERT)
     vec3 bN=inverseTransformDirection(vNormal,viewMatrix);
   #endif
-  if(uBend.z<.5){
-    float bK=clamp((-bAt.z-uSpan.x)/(uSpan.y-uSpan.x),0.,.99999)*${(PLACES - 1).toFixed(1)};
-    int bI=int(bK);float t=bK-float(bI);
-    float bStep=(uSpan.y-uSpan.x)/${(PLACES - 1).toFixed(1)};
-    vec4 bA=texelFetch(uSheet,ivec2(bI,0),0),bB=texelFetch(uSheet,ivec2(bI+1,0),0);
-    vec3 bTA=texelFetch(uSheet,ivec2(bI,1),0).xyz,bTB=texelFetch(uSheet,ivec2(bI+1,1),0).xyz;
-    vec3 bUp=normalize(mix(texelFetch(uSheet,ivec2(bI,2),0).xyz,texelFetch(uSheet,ivec2(bI+1,2),0).xyz,t));
-    vec3 bAlong=normalize(mix(bTA,bTB,t));
-    vec3 bSide=normalize(cross(bAlong,bUp));
-    float t2=t*t,t3=t2*t;
-    vec3 bP=(2.*t3-3.*t2+1.)*bA.xyz+(t3-2.*t2+t)*bStep*bTA+(3.*t2-2.*t3)*bB.xyz+(t3-t2)*bStep*bTB;
-    float bTall=bAt.y>0.?mix(bA.w,bB.w,t):1.;
-    float bGone=max(0.,abs(bAt.x)-uSides.x);
-    float bRoll=min(bGone/uSides.y,3.);
-    float bWay=sign(bAt.x);
-    if(bGone>0.){
-      float bLow=uSides.y-bAt.y;
-      bAt.x=bWay*(uSides.x+sin(bRoll)*bLow);
-      bAt.y=uSides.y-cos(bRoll)*bLow;
-      bTall=1.;
-    }
-    bAt.xyz=bP+bSide*bAt.x+bUp*bAt.y*bTall;
-    #if defined(STANDARD)||defined(LAMBERT)
-      bN=vec3(bN.x*cos(bRoll)-bWay*bN.y*sin(bRoll),bN.y*cos(bRoll)+bWay*bN.x*sin(bRoll),bN.z);
-      bN=bSide*bN.x+bUp*bN.y-bAlong*bN.z;
-    #endif
-  }else{
-    float bR=uBend.y/max(uBend.x,1e-3);
-    vec3 bDir=normalize(vec3(-viewMatrix[0][2],0.,-viewMatrix[2][2]));
-    float bGo=max(0.,dot(bAt.xyz-uBendAt,bDir)-uBend.w);
-    float bTurn=-min(bGo/bR,3.1);
-    float bY=bAt.y;
-    bAt.xyz+=bDir*(-sin(bTurn)*(bR-bY)-bGo);
-    bAt.y=bR-cos(bTurn)*(bR-bY);
-    #if defined(STANDARD)||defined(LAMBERT)
-      float bF=dot(bN,bDir);float bU=bN.y;
-      bN+=bDir*(bF*(cos(bTurn)-1.)+bU*sin(bTurn))+vec3(0.,bU*(cos(bTurn)-1.)-bF*sin(bTurn),0.);
-    #endif
+  float bK=clamp((-bAt.z-uSpan.x)/(uSpan.y-uSpan.x),0.,.99999)*${(PLACES - 1).toFixed(1)};
+  int bI=int(bK);float t=bK-float(bI);
+  float bStep=(uSpan.y-uSpan.x)/${(PLACES - 1).toFixed(1)};
+  vec4 bA=texelFetch(uSheet,ivec2(bI,0),0),bB=texelFetch(uSheet,ivec2(bI+1,0),0);
+  vec3 bTA=texelFetch(uSheet,ivec2(bI,1),0).xyz,bTB=texelFetch(uSheet,ivec2(bI+1,1),0).xyz;
+  vec3 bUp=normalize(mix(texelFetch(uSheet,ivec2(bI,2),0).xyz,texelFetch(uSheet,ivec2(bI+1,2),0).xyz,t));
+  vec3 bAlong=normalize(mix(bTA,bTB,t));
+  vec3 bSide=normalize(cross(bAlong,bUp));
+  float t2=t*t,t3=t2*t;
+  vec3 bP=(2.*t3-3.*t2+1.)*bA.xyz+(t3-2.*t2+t)*bStep*bTA+(3.*t2-2.*t3)*bB.xyz+(t3-t2)*bStep*bTB;
+  float bTall=bAt.y>0.?mix(bA.w,bB.w,t):1.;
+  float bGone=max(0.,abs(bAt.x)-uSides.x);
+  float bRoll=min(bGone/uSides.y,3.);
+  float bWay=sign(bAt.x);
+  if(bGone>0.){
+    float bLow=uSides.y-bAt.y;
+    bAt.x=bWay*(uSides.x+sin(bRoll)*bLow);
+    bAt.y=uSides.y-cos(bRoll)*bLow;
+    bTall=1.;
   }
+  bAt.xyz=bP+bSide*bAt.x+bUp*bAt.y*bTall;
+  #if defined(STANDARD)||defined(LAMBERT)
+    bN=vec3(bN.x*cos(bRoll)-bWay*bN.y*sin(bRoll),bN.y*cos(bRoll)+bWay*bN.x*sin(bRoll),bN.z);
+    bN=bSide*bN.x+bUp*bN.y-bAlong*bN.z;
+  #endif
   mvPosition=viewMatrix*bAt;
   gl_Position=projectionMatrix*mvPosition;
   #if defined(STANDARD)||defined(LAMBERT)
@@ -87,7 +67,7 @@ export class Place {
   tall = 1;
 }
 
-/** Hands the sheet's shape to the shaders. */
+/** Hands the curve's shape to the shaders. */
 export function lay(shape: Place[], from: number, to: number) {
   shape.forEach((p, i) => {
     places.set([p.at.x, p.at.y, p.at.z, p.tall], i * 4);
@@ -104,7 +84,7 @@ export function bendable(scene: THREE.Object3D) {
   THREE.ShaderChunk.project_vertex = PROJECT;
   THREE.ShaderChunk.common = `${plain.common}
 #ifdef WALK_BEND
-uniform vec4 uBend;uniform vec3 uBendAt;uniform vec2 uSpan;uniform vec2 uSides;uniform highp sampler2D uSheet;
+uniform vec2 uSpan;uniform vec2 uSides;uniform highp sampler2D uSheet;
 #endif`;
   scene.traverse((o) => {
     o.frustumCulled = false;
@@ -123,8 +103,6 @@ uniform vec4 uBend;uniform vec3 uBendAt;uniform vec2 uSpan;uniform vec2 uSides;u
       }
       material.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
         if (!text) compile.call(this, shader, renderer);
-        shader.uniforms.uBend = bend;
-        shader.uniforms.uBendAt = centre;
         shader.uniforms.uSheet = sheet;
         shader.uniforms.uSpan = span;
         shader.uniforms.uSides = sides;
@@ -136,11 +114,9 @@ uniform vec4 uBend;uniform vec3 uBendAt;uniform vec2 uSpan;uniform vec2 uSides;u
 export function straighten() {
   THREE.ShaderChunk.project_vertex = plain.project;
   THREE.ShaderChunk.common = plain.common;
-  bend.value.x = 0;
   sheet.value?.dispose();
   sheet.value = null;
 }
-export const bendAt = (at: THREE.Vector3) => centre.value.copy(at);
 
 /** The same geometry with no triangle side longer than `most`. */
 function divided(geometry: THREE.BufferGeometry, most = 1.4) {

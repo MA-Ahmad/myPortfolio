@@ -275,10 +275,10 @@ export class Walk {
     renderer.setSize(view.width, view.height, false);
     const curve = this.modes?.CURVES[this.options.view!];
     const framed: Framed[] = this.sets.map((set, i) =>
-      curve?.through ? frameFrom(set.points, (view.portrait ? [19, 18, 20] : [6.4, 7.8, 9.6])[i], view) : frameSet(set.points, set.pitch, view)
+      curve ? frameFrom(set.points, (view.portrait ? [19, 18, 20] : [6.4, 7.8, 9.6])[i], view) : frameSet(set.points, set.pitch, view)
     );
     // On curved ground the stops stand in one straight line.
-    this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, curve.gap ?? (view.portrait ? 22 : 20)));
+    this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, view.portrait ? 22 : 20));
     // Fog starts behind what is being looked at, wherever that ends up being.
     const far = Math.max(...framed.map((f) => f.distance));
     const fog = this.scene.fog as THREE.Fog;
