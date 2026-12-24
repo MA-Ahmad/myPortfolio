@@ -13,6 +13,7 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
+import { isWalking, parseWorld } from 'lib/walk3d/query';
 import {
   REDRAW_EVENT,
   type RedrawOrigin,
@@ -25,6 +26,8 @@ import {
 const PlayToolbar = dynamic(() => import('components/play/play-toolbar'), { ssr: false });
 // Same for redraw: the agents, rulers and toolbar load on the first press.
 const Redraw = dynamic(() => import('components/redraw/redraw'), { ssr: false });
+// And for the 3D walk (`/?type=3d`), which brings three.js.
+const Walk3D = dynamic(() => import('components/walk3d/walk3d'), { ssr: false });
 
 type RedrawRun = { id: number; origin?: RedrawOrigin };
 
@@ -57,6 +60,11 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
     requestRedraw();
   }, [router]);
 
+  const walking = isWalking(router.query);
+  const closeWalk = useCallback(() => {
+    router.replace('/', undefined, { shallow: true, scroll: false });
+  }, [router]);
+
   const closeRedraw = useCallback(() => setRun(null), []);
   const restartRedraw = useCallback(() => {
     blankPage();
@@ -70,7 +78,17 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
     >
       <PersonJsonLd />
       <Home contributions={contributions} socialStats={socialStats} />
-      <StudioDock />
+      {!walking && <StudioDock />}
+      {walking && (
+        <Walk3D
+          contributions={contributions}
+          world={parseWorld(router.query)}
+          onWorld={(world) =>
+            router.replace({ pathname: '/', query: { type: '3d', world } }, undefined, { shallow: true, scroll: false })
+          }
+          onClose={closeWalk}
+        />
+      )}
       {isPlaying(router.query) && <PlayToolbar />}
       {run && (
         <Redraw key={run.id} origin={run.origin} onClose={closeRedraw} onRestart={restartRedraw} />

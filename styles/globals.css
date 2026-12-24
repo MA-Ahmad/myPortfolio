@@ -1024,3 +1024,70 @@ html[data-redraw] [data-rd='on'] {
 header:has([data-command-menu-open]) {
   z-index: 70;
 }
+
+/* The 3D walk (`/?type=3d`, lib/walk3d): sections leave the flow and are placed by the engine. */
+.walk3d-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+}
+
+html[data-walk3d],
+html[data-walk3d] body {
+  background: #09090b;
+  overflow-anchor: none;
+}
+
+html[data-walk3d] [data-walk3d-stop] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  margin: 0;
+  transform-origin: 0 0;
+  background: var(--background);
+  box-shadow: 0 0 0 1px #3f3f46;
+}
+
+/* Outside the page's column these lines would run on across the scenery. */
+html[data-walk3d] [data-walk3d-stop]::before,
+html[data-walk3d] [data-walk3d-stop]::after,
+html[data-walk3d] [data-walk3d-stop] *::before,
+html[data-walk3d] [data-walk3d-stop] *::after {
+  max-width: 100%;
+}
+html[data-walk3d] [data-walk3d-stop] :is([class*='screen-line'], [class*='screen-dashed'])::before,
+html[data-walk3d] [data-walk3d-stop] :is([class*='screen-line'], [class*='screen-dashed'])::after,
+html[data-walk3d] [data-walk3d-stop]:is([class*='screen-line'])::before,
+html[data-walk3d] [data-walk3d-stop]:is([class*='screen-line'])::after {
+  left: 0;
+  width: 100%;
+}
+
+html[data-walk3d] [data-walk3d-moving],
+html[data-walk3d] [data-walk3d-moving] :not(svg *) {
+  transform-style: preserve-3d;
+}
+
+html[data-walk3d] :is(.guide-rails, .stripe-divider, footer, [data-mobile-dock]) {
+  display: none;
+}
+
+html[data-walk3d] [data-redraw-skip] {
+  visibility: hidden !important;
+}
+
+html[data-walk3d] [data-redraw-scope] {
+  background: transparent;
+}
+
+/* Not quite opaque on purpose: Chrome can cut the canvas short under a solid bar. */
+html[data-walk3d] header.sticky {
+  background: rgb(9 9 11 / 96%);
+}
+
+/* The walk is always dark. */
+html[data-walk3d] [aria-label='Toggle color mode'] {
+  visibility: hidden;
+}
