@@ -255,6 +255,15 @@ export class Walk {
       if (this.dead) return;
     }
     for (const o of culled) o.frustumCulled = true;
+    // The graphics card is still busy with all that; the first frame shown would wait for it.
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!done) return;
+    gl.flush();
+    for (let i = 0; i < 100 && !this.dead && gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED; i++) {
+      await new Promise((next) => setTimeout(next, 10));
+    }
+    gl.deleteSync(done);
   }
 
   /** Puts everything where it belongs at `p`. The scene is a function of this one number. */
