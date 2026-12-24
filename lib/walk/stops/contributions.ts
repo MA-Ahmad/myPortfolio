@@ -8,6 +8,13 @@ const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) =
 const HOT = new THREE.Color('#ffffff').multiplyScalar(2.4);
 const HIGH = 5.6;
 
+const blankYear = (): Activity[] =>
+  Array.from({ length: 365 }, (_, i) => ({
+    date: new Date(Date.now() - (364 - i) * 86400000).toISOString().slice(0, 10),
+    count: 0,
+    level: 0
+  }));
+
 /** The last year of GitHub contributions: one bar a day, a week per column, as tall as its count. */
 export class Contributions extends StopSet {
   pitch: number;
@@ -16,11 +23,15 @@ export class Contributions extends StopSet {
   private dates: Activity[];
   private tip: ReturnType<typeof label>;
   private hovered = -1;
+  private known: boolean;
   private m = new THREE.Matrix4();
   private size: { x: number; z: number };
 
-  constructor(days: Activity[], { portrait }: Layout) {
+  constructor(known: Activity[], { portrait }: Layout) {
     super();
+    // GitHub's numbers can be missing for a while: then the field lies flat and claims nothing.
+    this.known = known.length > 0;
+    const days = this.known ? known : blankYear();
     this.pitch = portrait ? 0.62 : 0.42;
     this.dates = days;
     const first = days.length ? weekdayOf(days[0].date) : 0;
@@ -86,7 +97,7 @@ export class Contributions extends StopSet {
     }
 
     // No comma: its tail would be sunk in the plate the number stands on.
-    const total = String(days.reduce((sum, d) => sum + d.count, 0));
+    const total = this.known ? String(days.reduce((sum, d) => sum + d.count, 0)) : 'GitHub';
     const sign = this.piece(rows, portrait ? 0 : -long / 2, (rows / 2) * rowGap + (portrait ? 2.6 : 4.6), 0);
     const number = lettering(total, portrait ? 1.35 : 1.3, 0.42);
     const plate = mesh(block(portrait ? long : 7.4, 0.72, 1), this.solid());
@@ -94,7 +105,7 @@ export class Contributions extends StopSet {
     plate.position.x = left + (portrait ? long / 2 : 3.7);
     const letters = mesh(number.geometry, this.solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 }));
     letters.position.set(left + 0.4, 0.72, -0.2);
-    const line = label('GitHub contributions in a year', { size: portrait ? 0.48 : 0.42, color: COLORS.soft, align: 'left' });
+    const line = label(this.known ? 'GitHub contributions in a year' : 'Not loading right now', { size: portrait ? 0.48 : 0.42, color: COLORS.soft, align: 'left' });
     line.position.set(left + 0.4, 0.36, 0.51);
     sign.add(plate, letters, line);
     this.thing('contributions', letters, [letters, plate]);
@@ -130,7 +141,7 @@ export class Contributions extends StopSet {
 
   /** Lights a day's bar and says what it was. `-1` for none. */
   hover(index: number, camera: THREE.Camera) {
-    if (index === this.hovered) return;
+    if (index === this.hovered || !this.known) return;
     if (this.hovered >= 0) this.bars.setColorAt(this.hovered, LEVELS[this.dates[this.hovered].level]);
     this.hovered = index;
     this.tip.visible = index >= 0;
