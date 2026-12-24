@@ -4,7 +4,7 @@ import { MONTHS, formatDay, weekdayOf } from 'lib/dates';
 import { COLORS, block, extrude, label, lettering, mesh } from '../kit';
 import { type Layout, StopSet, risen } from './set';
 
-const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
+export const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
 const HOT = new THREE.Color('#ffffff').multiplyScalar(2.4);
 const HIGH = 5.6;
 
@@ -12,7 +12,7 @@ const HIGH = 5.6;
  * A bar is one shape stretched to its height. Its top and foot are put back to their own size here,
  * so a tall bar's bevel is as fine as a short one's.
  */
-const keepBevel = (shader: { vertexShader: string }) => {
+export const keepBevel = (shader: { vertexShader: string }) => {
   shader.vertexShader = shader.vertexShader.replace(
     '#include <begin_vertex>',
     `#include <begin_vertex>
@@ -21,7 +21,7 @@ const keepBevel = (shader: { vertexShader: string }) => {
   );
 };
 
-const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
+export const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
   keepBevel(shader);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute float edge;varying float vEdge;varying float vHigh;varying float vRoof;')
@@ -44,7 +44,7 @@ const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=glow;');
 };
 
-const blankYear = (): Activity[] =>
+export const blankYear = (): Activity[] =>
   Array.from({ length: 365 }, (_, i) => ({
     date: new Date(Date.now() - (364 - i) * 86400000).toISOString().slice(0, 10),
     count: 0,

@@ -150,6 +150,12 @@ export function lettering(text: string, size: number, depth: number, bevel = siz
   return { geometry, width: max.x - min.x };
 }
 
+/** How far one letter stands from the next in `lettering` of that size. */
+export function advance(letter: string, size: number) {
+  const { glyphs, resolution } = solidFont!.data;
+  return ((glyphs[letter]?.ha ?? 0) * size) / 0.727 / resolution;
+}
+
 /** Shapes from SVG path data, y up, fitted to `height` and centred on x with the foot at y = 0. */
 export function svgShapes(paths: string[], height: number, unskew?: (p: THREE.Vector2) => void) {
   const markup = `<svg xmlns="http://www.w3.org/2000/svg">${paths.map((d) => `<path d="${d}"/>`).join('')}</svg>`;

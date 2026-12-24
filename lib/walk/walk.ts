@@ -4,6 +4,7 @@ import { City, PITCH } from './city';
 import { COLORS, loadFonts, release, studio } from './kit';
 import type { Mode, World } from './modes/mode';
 import type { ViewKey } from './modes/names';
+import type { SectionKey } from './designs/names';
 import { Follow, clamp, damp, moveTime, smooth } from './motion';
 import { type Framed, Route, type View, frameSet } from './route';
 import { About, type AboutContent } from './stops/about';
@@ -21,6 +22,8 @@ export type WalkOptions = {
   reduced: boolean;
   /** One of the other ways through the walk (`modes/`); without it, the walk itself. */
   view?: ViewKey;
+  /** Other designs of one section, each at a stop of its own, to choose from (`designs/`). */
+  designs?: SectionKey;
   onLoad: (share: number) => void;
   onStop: (index: number) => void;
   onSelect: (id: string) => void;
@@ -47,7 +50,7 @@ const nextFrame = () => new Promise<void>((done) => setTimeout(done, 0));
  * buttons and swipes only move its target.
  */
 export class Walk {
-  readonly count = 3;
+  count = 3;
   progress = new Follow(-1);
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -201,11 +204,13 @@ export class Walk {
     const { content } = this.options;
     this.view = this.readView();
     const layout = { portrait: this.view.portrait };
-    const makers = [
+    const { designs } = this.options;
+    const makers: (() => StopSet)[] = designs ? (await import('./designs')).makers(designs, content, this.avatar!, layout) : [
       () => new Intro(content.intro, this.avatar!, layout),
       () => new About(content.about, layout),
       () => new Contributions(content.days, layout)
     ];
+    this.count = makers.length;
     const sets: StopSet[] = [];
     for (const make of makers) {
       sets.push(make());
@@ -298,7 +303,7 @@ export class Walk {
       this.scene.remove(this.city.mesh);
       release(this.city.mesh);
     }
-    this.city = new City(this.options.content.days.map((d) => d.level), this.route, clearings, clearings[2], room);
+    this.city = new City(this.options.content.days.map((d) => d.level), this.route, clearings, this.options.designs ? { x: 0, z: 0, radius: 1e4 } : clearings[2], room);
     // Sides that roll up overhead face the light at a slant, which glares on anything smooth.
     if (curve?.sides) (this.city.mesh.material as THREE.MeshStandardMaterial).roughness = 0.85;
     this.scene.add(this.city.mesh);
@@ -393,7 +398,7 @@ export class Walk {
     this.sky.position.copy(camera.position);
     const lit = this.focused ?? this.lit;
     this.sets.forEach((set, i) => set.update(i - p, dt, lit, this.pressed));
-    this.city?.setCalm(smooth(1 - Math.abs(2 - p)));
+    this.city?.setCalm(this.options.designs ? 0.6 : smooth(1 - Math.abs(2 - p)));
   }
 
   private frame = (now: number) => {
