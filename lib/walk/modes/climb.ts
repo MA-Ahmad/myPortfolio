@@ -12,9 +12,10 @@ export class Climb extends Mode {
   private setting: Setting;
   private eye = new THREE.Vector3();
   private look = new THREE.Vector3();
-  private lifts: number[];
-  /** Where on the ground the camera rests at each stop, how high above it, and how far it rolls for the stop to look level. */
-  private rests: { z: number; y: number; roll: number }[];
+  /** Where on the ground the camera rests at each stop, how high above it, and how it is turned from the way the ground runs there. */
+  private rests: { z: number; y: number; turn: THREE.Euler }[];
+  /** Its height and turn at any distance along the ground: one smooth line through the rests. */
+  private pose: THREE.CubicInterpolant;
   private lean = { x: 0, y: 0 };
   private here = new Place();
   private under = new Place();
@@ -29,14 +30,14 @@ export class Climb extends Mode {
     this.fov = w.view.fov + (w.view.portrait ? 8 : 12);
     const { stops } = w.route;
     const spots = stops.map((s) => -s.position.z);
-    const ends = w.sets.map((set, i) => {
-      const z = set.points.map((p) => p.z);
-      return { back: spots[i] - Math.min(...z) };
-    });
-    const ways = [0, 1].map((i): [number, number] => [ends[i].back + 1, -stops[i + 1].eye.z]);
-    this.setting = { from: -stops[0].eye.z - 74, to: ends[2].back + 80, stops: spots, ways, time: 0, open: 0, portrait: w.view.portrait };
-    this.rests = stops.map((s, i) => (curve.round ? this.stand(i) : { z: s.eye.z, y: s.eye.y, roll: 0 }));
-    this.lifts = stops.map((_, i) => this.room(i));
+    const back = spots[2] - Math.min(...w.sets[2].points.map((p) => p.z));
+    this.setting = { from: -stops[0].eye.z - 74, to: back + 80, last: spots[2], open: 0, portrait: w.view.portrait };
+    this.rests = stops.map((_, i) => this.stand(i));
+    this.pose = new THREE.CubicInterpolant(
+      Float64Array.from(this.rests, (rest) => -rest.z),
+      Float64Array.from(this.rests.flatMap(({ y, turn }) => [y, turn.x, turn.y, turn.z])),
+      4
+    );
     // The ground itself, with points enough to bend at.
     const { from, to } = this.setting;
     const wide = (curve.half ?? 110) * 2;
@@ -56,7 +57,7 @@ export class Climb extends Mode {
   }
 
   /**
-   * Where the ground never lies flat, a stop is seen from the middle of the road all the same: finds the
+   * The ground never lies flat, and a stop is seen from the middle of it all the same: finds the
    * place there that is as far off and as high as the stop's framing asks, and turns the stop to face it.
    */
   private stand(i: number) {
@@ -85,7 +86,14 @@ export class Climb extends Mode {
     const { group } = sets[i];
     group.position.set(position.x, 0, position.z - look.z).applyAxisAngle(UP, turn).add(TO.set(0, 0, look.z));
     group.rotation.y = turn;
-    return { z, y, roll };
+    // The view from there, straightened for that slope and lifted, against the way the ground runs under the camera.
+    this.read(-z, under);
+    const from = TO.copy(under.at).addScaledVector(under.up, y);
+    const target = TARGET.copy(here.at).addScaledVector(side, look.x).addScaledVector(here.up, look.y);
+    const level = AWAY.copy(here.up).addScaledVector(side, -Math.tan(roll));
+    const view = new THREE.Quaternion().setFromRotationMatrix(this.m.lookAt(from, target, level));
+    view.multiply(LIFT.setFromAxisAngle(ACROSS.set(1, 0, 0), this.room(i)));
+    return { z, y, turn: new THREE.Euler().setFromQuaternion(this.lie(under, TURN).invert().multiply(view), 'YXZ') };
   }
 
   start() {
@@ -97,6 +105,12 @@ export class Climb extends Mode {
   /** Every stop stands from the start, so the next one can be seen. */
   away() {
     return 0;
+  }
+
+  /** How something standing straight on the ground there is turned. */
+  private lie({ along, up }: Place, out: THREE.Quaternion) {
+    this.m.makeBasis(ACROSS.crossVectors(along, up).normalize(), up, AWAY.copy(along).negate());
+    return out.setFromRotationMatrix(this.m);
   }
 
   /** The ground at a distance along it. */
@@ -117,7 +131,6 @@ export class Climb extends Mode {
     const { curve, setting, eye, look, here, under, side, seer } = this;
     this.time += dt;
     const p = clamp(progress.value, 0, 2);
-    setting.time = reduced ? 0 : this.time;
     setting.open = reduced ? 1 : smooth((this.time - 0.3) / 2.8);
     curve.shape(this.places, setting);
     lay(this.places, setting.from, setting.to);
@@ -128,41 +141,23 @@ export class Climb extends Mode {
     const t = p - i;
     route.read(p, eye, look);
     const { stops } = route;
-    const [from, to] = [this.rests[i], this.rests[i + 1]];
-    eye.z += lerp(from.z - stops[i].eye.z, to.z - stops[i + 1].eye.z, smooth(t));
+    eye.z += lerp(this.rests[i].z - stops[i].eye.z, this.rests[i + 1].z - stops[i + 1].eye.z, smooth(t));
     sets.forEach((set, n) => set.part(eye.z - stops[n].position.z, this.rests[n].z - stops[n].position.z, view.portrait ? 1.6 : (curve.lane ?? 2.6)));
-    // Nearly level all the way: a little lower between the objects than where it rests.
-    const gate = stops[i].position.z - 1;
-    const passing = smooth(eye.z > gate ? (from.z - eye.z) / (from.z - gate) : (eye.z - to.z) / (gate - to.z));
-    const rest = eye.z > gate ? from.y : to.y;
-    eye.y = lerp(rest, Math.min(rest, view.portrait ? 12 : i ? 5.4 : 5), passing);
     this.focus.copy(look);
 
-    // Then moved with the ground under what it looks at.
+    // Then moved with the ground it is over, and turned with it: the ground bends evenly, so nothing else has to
+    // happen between two stops, and the turning is as even as the going.
     this.read(-look.z, here);
     side.crossVectors(here.along, here.up).normalize();
     this.lean.x = damp(this.lean.x, pointer.x, 3, dt);
     this.lean.y = damp(this.lean.y, pointer.y, 3, dt);
-    const target = TARGET.copy(here.at).addScaledVector(side, look.x).addScaledVector(here.up, look.y);
-    // It keeps its height over the ground it is passing, not over the ground it looks at.
     this.read(-eye.z, under);
-    camera.position.copy(under.at).addScaledVector(under.up, eye.y);
-    // Between a stop's objects it looks along the ground they stand on, not yet up the slope.
-    if (passing) {
-      ACROSS.crossVectors(under.along, under.up);
-      AWAY.copy(camera.position).addScaledVector(under.along, target.distanceTo(camera.position));
-      AWAY.addScaledVector(ACROSS, ACROSS.dot(TO.subVectors(target, AWAY)));
-      target.lerp(AWAY, passing * 0.6);
-    }
-    const tip = lerp(from.roll, to.roll, smooth(t)) * setting.open;
-    camera.up.copy(here.up).addScaledVector(side, -Math.tan(tip)).normalize().lerp(under.up, passing);
-    camera.lookAt(target);
-    camera.up.set(0, 1, 0);
-    camera.rotateX(lerp(this.lifts[i], this.lifts[i + 1], smooth(t)));
+    const { 0: y, 1: pitch, 2: yaw, 3: tip } = this.pose.evaluate(-eye.z);
+    camera.position.copy(under.at).addScaledVector(under.up, y);
+    this.lie(under, camera.quaternion).multiply(TURN.setFromEuler(BY.set(pitch, yaw, tip, 'YXZ')));
 
     // The pointer's own camera stands on flat ground and turns the same way.
-    this.m.makeBasis(side, here.up, AWAY.copy(here.along).negate());
-    this.tilt.setFromRotationMatrix(this.m);
+    this.lie(here, this.tilt);
     TO.subVectors(camera.position, here.at);
     seer.position.set(TO.dot(side), TO.dot(here.up), look.z - TO.dot(here.along));
     seer.quaternion.copy(this.tilt).invert().multiply(camera.quaternion);
@@ -185,3 +180,6 @@ const AWAY = new THREE.Vector3();
 const ACROSS = new THREE.Vector3();
 const TO = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const TURN = new THREE.Quaternion();
+const LIFT = new THREE.Quaternion();
+const BY = new THREE.Euler();

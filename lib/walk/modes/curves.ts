@@ -7,17 +7,18 @@ import type { ViewKey } from './names';
 export type Setting = {
   from: number;
   to: number;
-  /** How far along each stop is. */
-  stops: number[];
-  /** The stretches between two stops where nothing stands and nobody rests: from behind one to where the next is seen from. */
-  ways: [number, number][];
-  /** Seconds since the view opened, and how much of the opening is done (0-1). */
-  time: number;
+  /** How far along the last stop is. */
+  last: number;
+  /** How much of the opening is done (0-1). */
   open: number;
   /** A tall, narrow picture. */
   portrait: boolean;
 };
 
+/**
+ * Every curve bends evenly from the first stop to the last. Where a bend begins or ends the camera has to start or
+ * stop turning, and that is felt as a jerk, so none does along the way.
+ */
 export type Curve = {
   /** Half the ground's width, for a ribbon; without it the city goes on to both sides. */
   half?: number;
@@ -26,8 +27,6 @@ export type Curve = {
   sides?: { from: number; radius: number };
   /** Half the way each stop's objects leave open for the camera, on a wide screen. */
   lane?: number;
-  /** Curves evenly all the way, also where the camera rests. */
-  round?: boolean;
   /** How far the camera looks up from each stop, in radians. */
   lift: number;
 };
@@ -62,30 +61,26 @@ function draw(places: Place[], s: Setting, turn: (x: number) => number) {
   }
 }
 
+/** Bends upward by `angle` radians from the first stop to the last, and by `wall` more behind that. */
+const bowl = (places: Place[], s: Setting, angle: number, wall: number) =>
+  draw(places, s, (x) => s.open * (angle / s.last + wall * bump(x, s.last + 9, s.to + 20)));
+
 /** You start at the bottom of ground that sweeps up in front of you, and climb it. */
 const rise: Curve = {
   lift: 0.16,
-  shape: (places, s) => {
-    const two = s.stops[2];
-    const breath = 1 + Math.sin(s.time * 0.5) * 0.02;
-    draw(places, s, (x) => s.open * breath * (0.56 * bump(x, ...s.ways[0]) + 0.56 * bump(x, ...s.ways[1]) + 2 * bump(x, two + 8, s.to + 30)));
-  }
+  shape: (places, s) => bowl(places, s, 1.12, 1.7)
 };
 
 /** Both sides of the city roll up as well, so the climb goes through a tunnel of blocks. */
 const tunnel: Curve = {
   sides: { from: 11, radius: 17 },
   lift: 0.12,
-  shape: (places, s) => {
-    const two = s.stops[2];
-    draw(places, s, (x) => s.open * (0.5 * bump(x, ...s.ways[0]) + 0.5 * bump(x, ...s.ways[1]) + 0.9 * bump(x, two + 10, s.to)));
-  }
+  shape: (places, s) => bowl(places, s, 1, 0.8)
 };
 
 /** A ribbon that climbs in one wide, even spiral. */
 const spiral: Curve = {
   half: 20,
-  round: true,
   lane: 4,
   lift: 0.06,
   shape: (places, s) => {
