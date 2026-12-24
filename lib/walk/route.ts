@@ -118,7 +118,7 @@ export class Route {
         const last = framed[i - 1];
         const step = portrait
           ? // Tall screens look down from higher up, so there the camera passes over the last set.
-            new THREE.Vector3(7, 0, -(last.eye.z - last.look.z + 15))
+            new THREE.Vector3(7, 0, -(last.eye.z - last.look.z + 11))
           : new THREE.Vector3(25, 0, -(last.distance + 15));
         eye.add(step.applyAxisAngle(UP, yaw - TURN));
       }

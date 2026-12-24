@@ -29,10 +29,12 @@ export class City {
     for (let i = -10; i <= last * 10; i++) {
       route.read(i / 10, eye, look);
       const at = new THREE.Vector2(eye.x, eye.z);
-      if (before) lines.push({ a: before, b: at, r: 6 });
+      if (before) lines.push({ a: before, b: at, r: 13 });
       if (i % 5 === 0) lines.push({ a: at, b: new THREE.Vector2(look.x, look.z), r: 7 });
       before = at;
     }
+    // After the last stop nothing covers the ground beside the camera, so no lone roof may poke into the picture.
+    if (before) lines.push({ a: before, b: before, r: 22 });
     route.stops.forEach((s, i) => {
       const next = route.stops[i + 1];
       if (next) lines.push({ a: new THREE.Vector2(s.eye.x, s.eye.z), b: new THREE.Vector2(next.position.x, next.position.z), r: 7 });
