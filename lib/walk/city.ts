@@ -6,7 +6,7 @@ export type Clearing = { x: number; z: number; radius: number };
 
 export const PITCH = 1.9;
 const REACH = 70;
-const SHADES = ['#0f0f12', '#131316', '#1a1a1e', '#28282d', '#414148'].map((c) => new THREE.Color(c));
+export const SHADES = ['#0f0f12', '#131316', '#1a1a1e', '#28282d', '#414148'].map((c) => new THREE.Color(c));
 
 const hash = (x: number, z: number) => {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
@@ -16,7 +16,11 @@ const hash = (x: number, z: number) => {
 /** The Commits setting: a city of blocks, as tall as the days in `levels`, that keeps the route clear. */
 export class City {
   mesh: THREE.InstancedMesh;
+  /** Where each block stands, in the order they are drawn. */
+  blocks: { x: number; z: number; h: number; level: number }[] = [];
   private calm = { value: 0 };
+  /** A ring of blocks jumping up: where it started (x, z), how far out it is, and how strong. */
+  wave = { value: new THREE.Vector4() };
   private all: number;
 
   constructor(levels: number[], route: Route, clearings: Clearing[], calmAt: Clearing) {
@@ -70,9 +74,16 @@ export class City {
     const material = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.5 });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uCalm = this.calm;
+      shader.uniforms.uWave = this.wave;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float calm;uniform float uCalm;varying vec2 vTop;varying float vUp;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTop=position.xz;vUp=normal.y;transformed.y*=1.-uCalm*calm*.94;');
+        .replace('#include <common>', '#include <common>\nattribute float calm;uniform float uCalm;uniform vec4 uWave;varying vec2 vTop;varying float vUp;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vTop=position.xz;vUp=normal.y;transformed.y*=1.-uCalm*calm*.94;
+          float wOff=distance(instanceMatrix[3].xz,uWave.xy)-uWave.z;
+          transformed.y+=uWave.w*exp(-wOff*wOff*.05)/length(instanceMatrix[1].xyz)*position.y;`
+        );
       // A thin bright line round each roof.
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vTop;varying float vUp;')
@@ -91,6 +102,7 @@ export class City {
       this.mesh.setColorAt(i, SHADES[b.level]);
     });
     this.all = blocks.length;
+    this.blocks = blocks;
   }
 
   /** 1 when the contributions field has the ground to itself. */

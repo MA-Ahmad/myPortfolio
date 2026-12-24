@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import type { Activity } from 'lib/github-contributions';
 import { City, PITCH } from './city';
 import { COLORS, loadFonts, release, studio } from './kit';
+import { Controls } from './modes/controls';
+import { Ground } from './modes/ground';
+import type { Hud, Mode, World } from './modes/mode';
+import type { ViewKey } from './modes/names';
+import { Sound } from './modes/sound';
 import { Follow, clamp, damp, moveTime, smooth } from './motion';
 import { type Framed, Route, type View, frameSet } from './route';
 import { About, type AboutContent } from './stops/about';
@@ -17,6 +22,9 @@ export type WalkOptions = {
   /** Px at the top and bottom that the header and the bar cover, read at every resize. */
   covered: () => { top: number; bottom: number };
   reduced: boolean;
+  /** One of the other ways through the walk (`modes/`); without it, the walk itself. */
+  view?: ViewKey;
+  onHud?: (hud: Hud) => void;
   onLoad: (share: number) => void;
   onStop: (index: number) => void;
   onSelect: (id: string) => void;
@@ -34,6 +42,8 @@ const ENOUGH = 0.22;
 const SAME_SCROLL = 1200;
 const KEY = new THREE.Vector3(-9, 17, 13).normalize();
 const SHADOW = 15;
+/** Views that are steered use the wide arrangement on every screen; only their own camera differs. */
+const WIDE = { width: 1440, height: 900, top: 65, bottom: 62, portrait: false, fov: 36 };
 
 const nextFrame = () => new Promise<void>((done) => setTimeout(done, 0));
 
@@ -54,6 +64,13 @@ export class Walk {
   private key = new THREE.DirectionalLight('#ffffff', 2.6);
   private rim = new THREE.DirectionalLight('#ffffff', 1.2);
   private sky!: THREE.Mesh;
+  private floor!: THREE.Mesh;
+  private modes: typeof import('./modes') | null = null;
+  private bending: typeof import('./modes/bend') | null = null;
+  private mode: Mode | null = null;
+  private controls: Controls | null = null;
+  readonly sound = new Sound();
+  private reach = SHADOW;
   private environment: THREE.WebGLRenderTarget | null = null;
   private avatar: THREE.Texture | null = null;
   private view!: View;
@@ -102,7 +119,14 @@ export class Walk {
   /** Builds every stop, readies everything on the graphics card, then starts. */
   async start() {
     const { content, onLoad } = this.options;
-    const [avatar] = await Promise.all([new THREE.TextureLoader().loadAsync(content.intro.avatar), loadFonts()]);
+    const [avatar, , modes, bending] = await Promise.all([
+      new THREE.TextureLoader().loadAsync(content.intro.avatar),
+      loadFonts(),
+      this.options.view ? import('./modes') : null,
+      this.options.view ? import('./modes/bend') : null
+    ]);
+    this.modes = modes;
+    this.bending = bending;
     if (this.dead) return avatar.dispose();
     avatar.colorSpace = THREE.SRGBColorSpace;
     avatar.anisotropy = 8;
@@ -117,8 +141,11 @@ export class Walk {
     this.listen();
     this.ready = true;
     onLoad(1);
-    this.progress.jump(this.options.reduced ? 0 : -1);
-    if (!this.options.reduced) this.progress.to(0, 2.2);
+    if (this.mode) this.mode.start();
+    else {
+      this.progress.jump(this.options.reduced ? 0 : -1);
+      if (!this.options.reduced) this.progress.to(0, 2.2);
+    }
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -141,10 +168,10 @@ export class Walk {
     cam.updateProjectionMatrix();
     scene.add(key, key.target, rim, rim.target);
 
-    const ground = new THREE.Mesh(
+    const ground = (this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2),
       floor()
-    );
+    ));
     ground.receiveShadow = true;
     scene.add(ground);
 
@@ -177,7 +204,7 @@ export class Walk {
   private async build(onLoad?: (share: number) => void) {
     const { content } = this.options;
     this.view = this.readView();
-    const layout = { portrait: this.view.portrait };
+    const layout = { portrait: this.view.portrait && !this.roams };
     const makers = [
       () => new Intro(content.intro, this.avatar!, layout),
       () => new About(content.about, layout),
@@ -206,6 +233,60 @@ export class Walk {
     await this.warm(onLoad);
   }
 
+  private get roams() {
+    return !!this.options.view && this.options.view !== 'fold' && this.options.view !== 'torch';
+  }
+
+  /** Starts the chosen view on the walk as it is laid out now. */
+  private enter() {
+    const { view, content, canvas, onHud, onSelect, reduced } = this.options;
+    if (!view || !this.modes || !this.bending) return;
+    if (this.mode) {
+      this.mode.leave();
+      this.scene.remove(this.mode.group);
+      release(this.mode.group);
+    }
+    this.controls ??= new Controls(canvas);
+    for (const set of this.sets) set.update(0, 0, null, null);
+    this.scene.updateMatrixWorld(true);
+    const { scene, camera, renderer, sets, route, city, floor, sky, key, rim, progress, sound, controls } = this;
+    const world: World = {
+      scene, camera, renderer, sets, route, city: city!, floor, sky, key, rim, progress, sound, controls, reduced,
+      view: this.view,
+      days: content.days,
+      avatar: this.avatar!.clone(),
+      ground: new Ground(sets, city!),
+      say: (hud) => onHud?.(hud),
+      select: onSelect
+    };
+    const Kind = this.modes.MODES[view];
+    const mode = (this.mode = new Kind(world));
+    if (!mode.scrolls) controls.onTap = (x, y) => mode.tap(x, y);
+    controls.onPress = () => mode.press();
+    scene.add(mode.group);
+    const fog = scene.fog as THREE.Fog;
+    [fog.near, fog.far] = mode.fog;
+    camera.fov = mode.fov;
+    camera.near = mode.near;
+    camera.updateProjectionMatrix();
+    this.reach = mode.reach;
+    const lamp = this.key.shadow.camera;
+    lamp.left = lamp.bottom = -mode.reach;
+    lamp.right = lamp.top = mode.reach;
+    lamp.updateProjectionMatrix();
+    if (Kind.bent) {
+      // A bent floor needs points to bend at.
+      this.floor.geometry.dispose();
+      this.floor.geometry = new THREE.PlaneGeometry(440, 440, 220, 220).rotateX(-Math.PI / 2);
+      this.bending.bendable(scene);
+    }
+    mode.start();
+  }
+  /** Begins the view again. */
+  restart() {
+    this.mode?.start();
+  }
+
   /** Frames every stop for the window's shape and lays the route and the city out from that. */
   private lay() {
     const { view, camera, renderer } = this;
@@ -214,8 +295,9 @@ export class Walk {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(this.ratio);
     renderer.setSize(view.width, view.height, false);
-    const framed: Framed[] = this.sets.map((set) => frameSet(set.points, set.pitch, view));
-    this.route = new Route(framed, view.portrait);
+    const frame = this.roams ? WIDE : view;
+    const framed: Framed[] = this.sets.map((set) => frameSet(set.points, set.pitch, frame));
+    this.route = new Route(framed, frame.portrait);
     // Fog starts behind what is being looked at, wherever that ends up being.
     const far = Math.max(...framed.map((f) => f.distance));
     const fog = this.scene.fog as THREE.Fog;
@@ -235,6 +317,7 @@ export class Walk {
     this.city = new City(this.options.content.days.map((d) => d.level), this.route, clearings, clearings[2]);
     this.scene.add(this.city.mesh);
     this.scene.updateMatrixWorld(true);
+    this.enter();
   }
 
   /** Compiles every shader and draws every stop once out of sight, so nothing is new when it is first seen. */
@@ -248,7 +331,8 @@ export class Walk {
       o.frustumCulled = false;
     });
     for (let i = 0; i < this.sets.length; i++) {
-      this.pose(i, 0);
+      if (this.mode) this.conduct(0);
+      else this.pose(i, 0);
       this.renderer.render(this.scene, this.camera);
       onLoad?.(0.8 + 0.2 * ((i + 1) / this.sets.length));
       await nextFrame();
@@ -266,23 +350,39 @@ export class Walk {
     gl.deleteSync(done);
   }
 
-  /** Puts everything where it belongs at `p`. The scene is a function of this one number. */
-  private pose(p: number, dt: number) {
-    const { eye, look, camera, key, rim } = this;
-    this.route.read(p, eye, look);
-    // Shadow texels stay put on the ground as the light follows, so edges don't crawl.
-    const texel = (SHADOW * 2) / this.shadowSize;
+  /** The light follows `at`; shadow texels stay put on the ground as it does, so edges don't crawl. */
+  private shine(at: THREE.Vector3, eye: THREE.Vector3) {
+    const { key, rim } = this;
+    const texel = (this.reach * 2) / this.shadowSize;
     SIDE.crossVectors(UP, KEY).normalize();
     RISE.crossVectors(KEY, SIDE);
-    const a = Math.round(look.dot(SIDE) / texel) * texel;
-    const b = Math.round(look.dot(RISE) / texel) * texel;
-    const c = look.dot(KEY);
-    key.target.position.set(0, 0, 0).addScaledVector(SIDE, a).addScaledVector(RISE, b).addScaledVector(KEY, c);
+    const a = Math.round(at.dot(SIDE) / texel) * texel;
+    const b = Math.round(at.dot(RISE) / texel) * texel;
+    key.target.position.set(0, 0, 0).addScaledVector(SIDE, a).addScaledVector(RISE, b).addScaledVector(KEY, at.dot(KEY));
     key.position.copy(key.target.position).addScaledVector(KEY, 45);
-    BACK.copy(look).sub(eye).setY(0).normalize();
-    rim.target.position.copy(look);
-    rim.position.copy(look).addScaledVector(BACK, 20).addScaledVector(UP, 11);
+    BACK.copy(at).sub(eye).setY(0).normalize();
+    rim.target.position.copy(at);
+    rim.position.copy(at).addScaledVector(BACK, 20).addScaledVector(UP, 11);
     rim.position.x += 14;
+  }
+
+  /** One frame of a view, which places the camera itself. */
+  private conduct(dt: number) {
+    const mode = this.mode!;
+    this.controls!.read();
+    mode.update(dt);
+    this.camera.updateMatrixWorld();
+    this.sky.position.copy(this.camera.position);
+    this.shine(mode.focus, this.camera.position);
+    const pointed = (mode as { pointed?: string | null }).pointed ?? null;
+    this.sets.forEach((set, i) => set.update(mode.scrolls ? Math.max(0, i - this.progress.value) : 0, dt, this.focused ?? pointed, null));
+  }
+
+  /** Puts everything where it belongs at `p`. The scene is a function of this one number. */
+  private pose(p: number, dt: number) {
+    const { eye, look, camera } = this;
+    this.route.read(p, eye, look);
+    this.shine(look, eye);
 
     // Pointer lean and a slow drift, both round what is looked at.
     const drift = this.options.reduced ? 0 : 0.0075;
@@ -317,8 +417,11 @@ export class Walk {
     this.progress.step(dt);
     this.lean.x = damp(this.lean.x, this.pointer.x, 3, dt);
     this.lean.y = damp(this.lean.y, this.pointer.y, 3, dt);
-    this.pose(this.progress.value, dt);
-    if (this.pointer.inside && !this.drag) this.point();
+    if (this.mode) this.conduct(dt);
+    else {
+      this.pose(this.progress.value, dt);
+      if (this.pointer.inside && !this.drag) this.point();
+    }
     this.renderer.render(this.scene, this.camera);
     this.veil?.draw(this.renderer, dt);
     const nearest = clamp(Math.round(this.progress.value), 0, this.count - 1);
@@ -392,6 +495,8 @@ export class Walk {
 
   private listen() {
     const { canvas } = this.options;
+    this.watch(canvas);
+    if (this.mode && !this.mode.scrolls) return;
     let wheeled = 0;
     this.on<WheelEvent>(canvas, 'wheel', (e) => {
       e.preventDefault();
@@ -423,7 +528,7 @@ export class Walk {
         d.moved = true;
         this.pressed = null;
       }
-      if (this.options.reduced) return;
+      if (this.options.reduced || (this.mode?.points && e.pointerType !== 'mouse')) return;
       // A swipe up or to the left goes on; most of a screen is one stop.
       const travel = Math.abs(dy) > Math.abs(dx) ? dy / (this.view.height * 0.55) : dx / (this.view.width * 0.8);
       const p = clamp(d.from + travel, 0, this.count - 1);
@@ -456,7 +561,10 @@ export class Walk {
       this.drag = null;
       const id = this.pressed;
       this.pressed = null;
-      if (d.moved) {
+      if (d.moved && this.mode?.points && e.pointerType !== 'mouse') {
+        this.aim(e);
+        this.mode.tap(this.pointer.dx, this.pointer.dy);
+      } else if (d.moved) {
         if (this.options.reduced) {
           const dx = d.x - e.clientX;
           const dy = d.y - e.clientY;
@@ -468,6 +576,9 @@ export class Walk {
         const quick = e.timeStamp - d.lastAt < 80 ? d.speed * 260 : 0;
         const from = Math.round(d.from);
         this.go(clamp(Math.round(d.lastP + quick), from - 1, from + 1));
+      } else if (this.mode) {
+        this.aim(e);
+        if (e.type === 'pointerup') this.mode.tap(this.pointer.dx, this.pointer.dy);
       } else if (id && e.type === 'pointerup') {
         this.aim(e);
         if (this.find()?.id === id) this.options.onSelect(id);
@@ -483,6 +594,10 @@ export class Walk {
       e.preventDefault();
       this.by(steps[e.key]);
     });
+  }
+
+  /** Lays everything out again when the window changes. */
+  private watch(canvas: HTMLCanvasElement) {
     let resized = 0;
     const observer = new ResizeObserver(() => {
       window.clearTimeout(resized);
@@ -502,7 +617,7 @@ export class Walk {
     if (same) return;
     const turned = view.portrait !== this.view.portrait;
     this.view = view;
-    if (turned) void this.build();
+    if (turned && !this.roams) void this.build();
     else this.lay();
   };
 
@@ -612,6 +727,10 @@ export class Walk {
     cancelAnimationFrame(this.raf);
     window.clearTimeout(this.settle);
     for (const remove of this.removers) remove();
+    this.mode?.leave();
+    this.controls?.dispose();
+    this.sound.dispose();
+    this.bending?.straighten();
     release(this.scene);
     for (const set of this.sets) release(set.group);
     this.veil?.dispose();

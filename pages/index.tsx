@@ -13,7 +13,7 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
-import { isOldWalk, isWalk } from 'lib/walk/query';
+import { isOldWalk, isWalk, walkView } from 'lib/walk/query';
 import { parseWorld } from 'lib/walk3d/query';
 import {
   REDRAW_EVENT,
@@ -83,7 +83,15 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
       <PersonJsonLd />
       <Home contributions={contributions} socialStats={socialStats} />
       {!walking && !oldWalking && <StudioDock />}
-      {walking && <Walk contributions={contributions} onClose={closeWalk} />}
+      {walking && (
+        <Walk
+          key={walkView(router.query) ?? 0}
+          contributions={contributions}
+          view={walkView(router.query)}
+          onView={(view) => router.replace({ pathname: '/', query: { ...router.query, view } }, undefined, { shallow: true, scroll: false })}
+          onClose={closeWalk}
+        />
+      )}
       {oldWalking && (
         <Walk3D
           contributions={contributions}

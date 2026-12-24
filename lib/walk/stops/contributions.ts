@@ -6,6 +6,7 @@ import { type Layout, StopSet, risen } from './set';
 
 const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
 const HOT = new THREE.Color('#ffffff').multiplyScalar(2.4);
+const TINT = new THREE.Color();
 const HIGH = 5.6;
 
 /**
@@ -161,6 +162,31 @@ export class Contributions extends StopSet {
 
   get picks() {
     return this.bars;
+  }
+
+  /** The bars as boxes, for what drives and rolls through the field. */
+  boxes() {
+    return this.cells.map((c) => ({ x: c.x, z: c.z, w: this.size.x / 2, d: this.size.z / 2, low: 0, top: c.h }));
+  }
+  /** Which days stand in each week, first to last. */
+  weeks() {
+    const first = this.dates.length ? weekdayOf(this.dates[0].date) : 0;
+    const weeks: { index: number; day: number; count: number; level: number }[][] = [];
+    this.dates.forEach((d, i) => {
+      (weeks[Math.floor((first + i) / 7)] ??= []).push({ index: i, day: (first + i) % 7, count: d.count, level: d.level });
+    });
+    return weeks;
+  }
+  placeOf(index: number) {
+    return this.cells[index];
+  }
+  /** Lifts a bar and lights it in `color`, by how much (0-1). For the views that play on the field. */
+  strike(index: number, k: number, color: THREE.Color) {
+    const c = this.cells[index];
+    this.bars.setMatrixAt(index, this.m.makeScale(1, c.h * (1 + k * 0.25) + k * 0.7, 1).setPosition(c.x, 0, c.z));
+    this.bars.setColorAt(index, TINT.copy(LEVELS[this.dates[index].level]).lerp(color, Math.min(1, k * 1.2)));
+    this.bars.instanceMatrix.needsUpdate = true;
+    if (this.bars.instanceColor) this.bars.instanceColor.needsUpdate = true;
   }
 
   protected extraPoints() {
