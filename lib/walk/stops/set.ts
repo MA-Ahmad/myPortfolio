@@ -1,0 +1,118 @@
+import * as THREE from 'three';
+import { clamp, damp, smooth } from '../motion';
+import { type SolidMaterial, solid, type SolidOptions } from '../kit';
+
+export type Layout = { portrait: boolean };
+
+/** Something in a stop that can be pointed at and selected. */
+export type Thing = {
+  id: string;
+  /** Moves a little when lit or pressed. */
+  body: THREE.Object3D;
+  meshes: THREE.Object3D[];
+  materials: SolidMaterial[];
+  /** Keycaps go down when pressed; everything else lifts slightly when lit. */
+  key?: boolean;
+  lit: number;
+  pressed: number;
+};
+
+type Piece = { group: THREE.Group; height: number; order: number; early: number };
+
+/** Share of a set that already stands above the ground when seen from the stop before. */
+const EARLY = 0.32;
+/** Stops' worth of camera travel between two pieces starting to rise, and for all of them. */
+const STAGGER = 0.03;
+const STAGGER_ALL = 0.15;
+
+/** How far out of the ground (0-1) a piece is, when the camera is at `away` stops from its set. */
+export function risen(away: number, order: number, count: number, early = EARLY) {
+  if (away <= 0) return 1;
+  if (away >= 1) return early * smooth(2 - away);
+  const travelled = 1 - away;
+  const start = 0.12 + (count > 1 ? (order / (count - 1)) * Math.min(STAGGER_ALL, STAGGER * (count - 1)) : 0);
+  return early + (1 - early) * smooth((travelled - start) / (0.8 - 0.12 - STAGGER_ALL));
+}
+
+/** One stop: objects standing on the ground, which rise out of it as the camera arrives. */
+export abstract class StopSet {
+  group = new THREE.Group();
+  things: Thing[] = [];
+  /** Corners of everything that has to be in the frame. */
+  points: THREE.Vector3[] = [];
+  abstract pitch: number;
+  protected pieces: Piece[] = [];
+  private away = NaN;
+
+  /** A part that rises as one. Build it standing on y = 0. Words wait below (`early` 0): half a word reads as a mistake. */
+  protected piece(order: number, x = 0, z = 0, early = EARLY) {
+    const group = new THREE.Group();
+    const holder = new THREE.Group();
+    holder.position.set(x, 0, z);
+    holder.add(group);
+    this.group.add(holder);
+    this.pieces.push({ group, height: 0, order, early });
+    return group;
+  }
+
+  protected thing(id: string, body: THREE.Object3D, meshes: THREE.Mesh[], key = false) {
+    // Whatever moves it, moves it from where it was built.
+    body.userData.y ??= body.position.y;
+    const materials = meshes.map((m) => m.material as SolidMaterial).filter((m) => m.lit);
+    this.things.push({ id, body, meshes, materials: Array.from(new Set(materials)), key, lit: 0, pressed: 0 });
+  }
+
+  protected solid = (options?: SolidOptions) => solid(options);
+
+  /** Call once everything is built and its text is laid out. */
+  measure() {
+    this.group.updateMatrixWorld(true);
+    const inverse = this.group.matrixWorld.clone().invert();
+    const box = new THREE.Box3();
+    this.points = this.extraPoints();
+    for (const piece of this.pieces) {
+      piece.height = 0;
+      piece.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.geometry || !m.visible || m.userData.unframed) return;
+        m.geometry.computeBoundingBox();
+        box.copy(m.geometry.boundingBox!);
+        if (box.isEmpty()) return;
+        const toSet = inverse.clone().multiply(m.matrixWorld);
+        for (let i = 0; i < 8; i++) {
+          const p = new THREE.Vector3(
+            i & 1 ? box.max.x : box.min.x,
+            i & 2 ? box.max.y : box.min.y,
+            i & 4 ? box.max.z : box.min.z
+          ).applyMatrix4(toSet);
+          this.points.push(p);
+          piece.height = Math.max(piece.height, p.y);
+        }
+      });
+    }
+  }
+  protected extraPoints(): THREE.Vector3[] {
+    return [];
+  }
+
+  /** `away` is how many stops ahead of the camera this set is; negative once passed. */
+  update(away: number, dt: number, lit: string | null, pressed: string | null) {
+    if (away !== this.away) {
+      this.away = away;
+      for (const p of this.pieces) {
+        const k = risen(away, p.order, this.pieces.length, p.early);
+        p.group.position.y = -(p.height + 0.2) * (1 - k);
+      }
+      this.onAway(clamp(away, -1, 2));
+    }
+    for (const t of this.things) {
+      t.lit = damp(t.lit, t.id === lit ? 1 : 0, 12, dt);
+      t.pressed = damp(t.pressed, t.id === pressed ? 1 : 0, 30, dt);
+      for (const m of t.materials) m.lit.value = t.lit;
+      t.body.position.y = (t.body.userData.y) + (t.key ? t.lit * 0.04 - t.pressed * 0.24 : t.lit * 0.12);
+    }
+  }
+  protected onAway(away: number) {
+    void away;
+  }
+}

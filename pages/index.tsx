@@ -13,7 +13,8 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
-import { isWalking, parseWorld } from 'lib/walk3d/query';
+import { isOldWalk, isWalk } from 'lib/walk/query';
+import { parseWorld } from 'lib/walk3d/query';
 import {
   REDRAW_EVENT,
   type RedrawOrigin,
@@ -27,6 +28,8 @@ const PlayToolbar = dynamic(() => import('components/play/play-toolbar'), { ssr:
 // Same for redraw: the agents, rulers and toolbar load on the first press.
 const Redraw = dynamic(() => import('components/redraw/redraw'), { ssr: false });
 // And for the 3D walk (`/?type=3d`), which brings three.js.
+const Walk = dynamic(() => import('components/walk/walk'), { ssr: false });
+// Its first version, at `&old=1`, until the new one has every stop.
 const Walk3D = dynamic(() => import('components/walk3d/walk3d'), { ssr: false });
 
 type RedrawRun = { id: number; origin?: RedrawOrigin };
@@ -60,7 +63,8 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
     requestRedraw();
   }, [router]);
 
-  const walking = isWalking(router.query);
+  const walking = isWalk(router.query);
+  const oldWalking = isOldWalk(router.query);
   const closeWalk = useCallback(() => {
     router.replace('/', undefined, { shallow: true, scroll: false });
   }, [router]);
@@ -78,13 +82,14 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
     >
       <PersonJsonLd />
       <Home contributions={contributions} socialStats={socialStats} />
-      {!walking && <StudioDock />}
-      {walking && (
+      {!walking && !oldWalking && <StudioDock />}
+      {walking && <Walk contributions={contributions} onClose={closeWalk} />}
+      {oldWalking && (
         <Walk3D
           contributions={contributions}
           world={parseWorld(router.query)}
           onWorld={(world) =>
-            router.replace({ pathname: '/', query: { type: '3d', world } }, undefined, { shallow: true, scroll: false })
+            router.replace({ pathname: '/', query: { type: '3d', old: '1', world } }, undefined, { shallow: true, scroll: false })
           }
           onClose={closeWalk}
         />
