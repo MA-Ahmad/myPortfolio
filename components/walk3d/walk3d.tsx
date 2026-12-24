@@ -43,7 +43,7 @@ export default function Walk3D({ contributions, world, onWorld, onClose }: Props
     const wasDark = root.classList.contains('dark');
     root.classList.add('dark');
     const sections = findSections(frame);
-    setNames(sections.map(nameOf));
+    const titles = sections.map(nameOf);
     try {
       walk.current = new Walk({
         host,
@@ -52,10 +52,13 @@ export default function Walk3D({ contributions, world, onWorld, onClose }: Props
         world,
         levels: contributions.map((day) => day.level),
         reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-        onStop: setStop
+        onStop: (index) => {
+          setNames(titles);
+          setStop(index);
+        }
       });
     } catch {
-      setFailed(true); // no WebGL here
+      queueMicrotask(() => setFailed(true)); // no WebGL here
     }
     return () => {
       walk.current?.destroy();
