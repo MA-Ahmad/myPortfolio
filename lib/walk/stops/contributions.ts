@@ -90,7 +90,7 @@ export class Contributions extends StopSet {
         if (!last && next.date.slice(5, 7) !== day.date.slice(5, 7)) continue;
         last = month;
         const text = label(month, { size: portrait ? 0.62 : 0.52, color: COLORS.soft, align: 'left' });
-        text.position.set(place(week, 0).x - step.x / 2, 0.26, 0.53);
+        text.position.set(place(week, 0).x - step.x / 2 + 0.16, 0.26, 0.53);
         text.rotation.x = -slope;
         piece.add(text);
       }
@@ -98,7 +98,7 @@ export class Contributions extends StopSet {
 
     // No comma: its tail would be sunk in the plate the number stands on.
     const total = this.known ? String(days.reduce((sum, d) => sum + d.count, 0)) : 'GitHub';
-    const sign = this.piece(rows, portrait ? 0 : -long / 2, (rows / 2) * rowGap + (portrait ? 2.6 : 4.6), 0);
+    const sign = this.piece(rows, portrait ? 0 : -long / 2, (rows / 2) * rowGap + (portrait ? 2.6 : 4.6));
     const number = lettering(total, portrait ? 1.35 : 1.3, 0.42);
     const plate = mesh(block(portrait ? long : 7.4, 0.72, 1), this.solid());
     const left = portrait ? -long / 2 : 0;
@@ -131,7 +131,7 @@ export class Contributions extends StopSet {
   protected onAway(away: number) {
     this.cells.forEach((c, i) => {
       // The field comes up in one sweep, inside the same time as any other set.
-      const k = risen(away, c.order * 5, 6);
+      const k = risen(away, c.order * 5, 6, 0.4);
       this.m.makeScale(this.size.x, Math.max(0.02, c.h * k), this.size.z).setPosition(c.x, 0, c.z);
       this.bars.setMatrixAt(i, this.m);
     });

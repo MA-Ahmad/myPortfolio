@@ -17,18 +17,16 @@ export type Thing = {
   pressed: number;
 };
 
-type Piece = { group: THREE.Group; height: number; order: number; early: number };
+type Piece = { group: THREE.Group; height: number; order: number; rise?: number };
 
-/** Share of a set that already stands above the ground when seen from the stop before. */
-const EARLY = 0.32;
 /** Stops' worth of camera travel between two pieces starting to rise, and for all of them. */
 const STAGGER = 0.03;
 const STAGGER_ALL = 0.15;
 
 /** How far out of the ground (0-1) a piece is, when the camera is at `away` stops from its set. */
-export function risen(away: number, order: number, count: number, early = EARLY) {
+export function risen(away: number, order: number, count: number, early = 0) {
   if (away <= 0) return 1;
-  if (away >= 1) return early * smooth(2 - away);
+  if (away >= 1) return early;
   const travelled = 1 - away;
   const start = 0.12 + (count > 1 ? (order / (count - 1)) * Math.min(STAGGER_ALL, STAGGER * (count - 1)) : 0);
   return early + (1 - early) * smooth((travelled - start) / (0.8 - 0.12 - STAGGER_ALL));
@@ -44,14 +42,18 @@ export abstract class StopSet {
   protected pieces: Piece[] = [];
   private away = NaN;
 
-  /** A part that rises as one. Build it standing on y = 0. Words wait below (`early` 0): half a word reads as a mistake. */
-  protected piece(order: number, x = 0, z = 0, early = EARLY) {
+  /**
+   * A part that rises as one. Build it standing on y = 0. It waits under the ground, or only `rise`
+   * lower, so what stands on it can be seen whole from the stop before. Never leave a part half
+   * sunk while the camera is at rest: it reads as broken.
+   */
+  protected piece(order: number, x = 0, z = 0, rise?: number) {
     const group = new THREE.Group();
     const holder = new THREE.Group();
     holder.position.set(x, 0, z);
     holder.add(group);
     this.group.add(holder);
-    this.pieces.push({ group, height: 0, order, early });
+    this.pieces.push({ group, height: 0, order, rise });
     return group;
   }
 
@@ -100,8 +102,8 @@ export abstract class StopSet {
     if (away !== this.away) {
       this.away = away;
       for (const p of this.pieces) {
-        const k = risen(away, p.order, this.pieces.length, p.early);
-        p.group.position.y = -(p.height + 0.2) * (1 - k);
+        const k = risen(away, p.order, this.pieces.length);
+        p.group.position.y = -(p.rise ?? p.height + 0.2) * (1 - k);
       }
       this.onAway(clamp(away, -1, 2));
     }

@@ -35,7 +35,7 @@ export class City {
     }
     route.stops.forEach((s, i) => {
       const next = route.stops[i + 1];
-      if (next) lines.push({ a: new THREE.Vector2(s.eye.x, s.eye.z), b: new THREE.Vector2(next.position.x, next.position.z), r: 3 });
+      if (next) lines.push({ a: new THREE.Vector2(s.eye.x, s.eye.z), b: new THREE.Vector2(next.position.x, next.position.z), r: 7 });
     });
     const bounds = new THREE.Box2();
     for (const l of lines) bounds.expandByPoint(l.a).expandByPoint(l.b);
@@ -54,11 +54,12 @@ export class City {
         if (open < 0 || open > REACH) continue;
         const level = levels.length ? levels[n++ % levels.length] : Math.floor(hash(ix, iz) * 5);
         const district = 0.5 + 0.5 * Math.sin(ix * 0.21 + 1.3) * Math.cos(iz * 0.17);
-        const h = (0.12 + (level * (0.55 + hash(ix, iz) * 0.75) * (0.35 + district)) ) * (0.25 + 0.75 * smooth(open / 16)) + 0.05;
+        const h = Math.min(6.4, 0.12 + (level * (0.55 + hash(ix, iz) * 0.75) * (0.35 + district))  * (0.25 + 0.75 * smooth(open / 16)) + 0.05);
         const away = Math.hypot(x - calmAt.x, z - calmAt.z) - calmAt.radius;
         blocks.push({ x, z, w: PITCH * 0.8, h: h * 1.25, level, calm: 1 - smooth(clamp(away / 45)) });
       }
     }
+    dropStrays(blocks);
     // Shuffled, so drawing fewer of them thins the city evenly.
     blocks.sort((a, b) => hash(a.x, a.z) - hash(b.x, b.z));
 
@@ -97,6 +98,26 @@ export class City {
   thin(share: number) {
     this.mesh.count = Math.round(this.all * share);
   }
+}
+
+/** Takes out the few blocks left standing alone between two cleared stretches. */
+function dropStrays(blocks: { x: number; z: number }[]) {
+  const key = (x: number, z: number) => `${Math.round(x / PITCH)},${Math.round(z / PITCH)}`;
+  const left = new Set(blocks.map((b) => key(b.x, b.z)));
+  const stray = new Set<string>();
+  for (const b of blocks) {
+    const from = key(b.x, b.z);
+    if (!left.delete(from)) continue;
+    const island = [from];
+    for (const at of island) {
+      const [x, z] = at.split(',').map(Number);
+      for (const next of [`${x + 1},${z}`, `${x - 1},${z}`, `${x},${z + 1}`, `${x},${z - 1}`]) {
+        if (left.delete(next)) island.push(next);
+      }
+    }
+    if (island.length < 60) for (const at of island) stray.add(at);
+  }
+  for (let i = blocks.length - 1; i >= 0; i--) if (stray.has(key(blocks[i].x, blocks[i].z))) blocks.splice(i, 1);
 }
 
 function distance(x: number, z: number, a: THREE.Vector2, b: THREE.Vector2) {

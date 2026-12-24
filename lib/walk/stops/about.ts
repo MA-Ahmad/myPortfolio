@@ -27,7 +27,7 @@ export class About extends StopSet {
     content.items.forEach((item, i) => {
       const x = portrait ? 0 : (i - 1) * 6.1;
       const z = portrait ? [-10, 0, 7.4][i] : Math.abs(i - 1) * 0.7;
-      const piece = this.piece(i, x, z);
+      const piece = this.piece(i, x, z, high - 0.06);
       const plinth = mesh(block(wide, high, 3), this.solid());
       const line = label(item.line, { size: portrait ? 0.46 : 0.37 });
       line.position.set(0, high / 2, 1.51);
@@ -44,7 +44,7 @@ export class About extends StopSet {
     // Keycaps on a tilted tray.
     const gap = portrait ? 1.36 : 1.42;
     const count = content.keys.length;
-    const tray = this.piece(3, portrait ? 0 : 4.55, portrait ? 12 : 5.4);
+    const tray = this.piece(3, portrait ? 0 : 4.55, portrait ? 12 : 6.7);
     const tilt = new THREE.Group();
     tilt.rotation.x = 0.42;
     tilt.position.y = 0.55;
@@ -61,7 +61,7 @@ export class About extends StopSet {
       this.thing(key.id, cap, cap.children as THREE.Mesh[], true);
     });
 
-    const title = this.piece(4, portrait ? 0 : -8.65, portrait ? -21 : 5.4, 0);
+    const title = this.piece(4, portrait ? 0 : -8.65, portrait ? -23.5 : 6.7);
     const word = lettering(content.title, portrait ? 1.7 : 1.35, 0.5);
     const letters = mesh(word.geometry, this.solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 }));
     if (portrait) letters.position.x = -word.width / 2;
@@ -102,7 +102,7 @@ export class About extends StopSet {
     );
     flap.position.set(0, 0.03, 0.2);
     const folds = [-1, 1].map((side) => {
-      const fold = mesh(extrude(stroke([[side * 1.66, 0.2], [side * 0.62, 1.28]], 0.09), 0.09, 0.025), material);
+      const fold = mesh(extrude(stroke([[side * 1.72, 0.18], [side * 0.6, 1.5]], 0.09), 0.09, 0.025), material);
       fold.position.z = 0.24;
       return fold;
     });

@@ -45,6 +45,8 @@ export function solid({ color = COLORS.body, edge = COLORS.edge, rough = 0.46, m
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        // A bevel seen from the side is thinner than a pixel and would break up into dots.
+        float walkEdge=vEdge*smoothstep(.1,.35,abs(dot(normalize(vNormal),normalize(vViewPosition))));
         float walkHatch=0.;
         if(uHatch>0.){
           float c=(vAt.x-vAt.y)/uHatch;
@@ -55,13 +57,13 @@ export function solid({ color = COLORS.body, edge = COLORS.edge, rough = 0.46, m
           walkHatch=vFront*(1.-vEdge)*smoothstep(.5-thick-w,.5-thick+w,d)*min(1.,thick*2.5/w);
         }
         diffuseColor.rgb=mix(diffuseColor.rgb,uEdge*.55,walkHatch*.6);
-        diffuseColor.rgb=mix(diffuseColor.rgb,uEdge,vEdge);`
+        diffuseColor.rgb=mix(diffuseColor.rgb,uEdge,walkEdge);`
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.26,vEdge);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(metalnessFactor,.75,vEdge);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.26,walkEdge);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=mix(metalnessFactor,.75,walkEdge);')
       .replace(
         '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=uEdge*(vEdge*(.10+uLit*.5)+uLit*.035);'
+        '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=uEdge*(walkEdge*(.10+uLit*.5)+uLit*.035);'
       );
   };
   return material;

@@ -27,14 +27,18 @@ export class Intro extends StopSet {
     this.thing('intro', body, solids);
 
     const [first, last] = content.name.split(' ');
-    // A tall screen has room above the letters: there the coin stands on a pillar behind them.
-    const r = portrait ? 3.1 : 1.95;
-    const coin = this.piece(1, portrait ? 0 : 7.7, portrait ? -2.6 : 0.5);
-    this.buildCoin(coin, avatar, r, portrait ? 5.3 : 0);
+    const coin = this.piece(1, portrait ? 0 : 7.2, portrait ? 0 : 0.9);
+    if (portrait) {
+      // A tall screen has room above the letters: there the coin rests in the valley of the M.
+      const r = 2.2;
+      coin.add(this.buildCoin(avatar, r, -2.93, 2.39 + (r + 0.07) / 0.693));
+    } else {
+      coin.add(this.buildCoin(avatar, 1.6, 0, 1.6 + 0.07));
+    }
 
     const size = portrait ? 1.6 : 1.02;
     const lines = portrait ? [last, first] : [content.name];
-    const base = this.piece(2, 0, portrait ? 15 : 6.6, 0);
+    const base = this.piece(2, 0, portrait ? 15 : 6.6);
     const words = lines.map((line) => lettering(line, size, 0.42));
     const wide = Math.max(...words.map((w) => w.width));
     const high = portrait ? 1.05 : 0.62;
@@ -54,7 +58,7 @@ export class Intro extends StopSet {
     this.thing('name', named, [...(named.children as THREE.Mesh[]), plate]);
   }
 
-  private buildCoin(piece: THREE.Group, picture: THREE.Texture, r: number, pillar: number) {
+  private buildCoin(picture: THREE.Texture, r: number, x: number, y: number) {
     const rim = new THREE.Shape().absarc(0, 0, r, 0, Math.PI * 2, false);
     const metal = this.solid({ color: '#222228', metal: 0.8, rough: 0.32 });
     const coin = mesh(extrude(rim, 0.5, 0.07, 72), metal);
@@ -68,15 +72,11 @@ export class Intro extends StopSet {
       new THREE.MeshStandardMaterial({ map: picture, roughness: 0.6, metalness: 0 })
     );
     face.position.z = 0.51;
-    face.receiveShadow = true;
     const body = new THREE.Group();
     body.add(coin, lip, face);
-    body.position.y = pillar + r + 0.1;
-    body.rotation.set(-0.06, -0.2, 0);
-    // A little foot, so it stands.
-    const foot = mesh(block(r * 1.1, pillar + 0.34, 1.1), this.solid());
-    foot.position.z = 0.2;
-    piece.add(body, foot);
+    body.position.set(x, y, 0);
+    body.rotation.y = -0.2;
     this.thing('avatar', body, [coin, lip, face]);
+    return body;
   }
 }
