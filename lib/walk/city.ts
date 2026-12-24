@@ -4,9 +4,12 @@ import type { Route } from './route';
 
 export type Clearing = { x: number; z: number; radius: number };
 
+/** `half`: the ground's half width, for a ribbon. `lane`: the half width of a straight lane to keep open, in place of the clearings. */
+export type Room = { half?: number; lane?: number };
+
 export const PITCH = 1.9;
 const REACH = 70;
-export const SHADES = ['#0f0f12', '#131316', '#1a1a1e', '#28282d', '#414148'].map((c) => new THREE.Color(c));
+const SHADES = ['#0f0f12', '#131316', '#1a1a1e', '#28282d', '#414148'].map((c) => new THREE.Color(c));
 
 const hash = (x: number, z: number) => {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
@@ -16,14 +19,10 @@ const hash = (x: number, z: number) => {
 /** The Commits setting: a city of blocks, as tall as the days in `levels`, that keeps the route clear. */
 export class City {
   mesh: THREE.InstancedMesh;
-  /** Where each block stands, in the order they are drawn. */
-  blocks: { x: number; z: number; h: number; level: number }[] = [];
   private calm = { value: 0 };
-  /** A ring of blocks jumping up: where it started (x, z), how far out it is, and how strong. */
-  wave = { value: new THREE.Vector4() };
   private all: number;
 
-  constructor(levels: number[], route: Route, clearings: Clearing[], calmAt: Clearing) {
+  constructor(levels: number[], route: Route, clearings: Clearing[], calmAt: Clearing, { half = Infinity, lane }: Room = {}) {
     const eye = new THREE.Vector3();
     const look = new THREE.Vector3();
     const last = route.stops.length - 1;
@@ -33,12 +32,12 @@ export class City {
     for (let i = -10; i <= last * 10; i++) {
       route.read(i / 10, eye, look);
       const at = new THREE.Vector2(eye.x, eye.z);
-      if (before) lines.push({ a: before, b: at, r: 13 });
+      if (before) lines.push({ a: before, b: at, r: half < Infinity ? 9 : 13 });
       if (i % 5 === 0) lines.push({ a: at, b: new THREE.Vector2(look.x, look.z), r: 7 });
       before = at;
     }
     // After the last stop nothing covers the ground beside the camera, so no lone roof may poke into the picture.
-    if (before) lines.push({ a: before, b: before, r: 22 });
+    if (before) lines.push({ a: before, b: before, r: half < Infinity ? 9 : 22 });
     route.stops.forEach((s, i) => {
       const next = route.stops[i + 1];
       if (next) lines.push({ a: new THREE.Vector2(s.eye.x, s.eye.z), b: new THREE.Vector2(next.position.x, next.position.z), r: 7 });
@@ -53,10 +52,12 @@ export class City {
     for (let ix = Math.floor(bounds.min.x / PITCH); ix * PITCH < bounds.max.x; ix++) {
       for (let iz = Math.floor(bounds.min.y / PITCH); iz * PITCH < bounds.max.y; iz++) {
         const x = ix * PITCH;
+        if (Math.abs(x) > half - PITCH) continue;
         const z = iz * PITCH;
         let open = Infinity;
         for (const l of lines) open = Math.min(open, distance(x, z, l.a, l.b) - l.r);
         for (const c of clearings) open = Math.min(open, Math.hypot(x - c.x, z - c.z) - c.radius);
+        if (lane) open = Math.max(Math.abs(x) - lane, open - REACH / 2);
         if (open < 0 || open > REACH) continue;
         const level = levels.length ? levels[n++ % levels.length] : Math.floor(hash(ix, iz) * 5);
         const district = 0.5 + 0.5 * Math.sin(ix * 0.21 + 1.3) * Math.cos(iz * 0.17);
@@ -74,16 +75,9 @@ export class City {
     const material = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.5 });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uCalm = this.calm;
-      shader.uniforms.uWave = this.wave;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float calm;uniform float uCalm;uniform vec4 uWave;varying vec2 vTop;varying float vUp;')
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          vTop=position.xz;vUp=normal.y;transformed.y*=1.-uCalm*calm*.94;
-          float wOff=distance(instanceMatrix[3].xz,uWave.xy)-uWave.z;
-          transformed.y+=uWave.w*exp(-wOff*wOff*.05)/length(instanceMatrix[1].xyz)*position.y;`
-        );
+        .replace('#include <common>', '#include <common>\nattribute float calm;uniform float uCalm;varying vec2 vTop;varying float vUp;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTop=position.xz;vUp=normal.y;transformed.y*=1.-uCalm*calm*.94;');
       // A thin bright line round each roof.
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec2 vTop;varying float vUp;')
@@ -102,7 +96,6 @@ export class City {
       this.mesh.setColorAt(i, SHADES[b.level]);
     });
     this.all = blocks.length;
-    this.blocks = blocks;
   }
 
   /** 1 when the contributions field has the ground to itself. */

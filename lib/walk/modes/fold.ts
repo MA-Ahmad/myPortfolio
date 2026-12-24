@@ -1,20 +1,19 @@
 import * as THREE from 'three';
 import { bend, bendAt } from './bend';
 import { damp, smooth } from '../motion';
-import { Mode } from './mode';
+import { Mode, type World } from './mode';
 
 /** The walk as it was, in a city whose streets roll up over your head. */
 export class Fold extends Mode {
-  static bent = true;
-  scrolls = true;
-  fog: [number, number] = [70, 270];
-  reach = 18;
   private look = new THREE.Vector3();
   private lean = { x: 0, y: 0 };
   private lift = 0;
 
-  constructor(...args: ConstructorParameters<typeof Mode>) {
-    super(...args);
+  constructor(w: World) {
+    super(w);
+    // A bent floor needs points to bend at.
+    this.w.floor.geometry.dispose();
+    this.w.floor.geometry = new THREE.PlaneGeometry(440, 440, 220, 220).rotateX(-Math.PI / 2);
     this.fov = this.w.view.fov + (this.w.view.portrait ? 9 : 17);
   }
 
@@ -26,14 +25,14 @@ export class Fold extends Mode {
   }
 
   update(dt: number) {
-    const { camera, route, progress, controls: c, view } = this.w;
+    const { camera, route, progress, pointer, view } = this.w;
     this.time += dt;
     route.read(progress.value, camera.position, this.look);
     // The street comes up as the view opens, then breathes a little.
     bend.value.x = this.w.reduced ? 1 : 0.01 + 0.99 * smooth((this.time - 0.5) / 3.6) + Math.sin(this.time * 0.35) * 0.025;
     bend.value.w = damp(bend.value.w, camera.position.distanceTo(this.look) + 5, 3, dt);
-    this.lean.x = damp(this.lean.x, c.at.inside ? c.at.x : 0, 3, dt);
-    this.lean.y = damp(this.lean.y, c.at.inside ? c.at.y : 0, 3, dt);
+    this.lean.x = damp(this.lean.x, pointer.x, 3, dt);
+    this.lean.y = damp(this.lean.y, pointer.y, 3, dt);
     bendAt(camera.position);
     camera.lookAt(this.look);
     camera.rotateY(-this.lean.x * 0.08);
@@ -42,6 +41,5 @@ export class Fold extends Mode {
     this.lift = damp(this.lift, (view.portrait ? 0.12 : 0.15) + between * 0.22, 3, dt);
     camera.rotateX(this.lift - this.lean.y * 0.12);
     this.focus.copy(this.look);
-    this.say({ goal: 'Scroll, and the city rolls over you', score: `${Math.round(progress.value) + 1}/3` });
   }
 }

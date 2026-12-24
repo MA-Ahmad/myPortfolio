@@ -109,11 +109,12 @@ export class Route {
   private eyes: Rail;
   private looks: Rail;
 
-  constructor(framed: Framed[], portrait: boolean) {
+  /** With `line`, the stops stand straight behind each other at those depths. */
+  constructor(framed: Framed[], portrait: boolean, line?: number[]) {
     const UP = new THREE.Vector3(0, 1, 0);
     const eye = new THREE.Vector3();
     framed.forEach((f, i) => {
-      const yaw = i * TURN;
+      const yaw = line ? 0 : i * TURN;
       if (i > 0) {
         const last = framed[i - 1];
         const step = portrait
@@ -124,7 +125,7 @@ export class Route {
       }
       // The stop goes where its own framing puts the camera on the route.
       const offset = f.eye.clone().setY(0).applyAxisAngle(UP, yaw);
-      const position = eye.clone().sub(offset);
+      const position = line ? new THREE.Vector3(-f.look.x, 0, line[i]) : eye.clone().sub(offset);
       const place = (v: THREE.Vector3) => v.clone().applyAxisAngle(UP, yaw).add(position);
       this.stops.push({ position, yaw, eye: place(f.eye), look: place(f.look) });
     });

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeftIcon, ChevronRightIcon, InfoIcon, RotateCcwIcon, Volume2Icon, VolumeXIcon, XIcon } from 'lucide-react';
+import { ChevronLeftIcon, ChevronRightIcon, InfoIcon, RotateCcwIcon, XIcon } from 'lucide-react';
 import type { Activity } from 'lib/github-contributions';
 import { cn } from 'lib/cn';
-import type { Hud } from 'lib/walk/modes/mode';
-import { soundWanted } from 'lib/walk/modes/sound';
 import { VIEWS } from 'lib/walk/modes/names';
 import { Walk } from 'lib/walk/walk';
 import { type Item, SAME_AS, walkContent, walkStops } from './content';
@@ -12,7 +10,7 @@ import styles from './walk.module.css';
 
 type Props = {
   contributions: Activity[];
-  /** One of the other ways through the walk, 1 to 10. */
+  /** One of the other ways through the walk, by number. */
   view?: number;
   onView: (view: number) => void;
   onClose: () => void;
@@ -31,8 +29,6 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
   const close = useRef(onClose);
   const [loaded, setLoaded] = useState(0);
   const [stop, setStop] = useState(0);
-  const [hud, setHud] = useState<Hud | null>(null);
-  const [sound, setSound] = useState(soundWanted);
   const [open, setOpen] = useState<Item | null>(null);
   const stops = useMemo(() => walkStops(contributions), [contributions]);
 
@@ -76,14 +72,12 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
         }),
         reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         view: view ? VIEWS[view - 1].key : undefined,
-        onHud: setHud,
         onLoad: setLoaded,
         onStop: setStop,
         onSelect: select,
         onFail: fail
       });
       walk.current = running;
-      if (view && soundWanted()) running.sound.toggle(true);
       if (new URLSearchParams(window.location.search).has('debug')) {
         (window as unknown as { walk: Walk }).walk = running;
       }
@@ -123,12 +117,13 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
     return () => window.removeEventListener('keydown', onKey);
   }, [open, shut, onClose]);
 
-  // The number keys pick a view: 1 to 9, and 0 for the tenth.
+  // The number keys pick a view.
   useEffect(() => {
     if (!view) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || document.querySelector('[role=dialog]')) return;
-      if (/^\d$/.test(event.key)) onView(Number(event.key) || 10);
+      const n = Number(event.key);
+      if (event.key !== ' ' && n >= 1 && n <= VIEWS.length) onView(n);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -192,25 +187,8 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
               <i style={{ transform: `scaleX(${loaded})` }} />
             </div>
           )}
-          {ready && view && hud && (
-            <div className={styles.hud}>
-              <span>{hud.goal}</span>
-              {hud.score && <b>{hud.score}</b>}
-              {!hud.done && (
-                <small>{window.matchMedia('(pointer: coarse)').matches ? VIEWS[view - 1].touch : VIEWS[view - 1].keys}</small>
-              )}
-            </div>
-          )}
-          {ready && view && hud?.done && (
-            <div className={styles.done} role="status">
-              <strong>{hud.done}</strong>
-              <button type="button" onClick={() => walk.current?.restart()}>
-                Play again
-              </button>
-              <button type="button" onClick={() => turnTo(1)}>
-                Next view
-              </button>
-            </div>
+          {ready && view && stop === 0 && (
+            <p className={styles.hint}>{window.matchMedia('(pointer: coarse)').matches ? 'Swipe up to climb' : 'Scroll to climb'}</p>
           )}
           {open && (
             <section ref={panel} className={styles.panel} role="dialog" aria-label={open.title} tabIndex={-1}>
@@ -248,18 +226,6 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
                 <i />
                 <button type="button" className={styles.icon} aria-label="Start again" disabled={!ready} onClick={() => walk.current?.restart()}>
                   <RotateCcwIcon size={16} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.icon}
-                  aria-label="Sound"
-                  aria-pressed={sound}
-                  onClick={() => {
-                    walk.current?.sound.toggle(!sound);
-                    setSound(!sound);
-                  }}
-                >
-                  {sound ? <Volume2Icon size={16} /> : <VolumeXIcon size={16} />}
                 </button>
               </>
             ) : (
