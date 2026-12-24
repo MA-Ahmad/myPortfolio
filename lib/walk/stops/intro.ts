@@ -36,6 +36,16 @@ export class Intro extends StopSet {
       coin.add(this.buildCoin(avatar, 1.6, 0, 1.6 + 0.07));
     }
 
+    // The M and the A move apart to let the camera through between them.
+    const across = solids.map(({ geometry }) => {
+      geometry.computeBoundingBox();
+      return (geometry.boundingBox!.min.x + geometry.boundingBox!.max.x) / 2;
+    });
+    const split = (Math.min(...across) + Math.max(...across)) / 2;
+    const beside = coin.parent!;
+    this.door(-1, ...solids.filter((_, i) => across[i] < split), ...(portrait ? [beside] : []));
+    this.door(1, ...solids.filter((_, i) => across[i] >= split), ...(portrait ? [] : [beside]));
+
     const size = portrait ? 1.6 : 1.02;
     const lines = portrait ? [last, first] : [content.name];
     const base = this.piece(2, 0, portrait ? 15 : 6.6);

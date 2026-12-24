@@ -24,6 +24,7 @@ export class About extends StopSet {
     const wide = portrait ? 6.8 : 5.2;
     const high = 1.15;
 
+    const stands: THREE.Object3D[] = [];
     content.items.forEach((item, i) => {
       const x = portrait ? 0 : (i - 1) * 6.1;
       const z = portrait ? [-10, 0, 7.4][i] : Math.abs(i - 1) * 0.7;
@@ -39,7 +40,13 @@ export class About extends StopSet {
       body.add(...solids);
       piece.add(plinth, line, body);
       this.thing(item.id, body, [...solids, plinth]);
+      stands.push(piece.parent!);
     });
+    if (portrait) stands.forEach((stand, i) => this.door(i % 2 ? 1 : -1, stand));
+    else {
+      this.door(-1, stands[0], stands[1]);
+      this.door(1, stands[2]);
+    }
 
     // Keycaps on a tilted tray.
     const gap = portrait ? 1.36 : 1.42;

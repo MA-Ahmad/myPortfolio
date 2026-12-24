@@ -32,7 +32,8 @@ export class Climb extends Mode {
       return { front: spots[i] - Math.max(...z), back: spots[i] - Math.min(...z) };
     });
     const seams = [0, 1].map((i) => (ends[i].back + ends[i + 1].front) / 2);
-    this.setting = { from: -stops[0].eye.z - 74, to: ends[2].back + 80, stops: spots, seams, p: 0, time: 0, open: 0 };
+    const ways = [0, 1].map((i): [number, number] => [ends[i].back + 1, -stops[i + 1].eye.z + 4]);
+    this.setting = { from: -stops[0].eye.z - 74, to: ends[2].back + 80, stops: spots, seams, ways, p: 0, time: 0, open: 0 };
     this.lifts = stops.map((_, i) => this.room(i));
     // The ground itself, with points enough to bend at.
     const { from, to } = this.setting;
@@ -77,7 +78,7 @@ export class Climb extends Mode {
   }
 
   update(dt: number) {
-    const { camera, route, progress, pointer, view, reduced } = this.w;
+    const { camera, route, sets, progress, pointer, view, reduced } = this.w;
     const { curve, setting, eye, look, here, under, side, seer } = this;
     this.time += dt;
     const p = clamp(progress.value, 0, 2);
@@ -92,6 +93,16 @@ export class Climb extends Mode {
     const i = Math.min(1, Math.floor(p));
     const t = p - i;
     route.read(p, eye, look);
+    let passing = 0;
+    if (curve.through) {
+      const { stops } = route;
+      sets.forEach((set, n) => set.part(eye.z - stops[n].position.z, stops[n].eye.z - stops[n].position.z, view.portrait ? 1.6 : 2.6));
+      // Down to the height of the letters as it goes between them, and up again after.
+const past = eye.z - stops[i].position.z + 1;
+      const room = past > 0 ? Math.min(view.portrait ? 34 : 20, stops[i].eye.z - stops[i].position.z) : Math.min(20, stops[i].position.z - stops[Math.min(2, i + 1)].eye.z - 2);
+      passing = smooth(clamp(1 - Math.abs(past) / room));
+      eye.y = lerp(eye.y, view.portrait ? 3.8 : 2.6, passing);
+    }
     this.focus.copy(look);
     seer.position.copy(eye);
 
@@ -108,10 +119,12 @@ export class Climb extends Mode {
     this.lean.y = damp(this.lean.y, pointer.y, 3, dt);
     const target = put(look, 0, between * swing.off * swing.look, TARGET);
     put(eye, 0, 0, camera.position);
-    // On the way it keeps its height over the ground it is passing, so nothing on a slope gets in its way.
+    // It keeps its height over the ground it is passing, not over the ground it looks at.
     this.read(-eye.z, under);
-    camera.position.lerp(under.at.addScaledVector(side, eye.x).addScaledVector(under.up, eye.y), between);
+    camera.position.lerp(under.at.addScaledVector(side, eye.x).addScaledVector(under.up, eye.y), curve.round ? between : 1);
     camera.position.addScaledVector(side, between * swing.side * narrow).addScaledVector(under.up, between * swing.off);
+    // Between a stop's objects it looks along the ground they stand on, not yet up the slope.
+    if (passing) target.lerp(AWAY.copy(camera.position).addScaledVector(under.along, target.distanceTo(camera.position)), passing * 0.6);
     camera.up.copy(here.up);
     camera.lookAt(target);
     camera.up.set(0, 1, 0);

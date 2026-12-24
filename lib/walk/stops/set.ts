@@ -17,6 +17,9 @@ export type Thing = {
   pressed: number;
 };
 
+/** Objects that move aside together, to let the camera through between them and what is on the other side. */
+type Door = { side: -1 | 1; parts: { object: THREE.Object3D; x: number }[]; inner: number; front: number };
+
 type Piece = { group: THREE.Group; height: number; order: number; rise?: number };
 
 /** Stops' worth of camera travel between two pieces starting to rise, and for all of them. */
@@ -41,6 +44,7 @@ export abstract class StopSet {
   abstract pitch: number;
   protected pieces: Piece[] = [];
   private away = NaN;
+  private doors: Door[] = [];
 
   /**
    * A part that rises as one. Build it standing on y = 0. It waits under the ground, or only `rise`
@@ -57,6 +61,20 @@ export abstract class StopSet {
     return group;
   }
 
+  protected door(side: -1 | 1, ...objects: THREE.Object3D[]) {
+    this.doors.push({ side, parts: objects.map((object) => ({ object, x: object.position.x })), inner: 0, front: 0 });
+  }
+
+  /** Moves everything aside that is in the way of a camera at `z` (in the set's own space). `rest` is where it stands at this stop. */
+  part(z: number, rest: number, lane: number) {
+    for (const door of this.doors) {
+      const clear = door.front + 3;
+      const begin = Math.min(clear + 15, rest - 1);
+      const shift = Math.max(0, lane + door.inner) * door.side * smooth(clamp((begin - z) / (begin - clear)));
+      for (const { object, x } of door.parts) object.position.x = x + shift;
+    }
+  }
+
   protected thing(id: string, body: THREE.Object3D, meshes: THREE.Mesh[], key = false) {
     // Whatever moves it, moves it from where it was built.
     body.userData.y ??= body.position.y;
@@ -68,6 +86,7 @@ export abstract class StopSet {
 
   /** Call once everything is built and its text is laid out. */
   measure() {
+    for (const door of this.doors) for (const { object, x } of door.parts) object.position.x = x;
     this.group.updateMatrixWorld(true);
     const inverse = this.group.matrixWorld.clone().invert();
     const box = new THREE.Box3();
@@ -91,6 +110,14 @@ export abstract class StopSet {
           piece.height = Math.max(piece.height, p.y);
         }
       });
+    }
+    // How far each door reaches over the middle, and where it stands.
+    for (const door of this.doors) {
+      const all = new THREE.Box3();
+      for (const { object } of door.parts) all.union(box.setFromObject(object));
+      all.applyMatrix4(inverse);
+      door.inner = door.side < 0 ? all.max.x : -all.min.x;
+      door.front = all.max.z;
     }
   }
   protected extraPoints(): THREE.Vector3[] {

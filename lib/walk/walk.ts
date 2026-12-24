@@ -730,9 +730,9 @@ function inLine(sets: StopSet[], framed: Framed[], portrait: boolean) {
   const deep = sets.map((s) => ({ front: Math.max(...s.points.map((p) => p.z)), back: Math.min(...s.points.map((p) => p.z)) }));
   let z = 0;
   return deep.map(({ front, back }, i) => {
-    // On a phone each stop is seen from further off: far enough on that the one before isn't in the way.
+    // Far enough on that the ground can curve behind where a stop is seen from, and lie flat from there.
     const from = framed[i].look.z + framed[i].distance * Math.cos(sets[i].pitch);
-    if (i > 0) z -= portrait ? Math.max(18 + front, from + 15) : 27 + front;
+    if (i > 0) z -= from + (portrait ? 22 : 20);
     const at = z;
     z += back;
     return at;

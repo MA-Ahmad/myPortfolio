@@ -10,6 +10,8 @@ export type Setting = {
   /** How far along each stop is, and the edges between one stop's ground and the next. */
   stops: number[];
   seams: number[];
+  /** The stretches between two stops where nothing stands and nobody rests: from behind one to where the next is seen from. */
+  ways: [number, number][];
   /** Stops travelled: 0 to 2. */
   p: number;
   /** Seconds since the view opened, and how much of the opening is done (0-1). */
@@ -25,8 +27,12 @@ export type Curve = {
   sides?: { from: number; radius: number };
   /** Between two stops the camera leaves its line: sideways, up off the ground, and turned to look back at it. */
   swing: { side: number; off: number; look: number };
+  /** The camera goes straight on through each stop, whose objects move aside for it. */
+  through?: boolean;
   /** How far the camera looks up from each stop, in radians. */
   lift: number;
+  /** Curves all the way, also where the camera rests. */
+  round?: boolean;
   /** Sets come up as soon as their ground is there, not as the camera nears them. */
   upright?: boolean;
 };
@@ -63,12 +69,14 @@ function draw(places: Place[], s: Setting, turn: (x: number) => number) {
 
 /** You start at the bottom of ground that sweeps up in front of you, and climb it. */
 const rise: Curve = {
-  swing: { side: 20, off: 16, look: 0.4 },
+  swing: { side: 0, off: 0, look: 0 },
+  through: true,
+  upright: true,
   lift: 0.16,
   shape: (places, s) => {
-    const [, one, two] = s.stops;
+    const two = s.stops[2];
     const breath = 1 + Math.sin(s.time * 0.5) * 0.02;
-    draw(places, s, (x) => s.open * breath * (0.75 * bump(x, 6, one - 5) + 0.75 * bump(x, one + 8, two - 9) + 2 * bump(x, two + 8, s.to + 30)));
+    draw(places, s, (x) => s.open * breath * (0.56 * bump(x, ...s.ways[0]) + 0.56 * bump(x, ...s.ways[1]) + 2 * bump(x, two + 8, s.to + 30)));
   }
 };
 
@@ -78,14 +86,14 @@ const wave: Curve = {
   lift: 0.13,
   upright: true,
   shape: (places, s) => {
-    const [, one, two] = s.stops;
+    const two = s.stops[2];
     const i = Math.min(1, Math.floor(s.p));
     const k = smooth(clamp((s.p - i) / 0.8));
     const ends = [s.seams[0] - 6, s.seams[1] - 4, two + 12];
     const edge = lerp(ends[i], ends[i + 1], k);
     const r = 19 + Math.sin(s.time * 0.6) * 0.8;
     draw(places, s, (x) => {
-      const slope = 0.25 * bump(x, 6, one - 5) + 0.25 * bump(x, one + 8, two - 9);
+      const slope = 0.25 * bump(x, ...s.ways[0]) + 0.25 * bump(x, ...s.ways[1]);
       const over = x - edge;
       return slope + s.open * smooth(over / 8) * (1 - smooth((over - 48) / 14)) * (1 / r);
     });
@@ -97,14 +105,14 @@ const steps: Curve = {
   swing: { side: 0, off: 9, look: 0 },
   lift: 0.14,
   shape: (places, s) => {
-    const [, one, two] = s.stops;
+    const two = s.stops[2];
     const sway = Math.sin(s.time * 0.45) * 0.03;
     const up = (a: number, b: number) => (x: number) => {
       const middle = (a + b) / 2;
       return (1.05 + sway) * (bump(x, a, middle + 2) - bump(x, middle - 2, b));
     };
-    const first = up(5, one - 7);
-    const second = up(one + 7, two - 11);
+    const first = up(...s.ways[0]);
+    const second = up(...s.ways[1]);
     draw(places, s, (x) => s.open * (first(x) + second(x) + 1.7 * bump(x, two + 9, s.to)));
   }
 };
@@ -115,13 +123,14 @@ const tunnel: Curve = {
   swing: { side: 0, off: 9, look: 0.1 },
   lift: 0.12,
   shape: (places, s) => {
-    const [, one, two] = s.stops;
-    draw(places, s, (x) => s.open * (0.5 * bump(x, 6, one - 5) + 0.5 * bump(x, one + 8, two - 9) + 0.9 * bump(x, two + 10, s.to)));
+    const two = s.stops[2];
+    draw(places, s, (x) => s.open * (0.5 * bump(x, ...s.ways[0]) + 0.5 * bump(x, ...s.ways[1]) + 0.9 * bump(x, two + 10, s.to)));
   }
 };
 
 /** A ribbon that climbs in a wide spiral. */
 const spiral: Curve = {
+  round: true,
   half: 20,
   swing: { side: -20, off: 13, look: 0.25 },
   lift: 0.06,
