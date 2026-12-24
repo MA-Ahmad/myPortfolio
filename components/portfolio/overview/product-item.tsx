@@ -9,7 +9,13 @@ export function ProductItem() {
       </IntroItemIcon>
       <IntroItemContent>
         Maker of{' '}
-        <IntroItemLink className="font-medium" href={PRODUCT.url} target="_blank" rel="noopener">
+        <IntroItemLink
+          className="font-medium"
+          href={PRODUCT.url}
+          target="_blank"
+          rel="noopener"
+          data-preview="nuqty"
+        >
           {PRODUCT.name}
         </IntroItemLink>
         , {PRODUCT.tagline}

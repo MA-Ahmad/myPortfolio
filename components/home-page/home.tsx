@@ -1,6 +1,8 @@
 import dynamic from 'next/dynamic';
 import { Activity } from 'lib/github-contributions';
+import type { SocialStats } from 'lib/social-stats';
 import { ProfileHeader } from 'components/portfolio/profile-header';
+import { HoverCards } from 'components/portfolio/hover-cards';
 import { SocialLinks } from 'components/portfolio/social-links';
 import { Overview } from 'components/portfolio/overview';
 import { GitHubContributions } from 'components/portfolio/github-contributions';
@@ -16,9 +18,11 @@ import { StripeSeparator } from 'components/portfolio/separator';
 const Spider = dynamic(() => import('components/portfolio/spider').then((mod) => mod.Spider), { ssr: false });
 
 export default function Home({
-  contributions
+  contributions,
+  socialStats
 }: {
   contributions: Activity[];
+  socialStats: SocialStats;
 }) {
   return (
     <div className="relative [--separator-height:2rem]">
@@ -27,8 +31,10 @@ export default function Home({
       <div className="site-frame mx-auto md:max-w-3xl">
         <ProfileHeader />
         <StripeSeparator />
-        <SocialLinks />
-        <Overview />
+        <HoverCards contributions={contributions} stats={socialStats}>
+          <SocialLinks />
+          <Overview />
+        </HoverCards>
         <GitHubContributions contributions={contributions} />
         <StripeSeparator />
         <Product />

@@ -11,6 +11,7 @@ import {
   contributionsRevalidate,
   fetchGitHubContributions
 } from 'lib/github-contributions';
+import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
 import {
   REDRAW_EVENT,
@@ -29,9 +30,10 @@ type RedrawRun = { id: number; origin?: RedrawOrigin };
 
 type HomePageProps = {
   contributions: Activity[];
+  socialStats: SocialStats;
 };
 
-const Index: NextPage<HomePageProps> = ({ contributions }) => {
+const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
   const router = useRouter();
   const [run, setRun] = useState<RedrawRun | null>(null);
   const runs = useRef(0);
@@ -67,7 +69,7 @@ const Index: NextPage<HomePageProps> = ({ contributions }) => {
       description="Muhammad Ahmad is a full stack software engineer with 9+ years in React, Next.js, TypeScript and Ruby on Rails, using AI to design, build and ship faster."
     >
       <PersonJsonLd />
-      <Home contributions={contributions} />
+      <Home contributions={contributions} socialStats={socialStats} />
       <StudioDock />
       {isPlaying(router.query) && <PlayToolbar />}
       {run && (
@@ -78,10 +80,13 @@ const Index: NextPage<HomePageProps> = ({ contributions }) => {
 };
 
 export const getStaticProps: GetStaticProps<HomePageProps> = async () => {
-  const contributions = await fetchGitHubContributions();
+  const [contributions, socialStats] = await Promise.all([
+    fetchGitHubContributions(),
+    fetchSocialStats()
+  ]);
 
   return {
-    props: { contributions },
+    props: { contributions, socialStats },
     revalidate: contributionsRevalidate(contributions)
   };
 };

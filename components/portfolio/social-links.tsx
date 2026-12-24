@@ -5,7 +5,7 @@ import { Tooltip } from 'components/shared/tooltip';
 import { Panel, PanelContent } from './panel';
 import { HandwrittenArrow, HandwrittenNote } from './handwritten-note';
 
-const ICONS = {
+export const SOCIAL_ICONS = {
   github: <FaGithub />,
   twitter: <FaTwitter />,
   linkedin: <FaLinkedin />,
@@ -19,21 +19,27 @@ export function SocialLinks() {
       <h2 className="sr-only">Social links</h2>
       <PanelContent>
         <ul className="flex flex-wrap gap-2">
-          {PROFILE.socials.map((item) => (
-            <li key={item.name}>
-              <Tooltip label={`${item.title} (${item.handle})`}>
-                <a
-                  href={item.href}
-                  target={item.name === 'email' ? undefined : '_blank'}
-                  rel={item.name === 'email' ? undefined : 'noopener noreferrer'}
-                  className="inline-flex size-9 items-center justify-center rounded-full border border-line text-foreground/80 no-underline hover:bg-muted hover:text-foreground"
-                  aria-label={item.title}
-                >
-                  <span className="text-lg">{ICONS[item.name]}</span>
-                </a>
-              </Tooltip>
-            </li>
-          ))}
+          {PROFILE.socials.map((item) => {
+            const isEmail = item.name === 'email';
+            const link = (
+              <a
+                href={item.href}
+                target={isEmail ? undefined : '_blank'}
+                rel={isEmail ? undefined : 'noopener noreferrer'}
+                className="inline-flex size-9 items-center justify-center rounded-full border border-line text-foreground/80 no-underline hover:bg-muted hover:text-foreground"
+                aria-label={item.title}
+                data-preview={isEmail ? undefined : item.name}
+              >
+                <span className="text-lg">{SOCIAL_ICONS[item.name]}</span>
+              </a>
+            );
+            // The others show a card instead (hover-cards).
+            return (
+              <li key={item.name}>
+                {isEmail ? <Tooltip label={`${item.title} (${item.handle})`}>{link}</Tooltip> : link}
+              </li>
+            );
+          })}
         </ul>
       </PanelContent>
 
