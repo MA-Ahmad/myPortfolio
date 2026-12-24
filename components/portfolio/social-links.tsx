@@ -18,7 +18,8 @@ export function SocialLinks() {
     <Panel>
       <h2 className="sr-only">Social links</h2>
       <PanelContent>
-        <ul className="flex flex-wrap gap-2">
+        {/* Only as wide as the icons, so leaving them on any side hides their card at once. */}
+        <ul className="flex w-fit flex-wrap gap-2" data-preview-group>
           {PROFILE.socials.map((item) => {
             const isEmail = item.name === 'email';
             const link = (

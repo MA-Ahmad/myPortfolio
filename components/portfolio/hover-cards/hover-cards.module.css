@@ -55,8 +55,8 @@
   opacity: 0;
   transform: scale(0.92);
   transition:
-    opacity 120ms ease-out,
-    transform 120ms ease-out;
+    opacity 80ms ease-out,
+    transform 80ms ease-out;
 }
 
 .card[data-visible] {

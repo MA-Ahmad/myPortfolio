@@ -9,7 +9,10 @@ export type CursorCardOptions = {
   onShow: (key: string | null) => void;
   /** The card moved to the other side of the cursor, to stay inside the window. */
   onFlip: (flip: { x: boolean; y: boolean }) => void;
-  /** Keep the card up this long after leaving a trigger, so it carries across to the next one. */
+  /**
+   * Keep the card up this long in the gaps of a `data-preview-group`, so it carries across to the next
+   * trigger there. Anywhere else it hides at once.
+   */
   linger?: number;
   /** Show the card under a trigger that takes keyboard focus. */
   focus?: boolean;
@@ -133,8 +136,10 @@ export function followCursor({
     if (event.pointerType === 'touch') return;
     cursor.x = event.clientX;
     cursor.y = event.clientY;
-    const key = keyAt(event.target as Element);
-    if (!key && shown && linger) {
+    const el = event.target as Element;
+    const key = keyAt(el);
+    const inGap = !key && !el.closest('a, button') && el.closest('[data-preview-group]');
+    if (inGap && shown && linger) {
       window.clearTimeout(hiding);
       hiding = window.setTimeout(() => show(null), linger);
     } else {
