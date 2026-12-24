@@ -152,10 +152,22 @@ const commits: Build = (group, setup, shared) => {
   group.add(mesh);
 };
 
+/** The walker's path on the ground, with the corners at the stops rounded off. */
+function groundLine({ path, slabs }: Setup) {
+  const flat = path.map((p) => new THREE.Vector3(p.x, 0, p.z));
+  let line = new THREE.CatmullRomCurve3(flat, false, 'centripetal').getSpacedPoints(slabs.length * 24);
+  for (let pass = 0; pass < 14; pass++) {
+    line = line.map((p, i) =>
+      i === 0 || i === line.length - 1 ? p : p.clone().multiplyScalar(2).add(line[i - 1]).add(line[i + 1]).divideScalar(4)
+    );
+  }
+  return line;
+}
+
 /** The Theme Studio bundle, laid along the path: it leads from one section into the next. */
 const wire: Build = (group, setup, shared) => {
   const strands = setup.narrow ? 26 : 44;
-  const lane = setup.path.map((p) => new THREE.Vector3(p.x, 0, p.z));
+  const lane = groundLine(setup);
   // Carry on past both ends, so the bundle has no visible tip.
   lane.unshift(new THREE.Vector3(lane[0].x, 0, lane[0].z + 1600));
   lane.push(new THREE.Vector3(lane[lane.length - 1].x * 0.3, 0, lane[lane.length - 1].z - 4200));
@@ -337,7 +349,7 @@ const rails: Build = (group, setup, shared) => {
     wall.position.set(x, h / 2, mid);
     group.add(wall);
   }
-  const lane = setup.path.map((p) => p.clone());
+  const lane = groundLine(setup);
   floor(group, setup, shared, `
     float x=lane(p.y);float a=abs(p.x-x);
     float fw=fwidth(p.x)+fwidth(p.y)*.2;
