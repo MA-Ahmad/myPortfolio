@@ -56,8 +56,11 @@ export const PRODUCT = {
     'Make a pixel logo from a name, a drawing or an upload. Export it as app icons, social pictures, a 3D model or video.',
   url: 'https://nuqty.com/',
   icon: '/assets/images/nuqty/icon.svg',
+  // The logo in 3D, and a still of it in its resting pose (transparent, on the grid) for before it loads.
+  model: '/assets/images/nuqty/mark.glb',
   image: '/assets/images/nuqty/mark-3d.webp',
-  imageAlt: 'The Nuqty mark in dark metal, in 3D on a drawing grid'
+  grid: '/assets/images/nuqty/grid.svg',
+  imageAlt: 'The Nuqty mark in dark metal, in 3D'
 };
 
 export type ExperienceItemData = {
