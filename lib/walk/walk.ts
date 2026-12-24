@@ -273,10 +273,12 @@ export class Walk {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(this.ratio);
     renderer.setSize(view.width, view.height, false);
-    const framed: Framed[] = this.sets.map((set) => frameSet(set.points, set.pitch, view));
-    // On curved ground the stops stand in one straight line.
     const curve = this.modes?.CURVES[this.options.view!];
-    this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, view.portrait));
+    const framed: Framed[] = this.sets.map((set, i) =>
+      curve?.through ? frameFrom(set.points, (view.portrait ? [19, 18, 20] : [6.4, 7.8, 9.6])[i], view) : frameSet(set.points, set.pitch, view)
+    );
+    // On curved ground the stops stand in one straight line.
+    this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, curve.gap ?? (view.portrait ? 22 : 20)));
     // Fog starts behind what is being looked at, wherever that ends up being.
     const far = Math.max(...framed.map((f) => f.distance));
     const fog = this.scene.fog as THREE.Fog;
@@ -725,14 +727,26 @@ export class Walk {
 
 const SHADOW_MATRICES = THREE.LightShadow.prototype.updateMatrices;
 
+/** Frames a stop from a given height, so the camera can go from one to the next without rising and sinking. */
+function frameFrom(points: THREE.Vector3[], height: number, view: View) {
+  let [low, high] = [0.02, 0.8];
+  let framed = frameSet(points, high, view);
+  for (let i = 0; i < 12; i++) {
+    const pitch = (low + high) / 2;
+    framed = frameSet(points, pitch, view);
+    if (framed.eye.y > height) high = pitch;
+    else low = pitch;
+  }
+  return framed;
+}
+
 /** Where each stop goes on curved ground: behind the one before it, with room to see it from. */
-function inLine(sets: StopSet[], framed: Framed[], portrait: boolean) {
+function inLine(sets: StopSet[], framed: Framed[], gap: number) {
   const deep = sets.map((s) => ({ front: Math.max(...s.points.map((p) => p.z)), back: Math.min(...s.points.map((p) => p.z)) }));
   let z = 0;
-  return deep.map(({ front, back }, i) => {
+  return deep.map(({ back }, i) => {
     // Far enough on that the ground can curve behind where a stop is seen from, and lie flat from there.
-    const from = framed[i].look.z + framed[i].distance * Math.cos(sets[i].pitch);
-    if (i > 0) z -= from + (portrait ? 22 : 20);
+    if (i > 0) z -= framed[i].eye.z + gap;
     const at = z;
     z += back;
     return at;

@@ -37,7 +37,7 @@ export class City {
       before = at;
     }
     // After the last stop nothing covers the ground beside the camera, so no lone roof may poke into the picture.
-    if (before) lines.push({ a: before, b: before, r: half < Infinity ? 9 : 22 });
+    if (before) lines.push({ a: before, b: before, r: half < Infinity ? 15 : 22 });
     route.stops.forEach((s, i) => {
       const next = route.stops[i + 1];
       if (next) lines.push({ a: new THREE.Vector2(s.eye.x, s.eye.z), b: new THREE.Vector2(next.position.x, next.position.z), r: 7 });

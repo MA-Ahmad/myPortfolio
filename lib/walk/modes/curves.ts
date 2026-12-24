@@ -17,6 +17,8 @@ export type Setting = {
   /** Seconds since the view opened, and how much of the opening is done (0-1). */
   time: number;
   open: number;
+  /** A tall, narrow picture. */
+  portrait: boolean;
 };
 
 export type Curve = {
@@ -29,10 +31,12 @@ export type Curve = {
   swing: { side: number; off: number; look: number };
   /** The camera goes straight on through each stop, whose objects move aside for it. */
   through?: boolean;
+  /** Half the way they leave open, on a wide screen. */
+  lane?: number;
+  /** Empty ground between a stop and where the next is seen from, for the curve. */
+  gap?: number;
   /** How far the camera looks up from each stop, in radians. */
   lift: number;
-  /** Curves all the way, also where the camera rests. */
-  round?: boolean;
   /** Sets come up as soon as their ground is there, not as the camera nears them. */
   upright?: boolean;
 };
@@ -120,7 +124,9 @@ const steps: Curve = {
 /** Both sides of the city roll up as well, so the climb goes through a tunnel of blocks. */
 const tunnel: Curve = {
   sides: { from: 11, radius: 17 },
-  swing: { side: 0, off: 9, look: 0.1 },
+  swing: { side: 0, off: 0, look: 0 },
+  through: true,
+  upright: true,
   lift: 0.12,
   shape: (places, s) => {
     const two = s.stops[2];
@@ -128,36 +134,50 @@ const tunnel: Curve = {
   }
 };
 
-/** A ribbon that climbs in a wide spiral. */
+/** A ribbon that winds upward to the left. */
 const spiral: Curve = {
-  round: true,
   half: 20,
-  swing: { side: -20, off: 13, look: 0.25 },
+  swing: { side: 0, off: 0, look: 0 },
+  through: true,
+  lane: 5,
+  gap: 34,
+  upright: true,
   lift: 0.06,
   shape: (places, s) => {
-    const round = 50;
-    const climb = 0.34;
-    const flat = Math.cos(climb);
-    for (let i = 0; i < PLACES; i++) {
-      const x = at(s, i);
-      const open = Math.max(1e-3, s.open);
-      // Opening winds a straight strip up into the spiral.
-      const r = round / open;
-      const a = (x * flat) / r;
-      const place = places[i];
-      place.at.set(-r + Math.cos(a) * r, x * Math.sin(climb) * open, -Math.sin(a) * r);
-      const c = climb * open;
-      place.along.set(-Math.sin(a) * Math.cos(c), Math.sin(c), -Math.cos(a) * Math.cos(c));
-      // Banked like a race track, so the way ahead comes up into view.
-      const lean = 0.6 * open;
-      place.up.set(0, 1, 0).addScaledVector(place.along, -place.along.y).normalize();
-      SIDE.crossVectors(place.along, place.up);
-      place.up.multiplyScalar(Math.cos(lean)).addScaledVector(SIDE, -Math.sin(lean)).normalize();
-      place.tall = 1;
+    const [first, second] = s.ways;
+    const tail: [number, number] = [s.stops[2] + 10, s.to + 40];
+    // To the left and up at once, banked like a race track, and level again where the camera rests.
+    const turn = (x: number) => s.open * (s.portrait ? 0.4 : 0.62) * (bump(x, ...first) + bump(x, ...second) + 1.6 * bump(x, ...tail));
+    const climb = (x: number) => s.open * 0.42 * (bump(x, ...first) + bump(x, ...second) + 1.5 * bump(x, ...tail));
+    const step = (s.to - s.from) / (PLACES - 1);
+    const zero = clamp(Math.round(-s.from / step), 0, PLACES - 1);
+    for (const way of [1, -1]) {
+      AT.set(0, 0, -at(s, zero));
+      ALONG.set(0, 0, -1);
+      UP.set(0, 1, 0);
+      for (let i = zero; i >= 0 && i < PLACES; i += way) {
+        const place = places[i];
+        const x = at(s, i);
+        place.at.copy(AT);
+        place.along.copy(ALONG);
+        place.up.copy(UP).applyAxisAngle(ALONG, -turn(x) * 7);
+        place.tall = 1;
+        const next = x + (way * step) / 2;
+        const half = (step * way) / 2;
+        for (let n = 0; n < 2; n++) {
+          SIDE.crossVectors(ALONG, UP);
+          ALONG.applyAxisAngle(UP, turn(next) * half).applyAxisAngle(SIDE, climb(next) * half).normalize();
+          UP.applyAxisAngle(SIDE, climb(next) * half).normalize();
+          if (n === 0) AT.addScaledVector(ALONG, step * way);
+        }
+      }
     }
   }
 };
 
 const SIDE = new THREE.Vector3();
+const AT = new THREE.Vector3();
+const ALONG = new THREE.Vector3();
+const UP = new THREE.Vector3();
 
 export const CURVES: Partial<Record<ViewKey, Curve>> = { rise, wave, steps, tunnel, spiral };
