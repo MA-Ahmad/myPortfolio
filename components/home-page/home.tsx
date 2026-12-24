@@ -7,6 +7,7 @@ import { GitHubContributions } from 'components/portfolio/github-contributions';
 import { Experiences } from 'components/portfolio/experiences';
 import { Education } from 'components/portfolio/education';
 import { Projects } from 'components/portfolio/projects';
+import { Product } from 'components/portfolio/product';
 import { TechStack } from 'components/portfolio/tech-stack';
 import { Blocks } from 'components/portfolio/blocks';
 import { StripeSeparator } from 'components/portfolio/separator';
@@ -29,6 +30,8 @@ export default function Home({
         <SocialLinks />
         <Overview />
         <GitHubContributions contributions={contributions} />
+        <StripeSeparator />
+        <Product />
         <StripeSeparator />
         <Blocks />
         <StripeSeparator />

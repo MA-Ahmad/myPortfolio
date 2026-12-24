@@ -48,6 +48,18 @@ export const PROFILE = {
   ]
 };
 
+// Ahmad's own product: the intro line and the Product section on the home page.
+export const PRODUCT = {
+  name: 'Nuqty',
+  tagline: 'a pixel logo maker',
+  description:
+    'Make a pixel logo from a name, a drawing or an upload. Export it as app icons, social pictures, a 3D model or video.',
+  url: 'https://nuqty.com/',
+  icon: '/assets/images/nuqty/icon.svg',
+  image: '/assets/images/nuqty/mark-3d.webp',
+  imageAlt: 'The Nuqty mark in dark metal, in 3D on a drawing grid'
+};
+
 export type ExperienceItemData = {
   id: string;
   companyName: string;

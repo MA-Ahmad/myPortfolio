@@ -2,6 +2,7 @@ import { PROFILE } from 'data/profile';
 import { Panel, PanelContent } from '../panel';
 import { EmailItem } from './email-item';
 import { JobItem } from './job-item';
+import { ProductItem } from './product-item';
 
 export function Overview() {
   return (
@@ -18,6 +19,7 @@ export function Overview() {
           />
         ))}
 
+        <ProductItem />
         <EmailItem email={PROFILE.email} />
       </PanelContent>
     </Panel>
