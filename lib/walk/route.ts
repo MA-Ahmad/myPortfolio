@@ -48,6 +48,22 @@ export function frameSet(points: THREE.Vector3[], pitch: number, view: View) {
   return { eye: look.clone().addScaledVector(back, distance), look, distance };
 }
 
+/** The slopes of a cubic spline through `at`, one apart: easing in from the first, loose at the last. */
+function slopes(at: number[]) {
+  const n = at.length - 1;
+  const over: number[] = [0];
+  const out: number[] = [(at[1] - at[0]) / 2];
+  for (let i = 1; i <= n; i++) {
+    const end = i === n;
+    const side = end ? 3 * (at[n] - at[n - 1]) : 3 * (at[i + 1] - at[i - 1]);
+    const by = (end ? 2 : 4) - over[i - 1];
+    over[i] = 1 / by;
+    out[i] = (side - out[i - 1]) / by;
+  }
+  for (let i = n - 1; i > 0; i--) out[i] -= over[i] * out[i + 1];
+  return out;
+}
+
 /** One smooth curve through all stops that can be read by stop number (0, 1, 2 …, or between). */
 class Rail {
   private curve: THREE.CatmullRomCurve3;
@@ -62,12 +78,9 @@ class Rail {
     this.length = lengths[lengths.length - 1];
     this.at = points.map((_, i) => lengths[i * Math.round(this.curve.arcLengthDivisions / (points.length - 1))] ?? this.length);
     this.at[points.length - 1] = this.length;
-    // Distance along the curve against stop number is itself smooth (a monotone cubic), so passing
-    // a stop without stopping never changes speed abruptly.
-    const d = this.at.slice(1).map((v, i) => v - this.at[i]);
-    this.slope = this.at.map((_, i) =>
-      i === 0 ? d[0] : i === d.length ? d[d.length - 1] : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i])
-    );
+    // Distance along the curve against stop number is a cubic spline: speed and how fast it changes
+    // both carry on unbroken past a stop, so passing one without stopping can't be felt.
+    this.slope = slopes(this.at);
   }
 
   read(p: number, out: THREE.Vector3) {
