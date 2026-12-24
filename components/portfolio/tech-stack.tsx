@@ -1,7 +1,11 @@
 import { skillsArray } from 'data/data';
+import { cn } from 'lib/cn';
 import { Panel, PanelHeader, PanelTitle } from './panel';
 
 const ID = 'stack';
+
+/** Marks drawn in plain black, which would vanish on the dark theme. */
+const BLACK_MARKS = /\/(shadcn|cursor|vercel)\.svg$/;
 
 export function TechStack() {
   return (
@@ -56,7 +60,10 @@ export function TechStack() {
                           height={14}
                           loading="lazy"
                           decoding="async"
-                          className="pointer-events-none size-3.5 shrink-0 object-contain"
+                          className={cn(
+                            'pointer-events-none size-3.5 shrink-0 object-contain',
+                            BLACK_MARKS.test(item.image) && 'dark:invert'
+                          )}
                         />
                         {item.name}
                       </span>

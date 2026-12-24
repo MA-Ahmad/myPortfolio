@@ -1050,6 +1050,13 @@ html[data-walk3d] [data-walk3d-stop] {
   box-shadow: 0 0 0 1px #3f3f46;
 }
 
+/* The mark's guide lines run on past it. Only safe to clip on the section itself at rest: a clipped
+   element flattens the 3D of what is inside it. */
+html[data-walk3d] [data-walk3d-stop]:not([data-walk3d-moving]),
+html[data-walk3d] [data-walk3d-stop] figure {
+  overflow: clip;
+}
+
 /* Outside the page's column these lines would run on across the scenery. */
 html[data-walk3d] [data-walk3d-stop]::before,
 html[data-walk3d] [data-walk3d-stop]::after,

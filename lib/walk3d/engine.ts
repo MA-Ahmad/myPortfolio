@@ -115,6 +115,8 @@ export class Walk {
   private m = new THREE.Matrix4();
   private hostMin: string;
   private touching = false;
+  private ratio = Math.min(window.devicePixelRatio, 2);
+  private slow = 0;
 
   constructor(private options: WalkOptions) {
     const { host } = options;
@@ -221,7 +223,7 @@ export class Walk {
     this.camera.fov = (2 * Math.atan(this.vh / 2 / this.focal) * 180) / Math.PI;
     this.camera.aspect = this.vw / this.vh;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.ratio);
     this.renderer.setSize(this.vw, this.vh, false);
     this.buildSlabs();
     if (this.world) this.setWorld(this.world.name);
@@ -331,6 +333,7 @@ export class Walk {
     const dt = Math.min(0.06, (now - (this.last || now)) / 1000);
     this.last = now;
     this.time += dt;
+    this.keepUp(dt);
     const target = clamp(window.scrollY, 0, this.options.host.offsetHeight);
     this.pos = this.options.reduced ? target : lerp(this.pos, target, 1 - Math.exp(-dt * 7));
     if (Math.abs(target - this.pos) < 0.4) this.pos = target;
@@ -375,6 +378,18 @@ export class Walk {
       this.options.onStop?.(nearest);
     }
   };
+
+  /** Draws the scenery at a lower resolution where the graphics can't keep up. Text isn't affected. */
+  private keepUp(dt: number) {
+    // Longer gaps are a hidden tab or a hiccup, not a slow frame.
+    if (dt > 0.024 && dt < 0.06) this.slow++;
+    else this.slow = Math.max(0, this.slow - 1);
+    if (this.slow < 40 || this.ratio <= 1) return;
+    this.slow = 0;
+    this.ratio = Math.max(1, this.ratio - 0.5);
+    this.renderer.setPixelRatio(this.ratio);
+    this.renderer.setSize(this.vw, this.vh, false);
+  }
 
   private place(at: { i: number; k: number; pan: number }) {
     const { vw, vh, focal, m } = this;
