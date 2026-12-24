@@ -48,6 +48,22 @@ export const PROFILE = {
   ]
 };
 
+// Behind the cards that show over the social links. GitHub and DEV are read live (lib/social-stats.ts)
+// and these stand in when they can't be; X has no open API, so its count is kept here by hand.
+export const SOCIAL_CARDS = {
+  github: { followers: 239, repositories: 78 },
+  twitter: { posts: 237, banner: '/assets/images/x-banner.webp' },
+  devto: {
+    posts: 43,
+    reactions: 1991,
+    covers: [
+      '/blocks/football-stickers/og.png',
+      '/og/theme-studio.png',
+      '/blocks/world-globe/og.png'
+    ]
+  }
+};
+
 // Ahmad's own product: the intro line and the Product section on the home page.
 export const PRODUCT = {
   name: 'Nuqty',

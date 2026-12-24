@@ -1,0 +1,281 @@
+/*
+ * The card over the social links and the Nuqty link. The outer layer only moves (lib/cursor-card.ts
+ * sets its transform each frame); the card inside fades and grows from the corner nearest the cursor.
+ */
+.float {
+  --card: #ffffff;
+  --rim: rgba(0, 0, 0, 0.09);
+  --sheen: transparent;
+  --shade: rgba(24, 24, 27, 0.2);
+  --picture: #f7f7f8;
+  --desk: #e8e8ea;
+  --bar: #e6e6ea;
+  --level-0: #e9e9ec;
+  --level-1: #9be9a8;
+  --level-2: #40c463;
+  --level-3: #30a14e;
+  --level-4: #216e39;
+  --card-ease: cubic-bezier(0.23, 1, 0.32, 1);
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1800;
+  pointer-events: none;
+  will-change: transform;
+}
+
+:global(.dark) .float {
+  --card: #141417;
+  --rim: rgba(255, 255, 255, 0.1);
+  --sheen: rgba(255, 255, 255, 0.06);
+  --shade: rgba(0, 0, 0, 0.7);
+  --picture: #0b0b0d;
+  --desk: #202023;
+  --bar: #26262b;
+  --level-0: #1a1a1e;
+  --level-1: #0e4429;
+  --level-2: #006d32;
+  --level-3: #26a641;
+  --level-4: #39d353;
+}
+
+.card {
+  position: relative;
+  box-sizing: border-box;
+  width: 300px;
+  height: 214px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--rim),
+    inset 0 1px 0 var(--sheen),
+    0 4px 12px -4px var(--shade),
+    0 24px 48px -16px var(--shade);
+  opacity: 0;
+  transform: scale(0.92);
+  transition:
+    opacity 120ms ease-out,
+    transform 120ms ease-out;
+}
+
+.card[data-visible] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 180ms var(--card-ease),
+    transform 260ms var(--card-ease);
+}
+
+.face {
+  position: absolute;
+  inset: 5px;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.face[data-active] {
+  opacity: 1;
+}
+
+.picture {
+  position: relative;
+  flex: none;
+  height: 152px;
+  overflow: hidden;
+  border-radius: 9px;
+  background-color: var(--picture);
+}
+
+.picture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+
+.fill {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.caption {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 9px 0 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.title {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.caption > svg,
+.caption > img {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.caption > img {
+  border-radius: 4.5px;
+  box-shadow: 0 0 0 1px var(--rim);
+}
+
+.contributions {
+  padding: 19px 14px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.contributions p {
+  margin-top: 12px;
+}
+
+.contributions b {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.weeks {
+  display: grid;
+  grid-template-rows: repeat(7, 10px);
+  grid-auto-flow: column;
+  grid-auto-columns: 10px;
+  gap: 3px;
+  justify-content: end;
+  mask-image: linear-gradient(90deg, transparent, #000 45%);
+}
+
+.weeks i {
+  border-radius: 2.5px;
+  background: var(--level-0);
+}
+
+.weeks i[data-level='1'] {
+  background: var(--level-1);
+}
+
+.weeks i[data-level='2'] {
+  background: var(--level-2);
+}
+
+.weeks i[data-level='3'] {
+  background: var(--level-3);
+}
+
+.weeks i[data-level='4'] {
+  background: var(--level-4);
+}
+
+.career {
+  display: grid;
+  gap: 4px;
+  align-content: center;
+  padding: 0 14px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.career img {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4.5px;
+  object-fit: cover;
+}
+
+.current {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 5px 0 4px;
+  border-radius: 7px;
+  background: #0a66c2;
+  color: #fff;
+  font-weight: 500;
+}
+
+.past {
+  display: flex;
+  gap: 8px;
+}
+
+.past span {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  min-width: 24px;
+  padding-left: 4px;
+  border-radius: 7px;
+  background: var(--bar);
+}
+
+.covers {
+  background-color: var(--desk);
+}
+
+.covers img {
+  position: absolute;
+  top: 34px;
+  left: 34px;
+  width: 222px;
+  height: 117px;
+  border-radius: 8px 8px 0 0;
+  object-fit: cover;
+  transform-origin: top;
+  box-shadow:
+    0 0 0 1px var(--rim),
+    0 -6px 18px -6px rgba(0, 0, 0, 0.45);
+}
+
+.covers img:nth-child(1) {
+  transform: translateY(-20px) scale(0.84);
+}
+
+.covers img:nth-child(2) {
+  transform: translateY(-10px) scale(0.92);
+}
+
+/* Nuqty's own colours in both modes, like its section further down. */
+.product {
+  background-color: #e6e0d6;
+  background-position: center;
+  background-size: 38px;
+}
+
+.product img {
+  position: absolute;
+  top: -47px;
+  left: 46px;
+  width: 214px;
+  max-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card[data-visible] {
+    transform: none;
+    transition: opacity 120ms ease-out;
+  }
+}
