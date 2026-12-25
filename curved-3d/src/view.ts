@@ -157,6 +157,7 @@ export class View {
         if (!slow) continue;
         await new Promise((done) => setTimeout(done, 320));
         this.stage.glance();
+        this.again(false, true);
       }
     }
     if (this.abort.signal.aborted) return;
