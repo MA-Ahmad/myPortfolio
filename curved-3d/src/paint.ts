@@ -10,8 +10,8 @@ export class Pictures {
   private coming = new Map<string, Promise<void>>();
 
   /** Loads what is missing. After `patience` it stops waiting; `late` is called for each that comes after. */
-  async load(ops: Op[], patience: number, late: (src: string) => void) {
-    const held = hold(ops.map((op) => (op.kind === 'image' ? op.live : undefined)));
+  async load(ops: Op[], patience: number, late: (src: string | HTMLCanvasElement | HTMLVideoElement) => void) {
+    const held = hold(ops.map((op) => (op.kind === 'image' ? op.live : undefined)), late);
     const wanted = new Set<string>();
     for (const op of ops) {
       if (op.kind === 'image' && op.src && !this.found.has(op.src)) wanted.add(op.src);

@@ -3,10 +3,15 @@ type Live = HTMLCanvasElement | HTMLVideoElement;
 /** Copies of the canvases that can't be read between two frames. */
 const stills = new WeakMap<Live, HTMLCanvasElement>();
 
+const looking = new WeakSet<Live>();
+
 /** What to copy a film or canvas from. */
 export const still = (live: Live) => stills.get(live) ?? live;
 
+/** How long the view waits for them, and how long it goes on looking after that. */
 const HOLD_MS = 420;
+const LOOK_MS = 6000;
+const NUDGES = [90, 700, 1600, 3200];
 
 let probe: CanvasRenderingContext2D | null = null;
 function blank(live: Live) {
@@ -25,12 +30,13 @@ function blank(live: Live) {
  * same frame it is drawn. One that has nothing moving is asked to draw again, the way a window that
  * changed size would ask it.
  */
-export function hold(lives: Iterable<Live | undefined>) {
+export function hold(lives: Iterable<Live | undefined>, late: (live: Live) => void) {
   return Promise.all(
     [...new Set(lives)].map((live) => {
-      if (live?.tagName !== 'CANVAS' || stills.has(live)) return;
+      if (live?.tagName !== 'CANVAS' || stills.has(live) || looking.has(live)) return;
+      looking.add(live);
       const canvas = live as HTMLCanvasElement;
-      if (!canvas.width || !canvas.height || !blank(canvas)) return;
+      if (!canvas.width || !canvas.height || !blank(canvas)) return void looking.delete(live);
       return new Promise<void>((done) => {
         const win = canvas.ownerDocument.defaultView as Window & typeof globalThis;
         let over = false;
@@ -40,20 +46,27 @@ export function hold(lives: Iterable<Live | undefined>) {
         const finish = () => {
           if (over) return;
           over = true;
+          looking.delete(canvas);
           sizes.disconnect();
           restore();
           done();
         };
+        let waiting = true;
         const look = () => {
           if (over || blank(canvas)) return;
           const copy = document.createElement('canvas');
           [copy.width, copy.height] = [canvas.width, canvas.height];
           copy.getContext('2d')!.drawImage(canvas, 0, 0);
           stills.set(canvas, copy);
+          if (!waiting) late(canvas);
           finish();
         };
         // Started after the site's own observers and frames, so each look comes after they have drawn.
-        const sizes = new win.ResizeObserver(look);
+        const sizes = new win.ResizeObserver(() => {
+          look();
+          // For a site that only makes a note of its new size here and draws in the frame after.
+          win.requestAnimationFrame(look);
+        });
         parts.forEach((part) => sizes.observe(part));
         const frame = () => {
           if (over) return;
@@ -63,13 +76,19 @@ export function hold(lives: Iterable<Live | undefined>) {
           });
         };
         frame();
-        setTimeout(() => {
+        const nudge = () => {
           if (over) return;
           win.dispatchEvent(new win.Event('resize'));
           for (const part of parts) if (part !== canvas) (part as HTMLElement).style.width = `${(part as HTMLElement).getBoundingClientRect().width - 1}px`;
-        }, 90);
-        setTimeout(() => !over && restore(), 180);
-        setTimeout(finish, HOLD_MS);
+          setTimeout(() => !over && restore(), 90);
+        };
+        // More than once: a busy page may not be ready to draw the first time.
+        for (const at of NUDGES) setTimeout(nudge, at);
+        setTimeout(() => {
+          waiting = false;
+          done();
+        }, HOLD_MS);
+        setTimeout(finish, LOOK_MS);
       });
     })
   );

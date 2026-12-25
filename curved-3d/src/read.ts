@@ -277,9 +277,8 @@ type State = {
   ink: { paint: Paint; box: Box } | null;
 };
 
-/** The longest empty stretch left on a joined page, and what a longer one is cut down to. */
-const GAP_MOST = 170;
-const GAP_KEPT = 110;
+/** The longest empty stretch left on a joined page, and what a longer one is cut down to; less under a title. */
+const GAPS = { most: 110, kept: 84, titleMost: 52, titleKept: 36 };
 
 class Reader {
   private left = 0;
@@ -288,6 +287,9 @@ class Reader {
   private cuts: Cut[] = [];
   private solidOf = new Map<Element, Solid>();
   private remarks: string[] = [];
+  /** The first word of each block of text, for a page with little on it that stands up. */
+  private starts: { op: Op; link: boolean }[] = [];
+  private begun = new Set<Element>();
   private pieces: Pieces;
   private offset: { x: number; y: number };
 
@@ -336,16 +338,18 @@ class Reader {
     const scopeBox = this.boxOf(scope.getBoundingClientRect());
     let height = Math.round(scope === scroller.root ? scroller.height : scopeBox.y + scopeBox.h);
     let top = source.first || scope === scroller.root ? 0 : scopeBox.y;
+    // A first page that never scrolls needn't line up with the sheet, so it may be tidied like the rest.
+    const apart = source.first && !source.last && scroller.most < 4;
     // Pages joined to others give up the empty room above and below what is on them.
     if (!source.first || !source.last) {
       const seen = this.raw.filter((op) => op.alpha > 0.1 && (op.kind === 'text' || op.kind === 'ring' || (op.kind === 'image' && op.h < scroller.view * 0.9)));
       const [low, high] = [Math.min(...seen.map((op) => op.y)), Math.max(...seen.map((op) => op.y + op.h))];
-      if (!source.first && Number.isFinite(low)) top = Math.max(top, low - 72);
+      if ((!source.first || apart) && Number.isFinite(low)) top = Math.max(top, low - 72);
       if (Number.isFinite(high)) height = Math.min(height, Math.round(high + (source.last ? 48 : 72)));
     }
     const shift = from - Math.round(top);
     this.shift(this.raw, Math.round(left + this.anchor()), shift);
-    const to = source.first ? height + shift : this.fold(from, height + shift);
+    const to = source.first && !apart ? height + shift : this.fold(from, height + shift);
     const ops = this.raw.filter((op) => op.x < width && op.x + op.w > 0 && op.y < to && op.y + op.h > from);
     // Nothing on one page runs over onto the next.
     if (!source.first || !source.last) {
@@ -464,15 +468,18 @@ class Reader {
 
   /** Takes the long empty stretches out of a joined page, such as the room a full-screen layout leaves. */
   private fold(from: number, to: number) {
+    const titles = new Set<Op>(this.cuts.map((cut) => cut.op));
     const taken = this.raw
       .filter((op) => op.alpha > 0.1 && op.y < to && op.y + op.h > from && (op.kind === 'text' || op.h < this.scroller.view * 0.5))
-      .map((op) => [op.y, op.y + op.h])
-      .sort((a, b) => a[0] - b[0]);
+      .map((op) => ({ top: op.y, bottom: op.y + op.h, title: titles.has(op) }))
+      .sort((a, b) => a.top - b.top);
     const cuts: { at: number; by: number }[] = [];
     let end = from;
-    for (const [top, bottom] of taken) {
-      if (top - end > GAP_MOST) cuts.push({ at: end + GAP_KEPT / 2, by: top - end - GAP_KEPT });
-      end = Math.max(end, bottom);
+    let title = false;
+    for (const next of taken) {
+      const [most, kept] = title ? [GAPS.titleMost, GAPS.titleKept] : [GAPS.most, GAPS.kept];
+      if (next.top - end > most) cuts.push({ at: end + kept / 2, by: next.top - end - kept });
+      if (next.bottom > end) [end, title] = [next.bottom, next.title];
     }
     if (!cuts.length) return to;
     this.folded = (y) => cuts.reduce((sum, { at, by }) => sum - Math.min(by, Math.max(0, y - at)), y);
@@ -1108,6 +1115,13 @@ class Reader {
         over: ink?.box ?? null, spacing, baseline, lines: linesOf(style, baseline, size), rtl
       };
       state.layer.flow.push(op);
+      if (!state.turn && state.alpha > 0.4) {
+        const block = lineOf(parent);
+        if (!this.begun.has(block) && !parent.closest('footer')) {
+          this.begun.add(block);
+          this.starts.push({ op, link: state.link >= 0 });
+        }
+      }
       if (state.title && !state.turn && state.alpha > 0.4) this.cut(op, state.title, state);
       return box.x + box.w < limit;
     };
@@ -1170,11 +1184,19 @@ class Reader {
         const name = neat(wordsOf(link));
         if (name) found.push({ name, y: topOf(target) });
       }
-      if (found.length < 3) {
-        const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
-          const own = realm.win.getComputedStyle(h);
-          return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
-        });
+      const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
+        const own = realm.win.getComputedStyle(h);
+        return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
+      });
+      if (found.length >= 3) {
+        // A menu often leaves some out: the ones with the same kind of heading belong with them.
+        const kinds = new Set([...seen].map((target) => (target.matches('h1,h2') ? target : target.querySelector('h1,h2'))?.tagName));
+        for (const h of heads) {
+          const y = topOf(h) - 24;
+          const name = neat(wordsOf(h));
+          if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y });
+        }
+      } else {
         found = heads.map((h) => ({ name: neat(wordsOf(h)), y: topOf(h) - 24 })).filter((s) => s.name);
       }
       found.sort((a, b) => a.y - b.y);
@@ -1190,18 +1212,41 @@ class Reader {
       }
     }
     found.sort((a, b) => a.y - b.y);
+    // Nothing may stand between the edge and a line that is pointed at.
+    const words = [...this.raw, ...this.cuts.map((cut) => cut.op)].filter((op) => op.kind === 'text' && op.alpha > 0.2);
+    const clear = (op: Op) => !words.some((o) => o !== op && o.x + 1 < op.x && o.y + 3 < op.y + op.h && op.y + 3 < o.y + o.h);
+    const starts = this.starts
+      .filter(({ op }) => clear(op))
+      .map(({ op, link }) => ({ x: op.x - 9, y: op.y + op.h / 2, h: 0, link }))
+      .filter((t) => t.x < width * 0.24 && t.x > 2)
+      .sort((a, b) => a.y - b.y);
     return found.map(({ name, y }, i) => {
       const top = i === 0 ? from : Math.max(from, y);
       const end = found[i + 1]?.y ?? height;
       // Only what stands by the near edge: a wire to anything further would cross the text.
       const near = [
         ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y + Math.min(14, s.h / 2), h: s.top })),
-        ...this.cuts.filter((c) => !c.on && c.op.kind === 'text').map((c) => ({ x: c.op.x - 6, y: c.op.y + c.op.h / 2, h: 0 }))
+        ...this.cuts.filter((c) => !c.on && c.op.kind === 'text' && clear(c.op)).map((c) => ({ x: c.op.x - 6, y: c.op.y + c.op.h / 2, h: 0 }))
       ]
         .filter((t) => t.y >= top && t.y < end && t.x < width * 0.24)
         .sort((a, b) => a.y - b.y);
-      const targets: { x: number; y: number; h: number }[] = [];
-      for (const t of near) if (targets.length < 5 && (!targets.length || t.y - targets[targets.length - 1].y > 36)) targets.push({ x: t.x - width / 2, y: t.y, h: t.h });
+      let chosen: typeof near = [];
+      const add = (points: typeof near, apart: number) => {
+        for (const t of points) if (!chosen.some((c) => Math.abs(c.y - t.y) < apart)) chosen.push(t);
+      };
+      add(near, 36);
+      // What is written flat is pointed at too: links, and where little stands up the other lines.
+      {
+        const said = starts.filter((t) => t.y >= top && t.y < end && !near.some((n) => Math.abs(n.y - t.y) < 24));
+        add(said.slice(0, 1), 24);
+        add(said.filter((t) => t.link), 40);
+        if (chosen.length < 5) add(said, 48);
+      }
+      chosen.sort((a, b) => a.y - b.y);
+      // As many as a screen has room for, spread over a long section.
+      const most = Math.max(5, Math.round((end - top) / 130));
+      if (chosen.length > most) chosen = Array.from({ length: most }, (_, k) => chosen[Math.round((k * (chosen.length - 1)) / (most - 1))]);
+      const targets = chosen.map((t) => ({ x: t.x - width / 2, y: t.y, h: t.h }));
       return { name, x: 0, y: top, w: width, h: end - top, targets };
     });
   }
@@ -1323,6 +1368,13 @@ function blockOf(element: Element): Element | null {
     if (style.position !== 'static' || style.transform !== 'none' || style.filter !== 'none' || style.contain.includes('paint') || style.contain.includes('layout')) return at;
   }
   return null;
+}
+
+/** The nearest element that starts a line of its own. */
+function lineOf(element: Element): Element {
+  let at = element;
+  while (at.parentElement && realm.win.getComputedStyle(at).display.startsWith('inline')) at = at.parentElement;
+  return at;
 }
 
 const fontOf = (style: CSSStyleDeclaration) => {

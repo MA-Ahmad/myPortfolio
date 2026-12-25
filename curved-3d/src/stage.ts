@@ -156,8 +156,8 @@ export class Stage {
     return true;
   }
 
-  private late = (src: string) => {
-    for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && op.src === src) || (op.kind === 'fill' && op.mask?.src === src))) tile.stale = true;
+  private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
+    for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || (op.kind === 'fill' && op.mask?.src === src))) tile.stale = true;
   };
 
   private build(scan: Scan) {

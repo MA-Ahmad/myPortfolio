@@ -12,6 +12,8 @@ const ramp = (value: number, from: number, to: number) => {
   return t * t * (3 - 2 * t);
 };
 
+const isPale = ([r, g, b]: readonly number[]) => r + g + b > 1.5;
+
 export type Dot = { x: number; y: number };
 
 export class Overlay {
@@ -94,7 +96,7 @@ export class Overlay {
       if (strength < 0.01) continue;
       g.textAlign = align;
       // Inside the sheet it is written in the sheet's own ink.
-      const tone = align === 'right' && scan.ground[0] + scan.ground[1] + scan.ground[2] > 1.5 ? '20,20,24' : '255,255,255';
+      const tone = align === 'right' && isPale(scan.ground) ? '20,20,24' : '255,255,255';
       g.fillStyle = `rgba(${tone},${shown * strength})`;
       g.fillText(text, x, p.y);
     }
@@ -143,19 +145,52 @@ export class Overlay {
     }
   }
 
-  private wires({ scan, path, scroll, ahead, view }: Frame, seen: number) {
+  private wires({ scan, path, scroll, ahead, view, track }: Frame, seen: number) {
     const { g, dots } = this;
+    // Short last sections never climb to where the others light up, so near the end the mark goes down to them.
+    const here = scroll - ahead + path.current;
+    const mark = here + Math.max(0, scan.height - here) * ramp(track.done, 0.8, 1);
     let active = 0;
     scan.sections.forEach((section, i) => {
-      if (section.y <= scroll - ahead + path.current) active = i;
+      if (section.y <= mark) active = i;
     });
     if (active !== this.active) {
       this.active = active;
       this.onActive(active);
     }
     if (!dots.length) return;
+    const inks: { ink: string; soft: number; area?: Path2D }[] = [{ ink: '255,255,255', soft: 0.5 }];
+    if (isPale(scan.ground)) {
+      // White wires would vanish on a light sheet, so they turn dark where they run over it.
+      const on = new Path2D();
+      const edge = -(scan.width / 2 + scan.gutter);
+      const [from, to] = [path.top, path.bottom];
+      for (let i = 0; i <= 40; i++) {
+        const p = path.project(edge, from + ((to - from) * i) / 40);
+        on.lineTo(p.x, p.y);
+      }
+      on.lineTo(view.width, view.height * 2);
+      on.lineTo(view.width, -view.height);
+      const off = new Path2D(on);
+      off.rect(-view.width, -view.height * 4, view.width * 4, view.height * 12);
+      inks[0].area = off;
+      inks.push({ ink: '20,20,24', soft: 0.6, area: on });
+    }
+    for (const { ink, soft, area } of inks) {
+      g.save();
+      if (area) g.clip(area, 'evenodd');
+      this.bundle({ scan, path, scroll, view }, seen, ink, soft);
+      g.restore();
+    }
+    scan.sections.forEach((_, i) => {
+      this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
+    });
+  }
+
+  private bundle({ scan, path, scroll, view }: Pick<Frame, 'scan' | 'path' | 'scroll' | 'view'>, seen: number, ink: string, soft: number) {
+    const { g, dots } = this;
     scan.sections.forEach((section, i) => {
-      const now = (this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12);
+      const now = this.strength[i] ?? 0;
       const dot = dots[i];
       if (now < 0.01 || !dot) return;
       section.targets.forEach((target) => {
@@ -170,11 +205,11 @@ export class Overlay {
         line.bezierCurveTo(dot.x + reach, dot.y, p.x - reach * 0.7, p.y, p.x, p.y);
         const length = Math.hypot(p.x - dot.x, p.y - dot.y) * 1.25;
         g.setLineDash([length * now, length * 2]);
-        g.strokeStyle = `rgba(255,255,255,${0.5 * alpha})`;
+        g.strokeStyle = `rgba(${ink},${soft * alpha})`;
         g.lineWidth = 1;
         g.stroke(line);
         g.setLineDash([]);
-        g.fillStyle = `rgba(255,255,255,${alpha})`;
+        g.fillStyle = `rgba(${ink},${alpha})`;
         g.beginPath();
         g.arc(p.x, p.y, 2 * now, 0, 6.2832);
         g.fill();

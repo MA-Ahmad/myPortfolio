@@ -295,6 +295,36 @@ function logo(pen: Pen, from: string, doc: Document) {
   }
 }
 
+/** Two strands wound round each other, with rungs between them. */
+function helix(pen: Pen) {
+  pen.turning(0.3, 40);
+  const n = 72;
+  const at = (i: number, side: number): P => {
+    const a = (i / n) * TAU * 1.6 + side * Math.PI;
+    return [Math.cos(a) * 34, Math.sin(a) * 34, 8 + (i / n) * 158];
+  };
+  for (const side of [0, 1]) pen.poly(range(n + 1, (i) => at(i, side)), false, 0.9);
+  for (let i = 2; i < n; i += 4) pen.line(at(i, 0), at(i, 1), 0.3);
+}
+
+/** One long line that goes through itself, drawn as a few side by side. */
+function knot(pen: Pen) {
+  pen.turning(0.14, 74);
+  for (let strand = 0; strand < 7; strand++) {
+    const off = (strand / 7) * TAU;
+    pen.poly(range(150, (i): P => {
+      const t = (i / 150) * TAU;
+      const r = 46 + 18 * Math.cos(3 * t) + 7 * Math.cos(off);
+      return [Math.cos(2 * t) * r, Math.sin(2 * t) * r, 62 + 30 * Math.sin(3 * t) + 7 * Math.sin(off)];
+    }), true, strand ? 0.3 : 0.9);
+  }
+}
+
+const drums = (pen: Pen) => {
+  drum(pen, -30, 0);
+  drum(pen, 44, -26);
+};
+
 const DRAW: Record<Exclude<ShapeAt['shape'], 'logo'>, (pen: Pen) => void> = {
   layers,
   burst: seeds,
@@ -302,10 +332,9 @@ const DRAW: Record<Exclude<ShapeAt['shape'], 'logo'>, (pen: Pen) => void> = {
   pixels,
   rings,
   wave,
-  drums: (pen) => {
-    drum(pen, -30, 0);
-    drum(pen, 44, -26);
-  }
+  drums,
+  helix,
+  knot
 };
 
 export function buildShapes(lines: Lines, scan: Scan, phoneSize: boolean, asked: ShapeAt[] | undefined): Label[] {
@@ -325,13 +354,24 @@ export function buildShapes(lines: Lines, scan: Scan, phoneSize: boolean, asked:
     });
     return pen.labels;
   }
-  // Nothing asked for: a few, well apart, on either side in turn.
-  const some = [layers, seeds, blossom, rings, wave];
-  const gap = Math.max(1100, scan.height / 9);
-  for (let i = 0, y = 520; y < scan.height - 200 && i < some.length; i++, y += gap) {
-    const way = i % 2 ? -1 : 1;
-    pen.place(way * out, y, way, way > 0 ? 0.3 : 0);
-    some[i](pen);
-  }
+  // Nothing asked for: one on the right about every screen and fewer on the left, where the list of
+  // sections takes most of the room. None comes twice.
+  const right = [layers, blossom, rings, drums, knot];
+  const left = [seeds, wave, helix, pixels];
+  const beside = (some: ((pen: Pen) => void)[], way: number, from: number, least: number) => {
+    const room = scan.height - 160 - from;
+    const count = Math.min(some.length, Math.floor(room / least) + 1);
+    const gap = Math.max(least, room / Math.max(1, some.length - 0.5));
+    for (let i = 0; i < count; i++) {
+      let y = from + i * gap;
+      // Not behind the names beside the sheet.
+      while (scan.notes.some((note) => note.side === way && y > note.y - 90 && y < note.y + 210) && y < scan.height) y += 30;
+      if (i && y > scan.height - 100) break;
+      pen.place(way * out, y, way, way > 0 ? 0.3 : 0);
+      some[i](pen);
+    }
+  };
+  beside(right, 1, 460, phoneSize ? 900 : 720);
+  beside(left, -1, 900, phoneSize ? 1100 : 860);
   return pen.labels;
 }

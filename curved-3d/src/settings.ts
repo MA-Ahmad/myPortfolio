@@ -61,7 +61,7 @@ export type Settings = {
 /** What may differ from one joined page to the next. */
 export type PageSettings = Pick<Settings, 'content' | 'raise' | 'flat' | 'skip' | 'reveal' | 'names' | 'height' | 'scroller' | 'sections'>;
 
-export type ShapeName = 'layers' | 'burst' | 'blossom' | 'pixels' | 'drums' | 'rings' | 'wave' | 'logo';
+export type ShapeName = 'layers' | 'burst' | 'blossom' | 'pixels' | 'drums' | 'rings' | 'wave' | 'helix' | 'knot' | 'logo';
 export type ShapeAt = {
   shape: ShapeName;
   /** The element it stands beside. */
