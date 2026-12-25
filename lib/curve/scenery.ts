@@ -14,7 +14,7 @@ const PHI = (1 + Math.sqrt(5)) / 2;
 const TAU = Math.PI * 2;
 const range = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
 
-class Pen {
+export class Pen {
   labels: Label[] = [];
   constructor(
     private lines: Lines,
@@ -188,7 +188,7 @@ function branches(pen: Pen) {
 }
 
 /** Product: Nuqty's own mark, cut into slices. */
-function mark(pen: Pen) {
+export function mark(pen: Pen) {
   pen.swaying(0.5, 62);
   const slices = 13;
   const cup = rounded([[-52, 78], [-52, 12], [52, 12], [52, 78], [26, 78], [26, 38], [-26, 38], [-26, 78]], 13);
@@ -290,7 +290,7 @@ function pixels(pen: Pen) {
 }
 
 /** Stack: one floating layer for each row of it, each a little further round than the last. */
-function layers(pen: Pen) {
+export function layers(pen: Pen) {
   pen.turning(0.12, 78);
   for (let i = 0; i < 6; i++) {
     const turn = i * 0.13;
@@ -347,7 +347,7 @@ function campus(pen: Pen) {
 }
 
 /** Education: a head of seeds about to fly, laid out the way a sunflower does it. */
-function seeds(pen: Pen) {
+export function seeds(pen: Pen) {
   pen.turning(0.1, 72);
   const count = 210;
   for (let i = 0; i < count; i++) {
