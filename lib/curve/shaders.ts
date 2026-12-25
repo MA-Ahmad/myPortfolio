@@ -55,6 +55,7 @@ export const solidVertex = /* glsl */ `${COMMON}
   uniform vec3 uTile;
   uniform float uShadow;
   uniform vec2 uSkew;
+  out vec2 vPage;
   out vec2 vUv;
   out vec2 vShade;
   out float vGlow;
@@ -64,6 +65,7 @@ export const solidVertex = /* glsl */ `${COMMON}
     float over = hovered(seed.z);
     float h = position.z * up + min(position.z, 1.0) * over * 7.0;
     vec2 p = position.xy;
+    vPage = p;
     p.y -= uSkew.x * (p.x - uSkew.y) * uOpen;
     p += vec2(0.62, 0.2) * h * uShadow;
     h = mix(h, 0.25, uShadow);
@@ -92,6 +94,8 @@ export const solidFragment = /* glsl */ `
   uniform float uShadow;
   uniform vec3 uInk;
   uniform vec3 uInkFlat;
+  uniform float uHatch;
+  in vec2 vPage;
   in vec2 vUv;
   in vec2 vShade;
   in float vGlow;
@@ -108,6 +112,10 @@ export const solidFragment = /* glsl */ `
     vec3 page = mix(texture(uMap, vUv).rgb, textureLod(uMap, vUv, 4.0).rgb, wall);
     page = mix(page + 0.045 * vUp * uOpen, max(page, vec3(0.13)) * vShade.x + 0.02, wall);
     vec3 ink = mix(uInkFlat, uInk, vUp) * vShade.x;
+    // The mark keeps the hatching it is drawn with on the page.
+    float across = mod((vPage.x + vPage.y) * 0.70710678, 7.0710678) - 3.5355339;
+    float soft = max(fwidth((vPage.x + vPage.y) * 0.70710678), 0.0001);
+    ink += uHatch * (1.0 - wall) * 0.075 * vUp * clamp((0.5 - abs(across)) / soft + 0.5, 0.0, 1.0) * min(1.0, 1.0 / soft);
     vec3 c = mix(ink, page, vShade.y) * (1.0 + 0.16 * vGlow);
     color = vec4(c * falloff(), 1.0);
   }
@@ -168,13 +176,26 @@ export const lineVertex = /* glsl */ `${COMMON}
   in vec3 position;
   in float alpha;
   in vec3 seed;
+  uniform vec2 uSkew;
+  uniform vec2 uScreen;
+  uniform float uClear;
+  uniform float uEdge;
   out float vAlpha;
+  out float vFloor;
   void main() {
     float up = seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y);
     float over = hovered(seed.z);
     float h = position.z * up + min(position.z, 1.0) * over * 7.0 + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, position.y - uScroll, h), 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, position.y - uSkew.x * (position.x - uSkew.y) * uOpen - uScroll, h), 1.0);
+    // A drawing passing behind the section list goes out whole, judged by where its middle is.
+    vFloor = step(seed.x, -9000.0);
+    if (vFloor < 0.5 && uClear > 1.0 && position.x < -uEdge) {
+      vec4 mid = projectionMatrix * modelViewMatrix * vec4(bend(-uEdge - 190.0, seed.x - uScroll, 80.0), 1.0);
+      vec2 at = mid.xy / mid.w * 0.5;
+      float near = 1.0 - smoothstep(1.3, 1.65, (at.x + 0.5) * uScreen.x / uClear);
+      vAlpha *= 1.0 - near * (1.0 - smoothstep(0.24, 0.33, abs(at.y)));
+    }
     gl_Position.z -= 0.00004 * gl_Position.w;
   }
 `;
@@ -183,11 +204,12 @@ export const lineFragment = /* glsl */ `
   precision highp float;
   uniform float uClear;
   in float vAlpha;
+  in float vFloor;
   out vec4 color;
   ${FALLOFF}
   void main() {
-    float list = (1.0 - smoothstep(uClear * 0.86, uClear * 1.2, gl_FragCoord.x)) * step(1.0, uClear);
-    float band = 1.0 - smoothstep(0.24, 0.32, abs(gl_FragCoord.y / uScreen.y - 0.5));
-    color = vec4(vec3(1.0), vAlpha * falloff() * smoothstep(0.1, 0.6, uOpen) * (1.0 - 0.85 * list * band));
+    float list = (1.0 - smoothstep(uClear * 0.95, uClear * 1.35, gl_FragCoord.x)) * step(1.0, uClear);
+    float band = 1.0 - smoothstep(0.2, 0.34, abs(gl_FragCoord.y / uScreen.y - 0.5));
+    color = vec4(vec3(1.0), vAlpha * falloff() * smoothstep(0.1, 0.6, uOpen) * (1.0 - list * band * vFloor));
   }
 `;

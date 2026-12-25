@@ -71,8 +71,8 @@ const RISES: [kind: string, selector: string, lift: number][] = [
 ];
 
 const TITLES: [selector: string, lift: number][] = [
-  ['h1', 9],
-  ['[data-slot="panel-title"] > a', 10]
+  ['h1', 5],
+  ['[data-slot="panel-title"] > a', 5]
 ];
 
 /** Drawn as real solids instead, or not part of the page. */
@@ -423,10 +423,12 @@ function readSections(scope: Element, boxOf: BoxOf, solidOf: Map<Element, Solid>
     if (!from || !to) return;
     const a = boxOf(from.getBoundingClientRect());
     const b = boxOf(to.getBoundingClientRect());
+    // Only what stands by the near edge: a wire to anything further would cross the text.
     const targets = picks
       .map((element) => ({ box: boxOf(element.getBoundingClientRect()), solid: solidOf.get(element) }))
       .filter(({ box }) => box.w > 0)
-      .map(({ box, solid }) => ({ x: box.x - width / 2, y: box.y + (solid && solid.r < solid.h / 3 ? Math.min(14, box.h / 2) : box.h / 2), h: solid?.top ?? 0 }));
+      .map(({ box, solid }) => ({ x: box.x - width / 2, y: box.y + (solid && solid.r < solid.h / 3 ? Math.min(14, box.h / 2) : box.h / 2), h: solid?.top ?? 0 }))
+      .filter((target) => target.x < -width / 4);
     sections.push({ key, name, x: 0, y: a.y, w: width, h: b.y + b.h - a.y, targets });
   };
   const all = (selector: string) => [...scope.querySelectorAll(selector)];
@@ -437,7 +439,7 @@ function readSections(scope: Element, boxOf: BoxOf, solidOf: Map<Element, Solid>
   if (days.length) {
     add('github', 'GitHub', calendar, calendar, []);
     const first = days[0];
-    sections.at(-1)!.targets = [0, 0.28, 0.6].map((at) => ({ x: first.x + at * width * 0.5 - width / 2, y: first.y + 40, h: 6 }));
+    sections.at(-1)!.targets = [0.5, 3.5, 6.5].map((row) => ({ x: first.x - width / 2, y: first.y + row * (first.h + 2), h: 0 }));
   }
   const NAMES = { product: 'Product', blocks: 'Blocks', stack: 'Stack', experience: 'Experience', education: 'Education', projects: 'Projects' };
   const PICKS: Record<string, string> = {

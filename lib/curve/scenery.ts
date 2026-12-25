@@ -293,6 +293,52 @@ function browser(pen: Pen) {
   for (const x of [-70, -18, 34]) pen.poly([lean(x, 34), lean(x + 36, 34), lean(x + 36, 10), lean(x, 10)], true, 0.4);
 }
 
+/** A flame, for the ember intro: three tongues of it, one inside the other, in upright panes. */
+function flame(pen: Pen) {
+  // Up one side, over the tip and down past the smaller lick on the other.
+  const CURVES = [
+    [0, 0, -34, 0, -56, 22, -54, 54],
+    [-54, 54, -52, 88, -14, 104, -8, 164],
+    [-8, 164, 20, 142, 30, 116, 26, 90],
+    [26, 90, 36, 96, 42, 108, 42, 120],
+    [42, 120, 58, 96, 62, 70, 56, 46],
+    [56, 46, 50, 16, 30, 0, 0, 0]
+  ];
+  const outline = CURVES.flatMap(([x0, h0, x1, h1, x2, h2, x3, h3]) =>
+    Array.from({ length: 10 }, (_, i) => {
+      const t = i / 10;
+      const u = 1 - t;
+      const mix = (a: number, b: number, c: number, d: number) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+      return [mix(x0, x1, x2, x3), mix(h0, h1, h2, h3)];
+    })
+  );
+  for (const [scale, depth, alpha] of [[1, 9, 0.8], [0.64, 6, 0.6], [0.32, 3, 0.85]] as const) {
+    const pane = (y: number) => outline.map(([x, h]): P => [x * scale, y, h * scale + 8]);
+    const [front, back] = [pane(depth), pane(-depth)];
+    pen.poly(front, true, alpha);
+    pen.poly(back, true, alpha * 0.4);
+    front.forEach((p, i) => i % 5 === 0 && pen.line(p, back[i], alpha * 0.5));
+  }
+  pen.circle(0, 0, 0, 60, 36, 0.4);
+  pen.circle(0, 0, 0, 44, 36, 0.22);
+}
+
+/** A bar of pixels, two thirds of the way along. */
+function pixels(pen: Pen) {
+  for (let i = 0; i < 12; i++) {
+    for (let row = 0; row < 3; row++) {
+      const x = -82 + i * 15;
+      const full = i < 7 || (i === 7 && row < 2);
+      if (full) pen.box(x, 0, 22 + row * 15, 12, 12, 12, 0.6);
+      else pen.poly([[x - 6, 6, 22 + row * 15], [x + 6, 6, 22 + row * 15], [x + 6, 6, 34 + row * 15], [x - 6, 6, 34 + row * 15]], true, 0.22);
+    }
+  }
+  pen.box(0, 0, 0, 200, 40, 6, 0.45);
+  pen.line([-90, 6, 82], [17, 6, 82], 0.4);
+  for (const x of [-90, 17]) pen.line([x, 6, 78], [x, 6, 86], 0.4);
+  pen.label('64%', -36, 6, 96);
+}
+
 /** The floor: rulers up both edges, long guide lines beyond them, and small cubes adrift. */
 function floor(lines: Lines, scan: Scan, edge: number, phoneSize: boolean) {
   lines.seed = [-9999, 0, -1];
@@ -309,7 +355,7 @@ function floor(lines: Lines, scan: Scan, edge: number, phoneSize: boolean) {
       let y = from + i * 170;
       while (y < to) {
         const run = 520 + ((y * 7 + i * 131) % 460);
-        lines.segment([side * (edge + out), y, 0], [side * (edge + out), Math.min(to, y + run), 0], 0.34 - i * 0.05);
+        lines.segment([side * (edge + out), y, 0], [side * (edge + out), Math.min(to, y + run), 0], 0.15 - i * 0.025);
         y += run + 180 + ((y * 3) % 160);
       }
     });
@@ -339,14 +385,12 @@ export function buildScenery(lines: Lines, scan: Scan, phoneSize: boolean): Labe
 
   put('intro', 0.62, -1, laptop, 20);
   put('intro', 0.5, 1, minar, 10);
-  put('github', 0.75, -1, branches);
   put('github', 0.95, 1, branches);
-  put('product', 0.62, 1, voxels);
-  put('product', 0.8, -1, voxels);
-  put('blocks', 0.36, -1, football);
-  put('blocks', 0.24, 1, blossom);
-  put('blocks', 0.78, 1, football);
+  put('product', 0.5, -1, voxels);
+  put('blocks', 0.3, -1, football);
+  put('blocks', 0.34, 1, flame);
   put('blocks', 0.8, -1, blossom);
+  put('blocks', 0.84, 1, pixels);
   put('stack', 0.42, -1, (p) => {
     rack(p, -34, 190);
     rack(p, 32, 150);
@@ -356,14 +400,14 @@ export function buildScenery(lines: Lines, scan: Scan, phoneSize: boolean): Labe
     drum(p, 44, -26);
   });
   scan.jobs.forEach((job, i) => {
-    for (const side of [-1, 1] as const) {
-      pen.place(side * (out + (i % 2) * 24), job.y, side, side > 0 ? 0.3 : 0);
-      tower(pen, Number(job.years), i + side);
-    }
+    // One either side in turn, so no two stand in each other's way.
+    const side = i % 2 ? -1 : 1;
+    pen.place(side * out, job.y, side, 0.15);
+    tower(pen, Number(job.years), i + side);
   });
   put('education', 0.62, -1, campus, 24);
-  put('education', 0.6, 1, books);
+  put('education', 0.35, 1, books);
   put('projects', 0.55, -1, phone);
-  put('projects', 0.55, 1, browser, 14);
+  put('projects', 0.75, 1, browser, 14);
   return pen.labels;
 }

@@ -35,7 +35,8 @@ import { groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, 
 
 const OPEN_MS = 1450;
 const CLOSE_MS = 1000;
-const MARK_LIFT = 62;
+/** The MA mark is a low slab, a shade lighter than the sheet it is cut from. */
+const MARK_LIFT = 12;
 /** How quickly the sheet catches up with the page's own scroll position. */
 const FOLLOW_MS = 85;
 
@@ -146,7 +147,9 @@ export class Stage {
       uSkew: { value: new Vector2() },
       uInk: { value: new Color().setRGB(0.985, 0.985, 0.985) },
       uInkFlat: { value: new Color().setRGB(0.98, 0.98, 0.98) },
-      uMapped: { value: 1 }
+      uMapped: { value: 1 },
+      uHatch: { value: 0 },
+      uEdge: { value: half + scan.gutter }
     };
     const material = (vertexShader: string, fragmentShader: string, uniforms: Uniforms, more = {}) => {
       const made = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, ...more });
@@ -203,7 +206,10 @@ export class Stage {
     const plain: Uniforms = { ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) } };
     const blank = material(groundVertex, groundFragment, plain);
     add(strip(half + scan.gutter, -3200, 0), blank, 0);
-    add(strip(half + scan.gutter, scan.height, scan.height + 3200), blank, 0);
+    const end = scan.height + (this.view.width < 768 ? 150 : 56);
+    add(strip(half + scan.gutter, scan.height, end), blank, 0);
+    // The sheet stops a little way past the footer, with the same bright cut edge as its sides.
+    lines.segment([-half - scan.gutter, end, 0], [half + scan.gutter, end, 0], 0.62);
 
     const letters = new Triangles();
     for (const letter of scan.letters) addLetter(letters, letter, half);
@@ -215,17 +221,21 @@ export class Stage {
 
     if (scan.mark) {
       const mark = new Triangles();
-      addMark(mark, FACE_FILLS, { x: SHIFT_X, y: SHIFT_Y, w: VIEW_W }, scan.mark, half, MARK_LIFT);
+      const edges = new Lines();
+      addMark(mark, edges, FACE_FILLS, { x: SHIFT_X, y: SHIFT_Y, w: VIEW_W }, scan.mark, half, MARK_LIFT);
       const geometry = mark.geometry();
       // It is drawn at a slant on the page and squares up as the page opens.
       const own: Uniforms = {
         ...plain,
         uSkew: { value: new Vector2(0.14, scan.mark.x + scan.mark.w / 2 - half) },
-        // As faint as its drawing on the page, then it lights up as it stands.
-        uInkFlat: { value: new Color().setRGB(0.115, 0.115, 0.125) }
+        uInk: { value: new Color().setRGB(0.17, 0.17, 0.185) },
+        // As faint as its drawing on the page to begin with.
+        uInkFlat: { value: new Color().setRGB(0.115, 0.115, 0.125) },
+        uHatch: { value: 1 }
       };
       add(geometry, material(solidVertex, solidFragment, own), 4);
       this.shadow(geometry, own, material, add);
+      add(edges.geometry(), material(lineVertex, lineFragment, own, { transparent: true, depthWrite: false }), 5, true);
     }
 
     this.labels = buildScenery(lines, scan, this.view.width < 768);

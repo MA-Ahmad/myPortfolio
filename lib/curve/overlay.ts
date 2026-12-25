@@ -77,6 +77,9 @@ export class Overlay {
         const p = path.project(side * (edge + 25), y - scroll);
         // A name beside the sheet takes the place of a number behind it.
         if (this.areas.some((a) => a.note.side === side && p.y > a.y - 12 && p.y < a.y + a.h + 12)) continue;
+        // Nor in among the wires, where the sheet comes close to the section list.
+        const list = this.dots;
+        if (side < 0 && list.length && p.x < list[0].x + 60 && p.y > list[0].y - 20 && p.y < list[list.length - 1].y + 60) continue;
         g.font = `${clamp(11.5 * p.scale, 8, 15)}px ${this.mono}`;
         g.textAlign = side < 0 ? 'right' : 'left';
         g.fillStyle = `rgba(255,255,255,${0.5 * seen * this.fade(p.y, view.height)})`;
@@ -163,6 +166,13 @@ export class Overlay {
       const alpha = seen * this.fade(p.y, view.height) * ramp(room, -6, 14);
       if (alpha <= 0.01) continue;
       const lit = hit.link === note.link ? 1 : 0;
+      // A dark bed, so a drawing passing behind the name doesn't run through it.
+      const bed = g.createLinearGradient(outside, 0, outside + side * (width + 40), 0);
+      bed.addColorStop(0, `rgba(3,3,4,${0.92 * alpha})`);
+      bed.addColorStop(0.75, `rgba(3,3,4,${0.92 * alpha})`);
+      bed.addColorStop(1, 'rgba(3,3,4,0)');
+      g.fillStyle = bed;
+      g.fillRect(side < 0 ? outside - width - 40 : outside, y - size * 1.7, width + 40, size * 1.7);
       g.strokeStyle = `rgba(255,255,255,${(0.42 + 0.4 * lit) * alpha})`;
       g.lineWidth = 1;
       g.beginPath();

@@ -163,7 +163,10 @@
     display: block;
   }
 
+  /* At the top, where the sheet is narrow, so it never sits on the page. */
   .back {
+    top: clamp(1.25rem, 2.6vw, 2.25rem);
+    bottom: auto;
     left: clamp(1.25rem, 2.6vw, 2.75rem);
     transform: none;
   }

@@ -142,7 +142,7 @@ export function addSolid(into: Triangles, lines: Lines, solid: Solid, half: numb
   }
 }
 
-const HEIGHTS = [0, 6, 14, 25, 40];
+const HEIGHTS = [0, 2.5, 5, 9, 14];
 
 export function addDay(into: Triangles, day: Day, half: number, id: number) {
   const top = HEIGHTS[day.level] ?? 0;
@@ -238,12 +238,12 @@ function parse(data: string): Shape[] {
 export function addLetter(into: Triangles, letter: Letter, half: number) {
   const seed = [letter.cy, (letter.x / (half * 2)) * 1.4, -1] as const;
   for (const shape of glyph(letter.char)) {
-    extrude(into, shape, (p) => [letter.x - half + p.x * letter.size, letter.baseline - p.y * letter.size], letter.lift, seed, 0.72);
+    extrude(into, shape, (p) => [letter.x - half + p.x * letter.size, letter.baseline - p.y * letter.size], letter.lift, seed, 0.5);
   }
 }
 
-/** The MA mark, from the faces of its drawing on the page. */
-export function addMark(into: Triangles, faces: string[], view: { x: number; y: number; w: number }, box: Box, half: number, lift: number) {
+/** The MA mark, from the faces of its drawing on the page, with a fine line round its top. */
+export function addMark(into: Triangles, lines: Lines, faces: string[], view: { x: number; y: number; w: number }, box: Box, half: number, lift: number) {
   const k = box.w / view.w;
   faces.forEach((face, i) => {
     const n = face.match(/-?[\d.]+/g)!.map(Number);
@@ -252,7 +252,14 @@ export function addMark(into: Triangles, faces: string[], view: { x: number; y: 
     path.moveTo(n[0], -n[1]);
     for (let j = 2; j < n.length; j += 2) path.lineTo(n[j], -n[j + 1]);
     const place = (p: Vector2): [number, number] => [(p.x - view.x) * k + box.x - half, (-p.y - view.y) * k + box.y];
-    for (const shape of path.toShapes()) extrude(into, shape, place, lift, [box.y + box.h / 2, i * 0.35, -1]);
+    const seed = [box.y + box.h / 2, i * 0.35, -1];
+    lines.seed = seed;
+    for (const shape of path.toShapes()) {
+      extrude(into, shape, place, lift, seed);
+      const outline = shape.getPoints().map((p) => [...place(p), lift]);
+      lines.path(outline, true, 0.42);
+      outline.forEach(([x, y]) => lines.segment([x, y, 0], [x, y, lift], 0.22));
+    }
   });
 }
 
