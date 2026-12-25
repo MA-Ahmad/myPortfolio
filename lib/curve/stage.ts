@@ -31,7 +31,7 @@ import { type View, Path, shapeFor } from './path';
 import { Pictures, paint } from './paint';
 import { type Label, buildScenery } from './scenery';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
-import { groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex } from './shaders';
+import { groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 
 const OPEN_MS = 1450;
 const CLOSE_MS = 1000;
@@ -39,6 +39,8 @@ const CLOSE_MS = 1000;
 const MARK_LIFT = 12;
 /** How quickly the sheet catches up with the page's own scroll position. */
 const FOLLOW_MS = 85;
+/** The head of the progress line glides after that. */
+const GLIDE_MS = 170;
 
 /** Kept between visits, and shared with the warm-up below. */
 const pictures = new Pictures();
@@ -62,7 +64,7 @@ type Uniforms = Record<string, IUniform>;
 export type Hit = { link: number; day: Day | null; solid: Solid | null };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; open: number; labels: Label[]; hit: Hit; view: View; time: number };
+export type Frame = { scan: Scan; path: Path; scroll: number; open: number; labels: Label[]; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
 
 const NOTHING: Hit = { link: -1, day: null, solid: null };
 
@@ -91,6 +93,10 @@ export class Stage {
   private last = 0;
   private started = 0;
   private scroll = 0;
+  /** How far down the page the visitor is, 0 to 1, where the line runs, and how far the page scrolls. */
+  private done = 0;
+  private track = 0;
+  private most = 1;
   private wanted: 0 | 1 = 0;
   private progress = 0;
   private pointer: { x: number; y: number } | null = null;
@@ -117,7 +123,8 @@ export class Stage {
       uHover: { value: new Vector4(-1, 0, -1, 0) },
       uScreen: { value: new Vector2(1, 1) },
       uClear: { value: 0 },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uDone: { value: 0 }
     };
   }
 
@@ -207,10 +214,16 @@ export class Stage {
     const plain: Uniforms = { ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) } };
     const blank = material(groundVertex, groundFragment, plain);
     add(strip(half + scan.gutter, -3200, 0), blank, 0);
-    const end = scan.height + (this.view.width < 768 ? 150 : 56);
-    add(strip(half + scan.gutter, scan.height, end), blank, 0);
-    // The sheet stops a little way past the footer, with the same bright cut edge as its sides.
-    lines.segment([-half - scan.gutter, end, 0], [half + scan.gutter, end, 0], 0.62);
+    // It runs on past the footer and off the screen, as it does above the top.
+    add(strip(half + scan.gutter, scan.height, scan.height + 3200), blank, 0);
+
+    // The progress line, down the middle of the right-hand gutter.
+    this.track = half + (scan.gutter >= 16 ? scan.gutter / 2 : scan.gutter);
+    this.most = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const stops = scan.sections.map((section) => section.y).slice(0, STOPS);
+    while (stops.length < STOPS) stops.push(-9999);
+    const ribbon = strip(TRACK_REACH, -40, scan.height + 40);
+    add(ribbon, material(trackVertex, trackFragment, { ...base, uTrack: { value: this.track }, uStops: { value: stops }, uLength: { value: scan.height } }, { transparent: true, depthWrite: false }), 6);
 
     const letters = new Triangles();
     for (const letter of scan.letters) addLetter(letters, letter, half);
@@ -295,6 +308,7 @@ export class Stage {
   start() {
     this.wanted = 1;
     this.scroll = window.scrollY;
+    this.done = 0;
     if (!this.frame) {
       this.last = this.started = performance.now();
       this.frame = requestAnimationFrame(this.tick);
@@ -357,6 +371,9 @@ export class Stage {
     this.scroll += (target - this.scroll) * follow;
     if (Math.abs(target - this.scroll) < 0.05) this.scroll = target;
 
+    const reached = Math.min(1, Math.max(0, this.scroll / this.most));
+    this.done += (reached - this.done) * (this.reduced ? 1 : 1 - Math.exp(-dt / GLIDE_MS));
+
     const still = this.reduced || !this.pointer;
     const aim = still ? { x: 0, y: 0 } : { x: this.pointer!.x / this.view.width - 0.5, y: this.pointer!.y / this.view.height - 0.5 };
     const settle = 1 - Math.exp(-dt / 260);
@@ -374,6 +391,7 @@ export class Stage {
     shared.uOpen.value = this.open;
     // The sculptures beside the sheet turn, unless the visitor asked for less motion.
     if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
+    shared.uDone.value = this.done * this.scan.height;
     shared.uScroll.value = this.scroll + this.view.height / 2;
     this.renderer.render(this.scene, this.camera);
     this.onFrame({
@@ -384,7 +402,8 @@ export class Stage {
       labels: this.labels,
       hit: this.hit,
       view: this.view,
-      time: now - this.started
+      time: now - this.started,
+      track: { x: this.track, y: this.done * this.scan.height, done: this.done }
     });
 
     if (!this.wanted && this.progress === 0) {

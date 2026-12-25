@@ -25,6 +25,9 @@ export class Overlay {
   private g: CanvasRenderingContext2D;
   private strength: number[] = [];
   private areas: (Box & { note: Note })[] = [];
+  private head = 0;
+  private readout = 1;
+  private inset = 0;
   private sans = 'sans-serif';
   private mono = 'monospace';
 
@@ -58,6 +61,7 @@ export class Overlay {
     this.wires(frame, seen);
     this.areas = [];
     if (view.width >= 1024) this.notes(frame, seen);
+    this.progress(frame, seen);
     this.rulers(frame, seen);
     this.tooltip(frame);
   }
@@ -65,6 +69,33 @@ export class Overlay {
   /** Fades what is about to leave the screen, more gently at the bottom where the sheet darkens. */
   private fade(y: number, height: number) {
     return ramp(y, -10, height * 0.08) * (1 - ramp(y, height * 0.84, height * 0.97));
+  }
+
+  /** How far down the page, beside the head of the progress line. */
+  private progress({ scan, path, scroll, view, track }: Frame, seen: number) {
+    const { g } = this;
+    const edge = scan.width / 2 + scan.gutter;
+    const p = path.project(edge + 25, track.y - scroll);
+    this.head = p.y;
+    // The names beside the sheet go first.
+    const free = !this.areas.some((a) => a.note.side > 0 && p.y > a.y - 14 && p.y < a.y + a.h + 14);
+    // On a phone the sheet reaches the side of the screen near the end; it moves in from there.
+    const fits = p.x < view.width - 44;
+    this.readout += ((free && fits ? 1 : 0) - this.readout) * 0.16;
+    this.inset += ((fits ? 0 : 1) - this.inset) * 0.16;
+    g.font = `500 ${clamp(12.5 * p.scale, 10, 16)}px ${this.mono}`;
+    g.textBaseline = 'middle';
+    const shown = 0.95 * seen * ramp(p.y, -10, 24) * (1 - ramp(p.y, view.height * 0.95, view.height));
+    const text = `${Math.round(track.done * 100)}%`;
+    for (const [strength, align, x] of [
+      [this.readout, 'left', p.x],
+      [this.inset, 'right', path.project(edge - 22, track.y - scroll).x]
+    ] as const) {
+      if (strength < 0.01) continue;
+      g.textAlign = align;
+      g.fillStyle = `rgba(255,255,255,${shown * strength})`;
+      g.fillText(text, x, p.y);
+    }
   }
 
   private rulers({ scan, path, scroll, view }: Frame, seen: number) {
@@ -77,6 +108,7 @@ export class Overlay {
         const p = path.project(side * (edge + 25), y - scroll);
         // A name beside the sheet takes the place of a number behind it.
         if (this.areas.some((a) => a.note.side === side && p.y > a.y - 12 && p.y < a.y + a.h + 12)) continue;
+        if (side > 0 && Math.abs(p.y - this.head) < 20) continue;
         // Nor in among the wires, where the sheet comes close to the section list.
         const list = this.dots;
         if (side < 0 && list.length && p.x < list[0].x + 60 && p.y > list[0].y - 20 && p.y < list[list.length - 1].y + 60) continue;

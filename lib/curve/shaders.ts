@@ -226,3 +226,61 @@ export const lineFragment = /* glsl */ `
     color = vec4(vec3(1.0), vAlpha * falloff() * smoothstep(0.1, 0.6, uOpen) * (1.0 - list * band * vFloor));
   }
 `;
+
+/** The most sections the progress line marks, and how far its glow reaches to either side. */
+export const STOPS = 12;
+export const TRACK_REACH = 26;
+
+export const trackVertex = /* glsl */ `${COMMON}
+  in vec3 position;
+  uniform float uTrack;
+  out vec2 vAt;
+  void main() {
+    vAt = position.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(uTrack + position.x, position.y - uScroll, 0.6), 1.0);
+    gl_Position.z -= 0.00006 * gl_Position.w;
+  }
+`;
+
+/** The progress line: a faint thread down the page, lit as far as the visitor has come. */
+export const trackFragment = /* glsl */ `
+  precision highp float;
+  uniform vec2 uScreen;
+  uniform float uOpen;
+  uniform float uDone;
+  uniform float uLength;
+  uniform float uStops[${STOPS}];
+  in vec2 vAt;
+  out vec4 color;
+  void main() {
+    float px = max(fwidth(vAt.x), 0.0001);
+    float py = max(fwidth(vAt.y), 0.0001);
+    float x = abs(vAt.x);
+    float behind = uDone - vAt.y;
+    float lit = clamp(behind / py + 0.5, 0.0, 1.0);
+    // Never thinner than a pixel and a half, however far off.
+    float wide = max(1.1, px * 0.85);
+    float core = clamp((wide - x) / px + 0.5, 0.0, 1.0);
+    float thread = clamp((max(0.5, px * 0.5) - x) / px + 0.5, 0.0, 1.0);
+    // Brightest at its head, settling to an even light behind it.
+    float tail = exp(-max(behind, 0.0) / 210.0);
+    float a = thread * 0.2 * (1.0 - lit) + core * lit * (0.5 + 0.5 * tail);
+    a += lit * exp(-x * x / 34.0) * (0.05 + 0.3 * tail);
+    a *= step(0.0, vAt.y) * step(vAt.y, uLength);
+    float off = length(vAt - vec2(0.0, uDone));
+    a += exp(-off * off / 90.0) * 0.55;
+    a = max(a, clamp((3.6 - off) / py + 0.5, 0.0, 1.0));
+    // A ring where each section begins, filled in once it is reached.
+    for (int i = 0; i < ${STOPS}; i++) {
+      float d = length(vAt - vec2(0.0, uStops[i]));
+      if (d > 9.0 || uStops[i] < -9000.0) continue;
+      float disc = clamp((4.2 - d) / py + 0.5, 0.0, 1.0);
+      float ring = disc * clamp((d - 2.9) / py + 0.5, 0.0, 1.0);
+      float on = smoothstep(-2.0, 14.0, uDone - uStops[i]);
+      a = mix(a, mix(0.42, 0.95, on) * max(ring, disc * on), disc);
+    }
+    float up = gl_FragCoord.y / uScreen.y;
+    a *= smoothstep(-0.04, 0.09, up) * mix(1.0, 0.7, smoothstep(0.75, 1.02, up));
+    color = vec4(vec3(1.0), clamp(a, 0.0, 1.0) * smoothstep(0.35, 0.95, uOpen));
+  }
+`;

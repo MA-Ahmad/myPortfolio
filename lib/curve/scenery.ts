@@ -2,14 +2,15 @@ import type { Lines } from './build';
 import type { Scan } from './scan';
 
 /**
- * The line sculptures that stand on the dark floor beside the sheet, each about the section it
- * stands next to. All of one family: a single form built from many hairlines, turning slowly, its
- * far side dimmer than its near one. Measures are page pixels; `h` is height off the floor.
+ * What stands on the dark floor beside the sheet, each piece about the section it stands next to:
+ * line drawings, and three sculptures of many hairlines that turn slowly, their far side dimmer than
+ * their near one. Measures are page pixels; `h` is height off the floor.
  */
 
 export type Label = { text: string; x: number; y: number; h: number; align: -1 | 0 | 1 };
 type P = [x: number, y: number, h: number];
 
+const PHI = (1 + Math.sqrt(5)) / 2;
 const TAU = Math.PI * 2;
 const range = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
 
@@ -57,9 +58,27 @@ class Pen {
     this.lines.path(points.map((p) => this.to(p)), closed, alpha);
   }
 
-  /** A line through `n` points of a curve, `t` running from 0 to 1 along it. */
-  curve(n: number, at: (t: number) => P, closed: boolean, alpha: number) {
-    this.poly(range(n, (i) => at(i / (closed ? n : n - 1))), closed, alpha);
+  /** A box standing on `h`, centred on x, y. */
+  box(x: number, y: number, h: number, w: number, d: number, tall: number, alpha = 0.5) {
+    const ring = (at: number): P[] => [
+      [x - w / 2, y - d / 2, at],
+      [x + w / 2, y - d / 2, at],
+      [x + w / 2, y + d / 2, at],
+      [x - w / 2, y + d / 2, at]
+    ];
+    const [a, b] = [ring(h), ring(h + tall)];
+    this.poly(a, true, alpha * 0.7);
+    this.poly(b, true, alpha);
+    a.forEach((p, i) => this.line(p, b[i], alpha));
+  }
+
+  circle(x: number, y: number, h: number, r: number, n = 28, alpha = 0.5) {
+    this.poly(Array.from({ length: n }, (_, i): P => [x + Math.cos((i / n) * 6.28318) * r, y + Math.sin((i / n) * 6.28318) * r, h]), true, alpha);
+  }
+
+  /** A circle facing the viewer. */
+  disc(x: number, y: number, h: number, r: number, n = 28, alpha = 0.5) {
+    this.poly(Array.from({ length: n }, (_, i): P => [x + Math.cos((i / n) * 6.28318) * r, y, h + Math.sin((i / n) * 6.28318) * r]), true, alpha);
   }
 
   label(text: string, x: number, y: number, h: number, align: -1 | 0 | 1 = 0) {
@@ -99,72 +118,73 @@ function rounded(corners: [number, number][], r: number, steps = 5): [number, nu
 const polygon = (sides: number, r: number) =>
   range(sides, (i): [number, number] => [Math.cos(((i + 0.5) / sides) * TAU) * r, Math.sin(((i + 0.5) / sides) * TAU) * r]);
 
-/** Intro: one ribbon of strands, tied in a knot. */
-function knot(pen: Pen) {
-  pen.swaying(0.42, 92);
-  const strands = 15;
-  for (let s = 0; s < strands; s++) {
-    const u = (s / (strands - 1) - 0.5) * 1.5;
-    pen.curve(150, (t) => {
-      const a = t * TAU;
-      const lean = 3 * a + Math.PI / 3;
-      const r = 2.1 + Math.cos(3 * a) + u * Math.cos(lean) * 0.5;
-      const up = Math.sin(3 * a) + u * Math.sin(lean) * 0.5;
-      // Stood on its edge, so the three loops face the viewer.
-      return [r * Math.sin(2 * a) * 29, up * 24, 106 + r * Math.cos(2 * a) * 29];
-    }, true, s === 0 || s === strands - 1 ? 0.8 : 0.3);
+function laptop(pen: Pen) {
+  pen.box(0, 10, 0, 150, 96, 5, 0.6);
+  for (let row = 0; row < 4; row++) {
+    for (let key = 0; key < 11; key++) {
+      const x = -62 + key * 11.4;
+      const y = -22 + row * 11;
+      pen.poly([[x, y, 5], [x + 8.5, y, 5], [x + 8.5, y + 8, 5], [x, y + 8, 5]], true, 0.3);
+    }
   }
+  pen.poly([[-24, 28, 5], [24, 28, 5], [24, 52, 5], [-24, 52, 5]], true, 0.4);
+  const screen = (x: number, up: number): P => [x, -38 - up * 0.28, 5 + up];
+  pen.poly([screen(-75, 0), screen(75, 0), screen(75, 100), screen(-75, 100)], true, 0.75);
+  pen.poly([screen(-69, 7), screen(69, 7), screen(69, 94), screen(-69, 94)], true, 0.4);
+  [52, 78, 36, 88, 60, 44, 70].forEach((length, i) => {
+    const indent = [0, 10, 20, 20, 10, 10, 0][i];
+    pen.line(screen(-60 + indent, 84 - i * 11), screen(-60 + indent + length * 0.8, 84 - i * 11), 0.6);
+  });
 }
 
-/** Intro: a fluted orb, its flutes turning as they climb. */
-function orb(pen: Pen) {
-  pen.turning(-0.14, 66);
-  for (let i = 1; i < 30; i++) {
-    const lat = (i / 30) * Math.PI;
-    pen.curve(84, (t) => {
-      const a = t * TAU;
-      const r = 62 * Math.sin(lat) * (1 + 0.1 * Math.sin(lat) * Math.cos(7 * a + lat * 3.2));
-      return [Math.cos(a) * r, Math.sin(a) * r, 84 - Math.cos(lat) * 66];
-    }, true, 0.42);
+/** Minar-e-Pakistan, in Lahore. */
+function minar(pen: Pen) {
+  for (const [r, h] of [[74, 0], [74, 6], [58, 6], [58, 14]] as const) {
+    pen.poly(Array.from({ length: 16 }, (_, i): P => {
+      const reach = i % 2 ? r * 0.8 : r;
+      return [Math.cos((i / 16) * 6.28318) * reach, Math.sin((i / 16) * 6.28318) * reach, h];
+    }), true, 0.45);
   }
+  const profile: [number, number][] = [[34, 14], [24, 26], [18, 42], [15, 64], [12.5, 100], [11, 140], [10, 176], [15, 180], [15, 188], [9, 190], [9, 204], [12, 207], [10, 214], [5, 222], [0.5, 230]];
+  const sides = 10;
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * 6.28318;
+    pen.poly(profile.map(([r, h]): P => [Math.cos(a) * r, Math.sin(a) * r, h]), false, 0.5);
+  }
+  for (const [r, h] of profile) pen.circle(0, 0, h, r, 20, 0.35);
+  // The petals its tower grows out of.
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * 6.28318;
+    const on = (r: number, h: number, turn = 0): P => [Math.cos(a + turn) * r, Math.sin(a + turn) * r, h];
+    pen.poly([on(50, 14, -0.3), on(48, 34, -0.16), on(42, 52), on(48, 34, 0.16), on(50, 14, 0.3)], false, 0.55);
+  }
+  pen.measure('70 m', 84, 0, 0, 230);
 }
 
-/** GitHub: the year's own contributions as a range of ridges, one line for every slice of a week. */
-function ridges(pen: Pen, days: Scan['days']) {
-  const xs = [...new Set(days.map((d) => Math.round(d.x)))].sort((a, b) => a - b);
-  const ys = [...new Set(days.map((d) => Math.round(d.y)))].sort((a, b) => a - b);
-  const level = ys.map(() => xs.map(() => 0));
-  for (const d of days) level[ys.indexOf(Math.round(d.y))][xs.indexOf(Math.round(d.x))] = d.level;
-  const smooth = (t: number) => t * t * (3 - 2 * t);
-  // Each day borrows from those round it, so the year reads as hills and not as steps.
-  const soft = level.map((row, j) =>
-    row.map((_, i) => {
-      let [sum, weight] = [0, 0];
-      for (let y = -2; y <= 2; y++) {
-        for (let x = -2; x <= 2; x++) {
-          const near = level[j + y]?.[i + x];
-          if (near === undefined) continue;
-          const w = Math.exp(-(x * x + y * y) / 2.2);
-          sum += near * w;
-          weight += w;
-        }
-      }
-      return sum / weight;
-    })
-  );
-  const height = (u: number, v: number) => {
-    const [x, y] = [u * (xs.length - 1), v * (ys.length - 1)];
-    const [i, j] = [Math.min(xs.length - 2, Math.floor(x)), Math.min(ys.length - 2, Math.floor(y))];
-    const [fx, fy] = [smooth(x - i), smooth(y - j)];
-    const row = (k: number) => soft[k][i] * (1 - fx) + soft[k][i + 1] * fx;
-    return (row(j) * (1 - fy) + row(j + 1) * fy) * 23 * Math.sin(Math.PI * Math.min(1, Math.max(0, u))) ** 0.5;
+/** A branch, two merges and their commits, standing like a pane of glass. */
+function branches(pen: Pen) {
+  const lanes = [0, 34, 68];
+  pen.line([lanes[0], 0, 0], [lanes[0], 0, 200], 0.7);
+  const fork = (lane: number, from: number, to: number) => {
+    const x = lanes[lane];
+    // Leaves the trunk, or comes back to it, on an S.
+    const bend = (start: number, up: number): P[] =>
+      Array.from({ length: 9 }, (_, i): P => {
+        const t = i / 8;
+        const eased = t * t * (3 - 2 * t);
+        return [x * (up > 0 ? eased : 1 - eased), 0, start + 22 * t];
+      });
+    pen.poly(bend(from, 1), false, 0.6);
+    pen.line([x, 0, from + 22], [x, 0, to], 0.6);
+    pen.poly(bend(to, -1), false, 0.6);
   };
-  if (xs.length < 3 || ys.length < 3) return;
-  const lines = 19;
-  for (let i = 0; i < lines; i++) {
-    const v = i / (lines - 1);
-    pen.curve(150, (t) => [(t - 0.5) * 210, (v - 0.5) * 120, 8 + height(t, v)], false, 0.16 + 0.55 * v * v);
+  fork(1, 20, 92);
+  fork(2, 56, 150);
+  for (const [lane, h] of [[0, 8], [0, 66], [0, 120], [0, 186], [1, 50], [1, 80], [2, 92], [2, 118], [2, 140]] as const) {
+    pen.disc(lanes[lane], 0, h, 5, 14, 0.9);
+    pen.disc(lanes[lane], 0, h, 2, 8, 0.9);
   }
+  pen.box(34, 0, 0, 110, 30, 3, 0.35);
 }
 
 /** Product: Nuqty's own mark, cut into slices. */
@@ -180,82 +200,93 @@ function mark(pen: Pen) {
   }
 }
 
-/** Football stickers: a round sticker of fine lines, peeling off from one corner. */
-function peel(pen: Pen) {
-  pen.turning(0, 70);
-  const R = 66;
-  const curl = 17;
-  const fold = 6;
-  const [c, s] = [Math.cos(0.85), Math.sin(0.85)];
-  // `along` runs towards the corner that lifts, `across` along the fold.
-  const on = (along: number, across: number): P => {
-    const past = along - fold;
-    const turn = Math.min(Math.PI * 1.12, Math.max(0, past) / curl);
-    const rest = Math.max(0, past - curl * Math.PI * 1.12);
-    const flat = past <= 0 ? along : fold + Math.sin(turn) * curl + Math.cos(turn) * rest;
-    const out = past <= 0 ? 0 : (1 - Math.cos(turn)) * curl + Math.sin(turn) * rest;
-    return [flat * c - across * s, out, 78 + flat * s + across * c];
-  };
-  const lines = 34;
-  for (let i = 1; i < lines; i++) {
-    const across = (i / lines - 0.5) * 2 * R;
-    const reach = Math.sqrt(R * R - across * across);
-    pen.curve(48, (t) => on((t * 2 - 1) * reach, across), false, 0.4);
+function football(pen: Pen) {
+  const points: P[] = [];
+  const turn = (x: number, y: number, z: number) => points.push([x, y, z], [y, z, x], [z, x, y]);
+  for (const a of [1, -1]) {
+    for (const b of [1, -1]) {
+      turn(0, a, b * 3 * PHI);
+      for (const c of [1, -1]) {
+        turn(a, b * (2 + PHI), c * 2 * PHI);
+        turn(a * PHI, b * 2, c * (2 * PHI + 1));
+      }
+    }
   }
-  pen.curve(110, (t) => on(Math.cos(t * TAU) * R, Math.sin(t * TAU) * R), true, 0.95);
-  // The mark it leaves where it was.
-  pen.curve(70, (t) => {
-    const a = (t - 0.5) * 2.95;
-    const [along, across] = [Math.cos(a) * R, Math.sin(a) * R];
-    return [along * c - across * s, 0, 78 + along * s + across * c];
-  }, false, 0.3);
+  const k = 11;
+  points.forEach((p, i) => {
+    for (const q of points.slice(i + 1)) {
+      if (Math.abs(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - 2) > 0.01) continue;
+      const front = (p[1] + q[1]) / 2 > -1;
+      pen.line([p[0] * k, p[1] * k, p[2] * k + 55], [q[0] * k, q[1] * k, q[2] * k + 55], front ? 0.7 : 0.18);
+    }
+  });
+  pen.circle(0, 0, 0, 40, 28, 0.25);
 }
 
-/** Ember intro: strands of fire winding up to a point. */
-function ember(pen: Pen) {
-  pen.turning(0.55, 52);
-  for (const [n, scale, twist, alpha] of [[30, 1, 1.5, 0.42], [14, 0.5, -1.9, 0.6]] as const) {
+function blossom(pen: Pen) {
+  const at = (r: number, n: number, size: number) => {
     for (let i = 0; i < n; i++) {
-      pen.curve(54, (t) => {
-        const r = 58 * scale * Math.sin(Math.PI * Math.pow(t, 0.62)) * (1 - 0.35 * t);
-        const a = (i / n) * TAU + twist * t * Math.PI;
-        return [Math.cos(a) * r, Math.sin(a) * r, 6 + t * 176 * (scale * 0.5 + 0.5)];
-      }, false, alpha);
+      const a = (i / n) * 6.28318 + 0.3;
+      pen.disc(Math.cos(a) * r, 0, 74 + Math.sin(a) * r, size, 18, 0.55);
     }
-  }
+  };
+  pen.disc(0, 0, 74, 12, 20, 0.8);
+  at(24, 6, 12);
+  at(47, 12, 12);
+  pen.disc(0, 0, 74, 64, 48, 0.4);
+  const arc = (r: number): P[] => Array.from({ length: 16 }, (_, i): P => {
+    const a = -0.9 + (i / 15) * 1.8;
+    return [Math.cos(a) * r, 0, 74 + Math.sin(a) * r];
+  });
+  pen.poly([...arc(76), ...arc(84).reverse()], true, 0.55);
+  pen.line([0, 0, 0], [0, 0, 10], 0.5);
+  pen.circle(0, 0, 0, 26, 24, 0.4);
 }
 
-/** Blossom picker: a flower made only of circles. */
-function bloom(pen: Pen) {
-  pen.swaying(0.4, 74);
-  const petals = 40;
-  for (let i = 0; i < petals; i++) {
-    const a = (i / petals) * TAU;
-    pen.curve(56, (t) => {
-      const b = t * TAU;
-      const r = 37 + Math.cos(b) * 33;
-      const off = a + Math.sin(b) * 0.55;
-      return [Math.cos(off) * r, Math.sin(b * 2) * 9 + Math.cos(b) * 12, 82 + Math.sin(off) * r];
-    }, true, 0.34);
+/** A flame, for the ember intro: three tongues of it, one inside the other, in upright panes. */
+function flame(pen: Pen) {
+  // Up one side, over the tip and down past the smaller lick on the other.
+  const CURVES = [
+    [0, 0, -34, 0, -56, 22, -54, 54],
+    [-54, 54, -52, 88, -14, 104, -8, 164],
+    [-8, 164, 20, 142, 30, 116, 26, 90],
+    [26, 90, 36, 96, 42, 108, 42, 120],
+    [42, 120, 58, 96, 62, 70, 56, 46],
+    [56, 46, 50, 16, 30, 0, 0, 0]
+  ];
+  const outline = CURVES.flatMap(([x0, h0, x1, h1, x2, h2, x3, h3]) =>
+    Array.from({ length: 10 }, (_, i) => {
+      const t = i / 10;
+      const u = 1 - t;
+      const mix = (a: number, b: number, c: number, d: number) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+      return [mix(x0, x1, x2, x3), mix(h0, h1, h2, h3)];
+    })
+  );
+  for (const [scale, depth, alpha] of [[1, 9, 0.8], [0.64, 6, 0.6], [0.32, 3, 0.85]] as const) {
+    const pane = (y: number) => outline.map(([x, h]): P => [x * scale, y, h * scale + 8]);
+    const [front, back] = [pane(depth), pane(-depth)];
+    pen.poly(front, true, alpha);
+    pen.poly(back, true, alpha * 0.4);
+    front.forEach((p, i) => i % 5 === 0 && pen.line(p, back[i], alpha * 0.5));
   }
+  pen.circle(0, 0, 0, 60, 36, 0.4);
+  pen.circle(0, 0, 0, 44, 36, 0.22);
 }
 
-/** Pixel progress: a dial of fine ticks, lit as far as it has got. */
-function dial(pen: Pen) {
-  const ticks = 96;
-  for (let i = 0; i < ticks; i++) {
-    const a = Math.PI / 2 - (i / ticks) * TAU;
-    const lit = i / ticks < 0.64;
-    const [from, to] = lit ? [47, 70 + 5 * Math.sin(i * 0.33)] : [58, 66];
-    for (const y of lit ? [-7, 0, 7] : [0]) {
-      pen.line([Math.cos(a) * from, y, 84 + Math.sin(a) * from], [Math.cos(a) * to, y, 84 + Math.sin(a) * to], lit ? 0.35 + 0.1 * (y + 1) : 0.3);
+/** A bar of pixels, two thirds of the way along. */
+function pixels(pen: Pen) {
+  for (let i = 0; i < 12; i++) {
+    for (let row = 0; row < 3; row++) {
+      const x = -82 + i * 15;
+      const full = i < 7 || (i === 7 && row < 2);
+      if (full) pen.box(x, 0, 22 + row * 15, 12, 12, 12, 0.6);
+      else pen.poly([[x - 6, 6, 22 + row * 15], [x + 6, 6, 22 + row * 15], [x + 6, 6, 34 + row * 15], [x - 6, 6, 34 + row * 15]], true, 0.22);
     }
   }
-  pen.curve(80, (t) => {
-    const a = Math.PI / 2 - t * 0.64 * TAU;
-    return [Math.cos(a) * 40, 7, 84 + Math.sin(a) * 40];
-  }, false, 0.9);
-  pen.label('64%', 0, 7, 84);
+  pen.box(0, 0, 0, 200, 40, 6, 0.45);
+  pen.line([-90, 6, 82], [17, 6, 82], 0.4);
+  for (const x of [-90, 17]) pen.line([x, 6, 78], [x, 6, 86], 0.4);
+  pen.label('64%', -36, 6, 96);
 }
 
 /** Stack: one floating layer for each row of it, each a little further round than the last. */
@@ -272,58 +303,47 @@ function layers(pen: Pen) {
   }
 }
 
-/** Stack: one long thread wound round and round into a ring. */
-function coil(pen: Pen) {
-  pen.turning(-0.16, 78);
-  const threads = 44;
-  for (let i = 0; i < threads; i++) {
-    const from = (i / threads) * TAU;
-    pen.curve(60, (t) => {
-      const b = t * TAU;
-      const a = from + t * 1.7;
-      // Flared a little on top, so it opens towards the viewer.
-      const r = 50 + Math.cos(b) * (27 + 5 * Math.sin(b));
-      return [Math.cos(a) * r, Math.sin(a) * r, 62 + Math.sin(b) * 40];
-    }, false, 0.42);
+function drum(pen: Pen, x: number, y: number) {
+  for (let i = 0; i < 4; i++) pen.circle(x, y, i * 24, 30, 32, i === 3 ? 0.75 : 0.45);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * 6.28318;
+    pen.line([x + Math.cos(a) * 30, y + Math.sin(a) * 30, 0], [x + Math.cos(a) * 30, y + Math.sin(a) * 30, 72], 0.22);
   }
 }
 
-/** Experience: a twisting spire for each job, as tall as the years spent there. */
-function spire(pen: Pen, years: number, index: number) {
-  const tall = 40 + years * 36;
-  const sides = [4, 3, 5][index % 3];
-  const floors = Math.round(tall / 5);
-  const outline = rounded(polygon(sides, 45), 22, 6);
-  pen.turning(index % 2 ? -0.1 : 0.1, 46);
-  const at = (k: number, up: number): P => {
-    const [x, y] = outline[k % outline.length];
-    const turn = up * tall * 0.0085;
-    const size = 1 - 0.42 * up * up;
-    return [(x * Math.cos(turn) - y * Math.sin(turn)) * size, (x * Math.sin(turn) + y * Math.cos(turn)) * size, 4 + up * tall];
-  };
-  for (let i = 0; i <= floors; i++) {
-    const up = i / floors;
-    pen.poly(outline.map((_, k) => at(k, up)), true, i === floors ? 0.95 : 0.24 + 0.3 * up);
+function tower(pen: Pen, years: number, seed: number) {
+  const tall = 34 + years * 36;
+  const w = 62;
+  const d = 48;
+  pen.box(0, 0, 0, w, d, tall, 0.65);
+  pen.box(seed % 2 ? 12 : -10, 0, tall, 22, 20, 12, 0.45);
+  pen.line([seed % 2 ? 12 : -10, 0, tall + 12], [seed % 2 ? 12 : -10, 0, tall + 34], 0.5);
+  for (let h = 16; h < tall - 12; h += 18) {
+    for (let i = 0; i < 4; i++) {
+      const x = -w / 2 + 8 + i * 13;
+      const lit = (i * 7 + h + seed * 5) % 5 === 0;
+      pen.poly([[x, d / 2, h], [x + 8, d / 2, h], [x + 8, d / 2, h + 10], [x, d / 2, h + 10]], true, lit ? 0.95 : 0.32);
+    }
   }
-  for (let side = 0; side < sides; side++) pen.curve(30, (t) => at(side * 7 + 3, t), false, 0.6);
-  pen.measure(`${years} ${years === 1 ? 'year' : 'years'}`, 58, 0, 4, 4 + tall);
+  pen.poly([[-7, d / 2, 0], [7, d / 2, 0], [7, d / 2, 12], [-7, d / 2, 12]], true, 0.6);
+  pen.measure(`${years} ${years === 1 ? 'year' : 'years'}`, w / 2 + 14, d / 2, 0, tall);
 }
 
-/** Education: pointed arches, one within another, going back into the dark. */
-function arches(pen: Pen) {
-  const count = 15;
-  for (let i = 0; i < count; i++) {
-    const back = i / (count - 1);
-    const wide = 70 - back * 48;
-    const tall = 84 - back * 34;
-    const half = (side: number) => range(22, (k): P => {
-      const t = k / 21;
-      // Straight up, then over to the point.
-      const over = Math.max(0, (t - 0.42) / 0.58);
-      return [side * wide * Math.cos((over * Math.PI) / 2) ** 0.8, 56 - back * 112, tall * (t < 0.42 ? t / 0.42 : 1) + over ** 1.15 * wide * 0.95];
-    });
-    pen.poly([...half(-1), ...half(1).reverse()], false, 0.85 - back * 0.62);
+function campus(pen: Pen) {
+  for (let i = 0; i < 3; i++) pen.box(0, 0, i * 5, 176 - i * 12, 84 - i * 10, 5, 0.4);
+  for (let i = 0; i < 6; i++) {
+    const x = -62 + i * 24.8;
+    for (const [r, h] of [[6, 15], [4.6, 20], [4, 78], [6, 82]] as const) pen.circle(x, 24, h, r, 10, 0.5);
+    for (const a of [0.4, 1.6, 2.7]) {
+      pen.line([x + Math.cos(a) * 4.6, 24 + Math.sin(a) * 4.6, 20], [x + Math.cos(a) * 4, 24 + Math.sin(a) * 4, 78], 0.45);
+    }
   }
+  pen.box(0, 0, 82, 152, 64, 9, 0.65);
+  const gable = (y: number): P[] => [[-76, y, 91], [0, y, 122], [76, y, 91]];
+  pen.poly(gable(32), true, 0.75);
+  pen.poly(gable(-32), true, 0.3);
+  pen.line([0, 32, 122], [0, -32, 122], 0.5);
+  pen.disc(0, 32, 102, 6, 18, 0.7);
 }
 
 /** Education: a head of seeds about to fly, laid out the way a sunflower does it. */
@@ -340,36 +360,35 @@ function seeds(pen: Pen) {
     pen.line(on(30), on(far), 0.2);
     pen.line(on(far), on(far + 3.5), 1);
   }
-  pen.curve(30, (t) => [Math.sin(t * 2.4) * 5 * t, 0, 84 * (1 - t)], false, 0.6);
+  pen.poly(range(30, (i): P => [Math.sin((i / 29) * 2.4) * 5 * (i / 29), 0, 84 * (1 - i / 29)]), false, 0.6);
 }
 
-/** Projects: panes of glass, one behind another, swinging open. */
-function panes(pen: Pen) {
-  const outline = rounded([[-58, 0], [58, 0], [58, 84], [-58, 84]], 13, 6);
-  const count = 9;
-  for (let i = 0; i < count; i++) {
-    const front = i / (count - 1);
-    const turn = -0.75 + front * 1.05;
-    const [c, s] = [Math.cos(turn), Math.sin(turn)];
-    const at = ([x, h]: [number, number]): P => [(x + 58) * c - 62 + front * 16, (x + 58) * s + front * 34, h + 10 + (1 - front) * 40];
-    pen.poly(outline.map(at), true, 0.16 + 0.74 * front ** 2);
+function phone(pen: Pen) {
+  const lean = (x: number, h: number): P => [x, -h * 0.16, h];
+  const slab = (inset: number, alpha: number) => {
+    const w = 38 - inset;
+    pen.poly([lean(-w + 7, inset), lean(w - 7, inset), lean(w, inset + 7), lean(w, 153 - inset), lean(w - 7, 160 - inset), lean(-w + 7, 160 - inset), lean(-w, 153 - inset), lean(-w, inset + 7)], true, alpha);
+  };
+  slab(0, 0.8);
+  slab(4, 0.4);
+  pen.poly([lean(-11, 148), lean(11, 148), lean(11, 142), lean(-11, 142)], true, 0.6);
+  for (let i = 0; i < 4; i++) {
+    const h = 118 - i * 30;
+    pen.poly([lean(-27, h), lean(27, h), lean(27, h - 22), lean(-27, h - 22)], true, 0.4);
+    pen.line(lean(-20, h - 8), lean(8 + (i % 2) * 10, h - 8), 0.55);
+    pen.line(lean(-20, h - 14), lean(-2, h - 14), 0.35);
   }
 }
 
-/** Projects: bands turning inside one another. */
-function gyre(pen: Pen) {
-  for (const [r, tilt, speed, alpha] of [[74, 0.35, 0.18, 0.5], [54, 1.15, -0.3, 0.5], [34, 0.75, 0.5, 0.6]] as const) {
-    pen.turning(speed, r);
-    for (let i = 0; i < 9; i++) {
-      const off = (i / 8 - 0.5) * r * 0.36;
-      const size = Math.sqrt(r * r - off * off);
-      pen.curve(76, (t) => {
-        const a = t * TAU;
-        const [x, y, z] = [Math.cos(a) * size, Math.sin(a) * size, off];
-        return [x, y * Math.cos(tilt) - z * Math.sin(tilt), 88 + y * Math.sin(tilt) + z * Math.cos(tilt)];
-      }, true, i === 0 || i === 8 ? 0.85 : alpha * 0.6);
-    }
-  }
+function browser(pen: Pen) {
+  const lean = (x: number, h: number): P => [x, -h * 0.2, h + 8];
+  pen.poly([lean(-82, 0), lean(82, 0), lean(82, 112), lean(-82, 112)], true, 0.8);
+  pen.line(lean(-82, 98), lean(82, 98), 0.5);
+  for (const x of [-74, -66, -58]) pen.poly(Array.from({ length: 8 }, (_, i): P => lean(x + Math.cos(i * 0.785) * 2.4, 105 + Math.sin(i * 0.785) * 2.4)), true, 0.7);
+  pen.poly([lean(-70, 86), lean(-6, 86), lean(-6, 44), lean(-70, 44)], true, 0.45);
+  pen.line(lean(-70, 44), lean(-6, 86), 0.2);
+  for (const [i, length] of [56, 64, 40, 50].entries()) pen.line(lean(8, 82 - i * 11), lean(8 + length, 82 - i * 11), 0.5);
+  for (const x of [-70, -18, 34]) pen.poly([lean(x, 34), lean(x + 36, 34), lean(x + 36, 10), lean(x, 10)], true, 0.4);
 }
 
 /** The floor: rulers up both edges, long guide lines beyond them, and small cubes adrift. */
@@ -417,25 +436,28 @@ export function buildScenery(lines: Lines, scan: Scan, phoneSize: boolean): Labe
     draw(pen);
   };
 
-  put('intro', 0.62, -1, orb, 20);
-  put('intro', 0.5, 1, knot, 10);
-  put('github', 0.95, 1, (p) => ridges(p, scan.days));
+  put('intro', 0.62, -1, laptop, 20);
+  put('intro', 0.5, 1, minar, 10);
+  put('github', 0.95, 1, branches);
   put('product', 0.5, -1, mark);
-  put('blocks', 0.3, -1, peel);
-  put('blocks', 0.34, 1, ember);
-  put('blocks', 0.8, -1, bloom);
-  put('blocks', 0.84, 1, dial);
+  put('blocks', 0.3, -1, football);
+  put('blocks', 0.34, 1, flame);
+  put('blocks', 0.8, -1, blossom);
+  put('blocks', 0.84, 1, pixels);
   put('stack', 0.42, -1, layers);
-  put('stack', 0.5, 1, coil);
+  put('stack', 0.5, 1, (p) => {
+    drum(p, -30, 0);
+    drum(p, 44, -26);
+  });
   scan.jobs.forEach((job, i) => {
     // One either side in turn, so no two stand in each other's way.
     const side = i % 2 ? -1 : 1;
     pen.place(side * out, job.y, side, 0.15);
-    spire(pen, Number(job.years), i);
+    tower(pen, Number(job.years), i + side);
   });
-  put('education', 0.62, -1, arches, 10);
-  put('education', 0.95, 1, seeds);
-  put('projects', 0.55, -1, panes);
-  put('projects', 1.15, 1, gyre, 14);
+  put('education', 0.62, -1, campus, 24);
+  put('education', 0.82, 1, seeds);
+  put('projects', 0.55, -1, phone);
+  put('projects', 0.8, 1, browser, -38);
   return pen.labels;
 }
