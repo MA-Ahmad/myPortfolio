@@ -1,4 +1,5 @@
 import { MOVERS, type Mover, slideOf, sliding } from './movers';
+import { isPatch, prune } from './patches';
 import { type Kind, Pieces } from './pieces';
 import type { Pictures } from './paint';
 import type { Scroller } from './scroller';
@@ -175,6 +176,7 @@ function span(readers: Reader[], view: number, asked?: number) {
 /** Reads each page and sets them one below the other on a single sheet. */
 export function readPages(sources: Source[], pictures: Pictures): Scan | null {
   const readers: Reader[] = [];
+  prune();
   for (const source of sources) {
     enter(source.doc);
     const { dark } = source.settings;
@@ -293,6 +295,9 @@ type State = {
   ink: { paint: Paint; box: Box } | null;
 };
 
+/** The most small things drawn apart for never resting. */
+const BEATS = 6;
+
 /** The longest empty stretch left on a joined page, and what a longer one is cut down to; less under a title. */
 const GAPS = { most: 110, kept: 84, titleMost: 52, titleKept: 36 };
 
@@ -378,6 +383,72 @@ class Reader {
     (marker.z < 0 ? from.context.under : from.context.over).push(marker);
     marker.flow.push({ ...this.common(box, { ...from, clips: [], masks: undefined, alpha: 1 }), kind: 'fill', paint: 'rgba(0, 0, 0, 0)', r: FLAT, mover });
     return true;
+  }
+
+  /** A small thing that never rests, such as a dot that beats or a cursor that blinks. */
+  private beats(element: Element) {
+    if (this.mover || this.movers >= BEATS || !this.moving.idle.has(element) || element.querySelector('svg *,canvas,video')?.getAnimations?.().length) return false;
+    const { width, height } = element.getBoundingClientRect();
+    return width * height > 3 && width * height < 40_000;
+  }
+
+  /** Reads a part that changes by itself where it stands, which can be read again on its own (`patches.ts`). */
+  private patch(element: Element, style: CSSStyleDeclaration, from: State) {
+    if (this.mover || from.turn || this.movers >= MOVERS || style.position === 'fixed') return false;
+    const at = this.boxOf(element.getBoundingClientRect());
+    if (at.w < 2 || at.h < 2) return false;
+    // Room for what grows or glows a little past its edges.
+    const room = Math.min(40, 10 + at.h * 0.5);
+    const clips = [...(style.position === 'absolute' ? from.held : from.clips)].filter((c) => !c.turn);
+    const [x, y] = [Math.max(at.x - room, ...clips.map((c) => c.x)), Math.max(at.y - room, ...clips.map((c) => c.y))];
+    const box = { x, y, w: Math.min(at.x + at.w + room, ...clips.map((c) => c.x + c.w)) - x, h: Math.min(at.y + at.h + room, ...clips.map((c) => c.y + c.h)) - y };
+    if (box.w < 4 || box.h < 4) return false;
+    const { source, pictures, moving } = this;
+    const apart = { ...from, clips: [], held: [], masks: undefined, link: -1, solid: null };
+    let own: Reader | null = null;
+    const mover: Mover = {
+      element, box, at: { ...at }, masks: from.masks, ops: [], on: from.solid,
+      again: () => {
+        enter(source.doc);
+        own ??= new Reader(source, pictures, moving);
+        return inDark(source.settings.dark, () => own!.part(element, apart));
+      }
+    };
+    const layer = new Layer(0);
+    this.mover = mover;
+    this.place(element, style, { ...at }, { ...from, clips: [], held: [], masks: undefined, context: layer, layer }, { ...from, context: layer, layer }, style.position !== 'static', false);
+    this.mover = null;
+    mover.ops = layer.flat([]);
+    this.movers++;
+    const z = parseInt(style.zIndex);
+    const marker = new Layer(Number.isNaN(z) ? 0 : z);
+    (marker.z < 0 ? from.context.under : from.context.over).push(marker);
+    marker.flow.push({ ...this.common(box, { ...from, clips: [], masks: undefined, alpha: 1 }), kind: 'fill', paint: 'rgba(0, 0, 0, 0)', r: FLAT, mover });
+    return true;
+  }
+
+  /** A drawing as a picture. Read over and over in a part that changes, it is only written out anew when it differs. */
+  private drawing(svg: SVGSVGElement, area: Box) {
+    if (!this.drawn) return serialize(svg, area);
+    const as = `${realm.win.getComputedStyle(svg).color} ${Math.round(area.w)} ${Math.round(area.h)} ${svg.outerHTML}`;
+    const had = this.drawn.get(svg);
+    if (had?.as === as) return had.src;
+    const src = serialize(svg, area);
+    this.drawn.set(svg, { as, src });
+    return src;
+  }
+  private drawn: WeakMap<Element, { as: string; src: string }> | null = null;
+
+  private part(element: Element, from: State) {
+    this.offset.y = this.scroller.top;
+    this.links = [];
+    this.drawn ??= new WeakMap();
+    const style = realm.win.getComputedStyle(element);
+    const box = this.boxOf(element.getBoundingClientRect());
+    const layer = new Layer(0);
+    this.mover = { element, box, ops: [], on: null, again: () => ({ ops: [], x: 0, y: 0 }) };
+    this.place(element, style, { ...box }, { ...from, context: layer, layer }, { ...from, context: layer, layer }, style.position !== 'static', false);
+    return { ops: layer.flat([]).filter((op) => op.alpha > 0.004), x: box.x, y: box.y };
   }
 
   /** Reads the page as it stands on the screen. */
@@ -550,6 +621,7 @@ class Reader {
       once(op);
       if (op.mover) {
         once(op.mover.box);
+        once(op.mover.at ?? null);
         op.mover.masks?.forEach(once);
       }
       op.clips.forEach(once);
@@ -637,6 +709,7 @@ class Reader {
     if (style.display === 'contents') return this.inside(element, style, from);
 
     if (this.moving.slides.has(element) && this.slide(element, style, from)) return;
+    if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from)) return;
     const state = { ...from };
     if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
     const rect = element.getBoundingClientRect();
@@ -824,13 +897,19 @@ class Reader {
       }
     }
     if (area.w < 2 || area.h < 2) return -1;
-    return this.links.push({ x: area.x, y: area.y, w: area.w, h: area.h, element: element as HTMLElement, field: element.matches(FIELD), mover: this.mover ?? undefined }) - 1;
+    return this.links.push({ x: area.x, y: area.y, w: area.w, h: area.h, element: element as HTMLElement, field: element.matches(FIELD), mover: this.mover?.again ? undefined : (this.mover ?? undefined) }) - 1;
   }
 
   /** How far a link's words stand up when they are all there is to it. One that says a lot, such as a whole row, lifts only its title. */
   private worded(parent: Element, state: State) {
     const { element, field } = this.links[state.link];
     if (field || state.solid?.link === state.link) return 0;
+    // Stretched over the card it is on: the card answers to it, whole.
+    const [own, card] = [this.links[state.link], state.solid];
+    if (card && own.w * own.h > card.w * card.h * 0.8) {
+      if (card.link < 0) card.link = state.link;
+      return 0;
+    }
     const long = (element.textContent?.trim().length ?? 0) > 70;
     if (long && !parent.closest('h1,h2,h3,h4,h5,h6,strong,b')) return 0;
     return this.pieces.link(element);
@@ -1059,7 +1138,7 @@ class Reader {
       const cells = this.cells(element, state);
       const area = inner();
       if (area.w > 0 && area.h > 0) {
-        (cells ? (op: Op) => into.push(op) : push)({ ...this.common(area, state), kind: 'image', src: serialize(element, area), fit: { size: '100% 100%', position: '0 0', repeat: 'no-repeat' }, r: FLAT });
+        (cells ? (op: Op) => into.push(op) : push)({ ...this.common(area, state), kind: 'image', src: this.drawing(element, area), fit: { size: '100% 100%', position: '0 0', repeat: 'no-repeat' }, r: FLAT });
       }
       return true;
     }

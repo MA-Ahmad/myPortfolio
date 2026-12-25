@@ -5,7 +5,7 @@ import {
 } from 'three';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
-import { everyOp, linkBox } from './movers';
+import { type Mover, everyOp, linkBox } from './movers';
 import { type Pictures, paint, put, reaches, settle } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
@@ -157,7 +157,11 @@ export class Stage {
   async refresh(force = false) {
     const scan = this.pages.read(this.scroller, this.pictures);
     if (!scan || this.dead) return false;
-    if (!force && sign(scan) === this.signature) return false;
+    if (!force && sign(scan) === this.signature) {
+      // What a link belongs to may be another element by now.
+      this.scan.links = scan.links;
+      return false;
+    }
     await this.pictures.load(everyOp(scan.ops), 700, this.late);
     if (this.dead) return false;
     this.build(scan);
@@ -474,6 +478,14 @@ export class Stage {
     return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
   }
 
+  /** Whether nothing stands up where an element of the page is. */
+  flat(element: Element) {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    const down = this.scroller.top + this.scan.parts[0].shift;
+    const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
+    return !this.scan.cuts.some((cut) => inside(cut.op)) && !this.scan.solids.some((s) => inside(s) && !(s.w > right - left && s.h > bottom - top));
+  }
+
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
   pick(point: { x: number; y: number }): Hit {
     if (this.open < 0.9) return NOTHING;
@@ -639,10 +651,10 @@ export class Stage {
 }
 
 /** Films and canvases are left out: they change by themselves and hold no text. */
-const bare = (key: string, value: unknown) => (key === 'live' || key === 'element' || key === 'on' ? undefined : value);
+const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'element' || key === 'on' ? undefined : value);
 /** What a list of things to paint says, but for what stirs all the time. */
 const told = (ops: Op[]) => JSON.stringify(ops.filter((op) => !op.idle), bare);
-const sign = (scan: Scan) => `${scan.width} ${scan.height} ${told(scan.ops)}`;
+const sign = (scan: Scan) => `${scan.width} ${scan.height} ${scan.links.length} ${told(scan.ops)}`;
 
 function rgb(color: string, scan: Scan): Rgb {
   if (color === scan.background) return scan.ground;

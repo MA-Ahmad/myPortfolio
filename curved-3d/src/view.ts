@@ -1,6 +1,8 @@
 import { Overlay } from './overlay';
-import { everyOp, linkBox, noteSlide, settleSlides, slides } from './movers';
+import { everyOp, linkBox, noteSlide, runs, settleSlides, slides } from './movers';
+import { nudged } from './live';
 import { Pages } from './pages';
+import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
 import type { Settings } from './settings';
@@ -207,7 +209,10 @@ export class View {
       // What changed by itself waits while the visitor is at it, so that reading never gets in their way.
       if (!soon && (this.syncing || (!force && performance.now() - this.stirred < 450))) return this.again(force);
       const began = performance.now();
-      const changed = await this.stage.refresh(force);
+      const reading = this.stage.refresh(force);
+      // Reading sets a few things aside for a moment, which is no change to the page.
+      this.watch?.takeRecords();
+      const changed = await reading;
       this.lastRead = performance.now();
       this.cost = this.lastRead - began;
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
@@ -215,19 +220,35 @@ export class View {
     }, due - now);
   };
 
+  /** Takes what changed by itself for a part to be drawn apart, if it is one. True when that is all there is to do. */
+  private settle(target: Element) {
+    const how = stir(target, (region) => this.stage.flat(region));
+    if (how === 'found') this.again(false, true);
+    return how === 'known';
+  }
+
   /** After a press: at once, and again as whatever it set off comes to rest. */
   private answer() {
+    hush(1500);
     this.busy = 0;
     this.again(false, true);
     for (const wait of [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
   }
   private waits: number[] = [];
+  private watch?: MutationObserver;
 
   private listen() {
     const { root, stage, overlay, track, scroller } = this;
     const { signal } = this.abort;
+    let followed = 0;
     track.addEventListener('scroll', () => {
       this.stirred = performance.now();
+      hush(700);
+      // The page keeps up on the way too, so that what only runs while it is in sight does.
+      if (this.stirred > this.gliding && this.stirred - followed > 220) {
+        followed = this.stirred;
+        this.sync();
+      }
       clearTimeout(this.syncing);
       this.syncing = window.setTimeout(() => {
         this.syncing = 0;
@@ -289,6 +310,8 @@ export class View {
       stage.setPointer(null);
       stage.point(-1);
     }, { signal });
+    // The page would take these for presses beside what is open on it, and close that.
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick', 'dblclick', 'focusin', 'focusout'] as const) this.host.addEventListener(type, (event) => event.stopPropagation(), { signal, passive: true });
     for (const type of ['click', 'auxclick'] as const) {
       root.addEventListener(type, (event) => {
         if (onControls(event) || (type === 'auxclick' && event.button !== 1)) return;
@@ -325,9 +348,13 @@ export class View {
       // A script moving something a little every frame is no change to the page: the strip follows it by itself.
       const records = all.filter((r) => {
         if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
-        if (this.host.contains(r.target)) return false;
+        if (this.host.contains(r.target) || nudged(r.target as Element)) return false;
         if (noteSlide(r.target as Element)) this.again(false, true);
         return !slides(r.target as Element);
+      }).filter((r) => {
+        const target = (r.target.nodeType === 1 ? r.target : r.target.parentElement) as Element | null;
+        if (!target || this.host.contains(target) || target === document.documentElement || target === document.body) return true;
+        return !this.settle(r.type === 'childList' ? (target.firstElementChild ?? target) : target);
       });
       if (records.some((r) => !this.host.contains(r.target) && !(r.target as Element).closest?.('[data-curved-3d-ignore]'))) {
         // Another page of the site opened in place of this one.
@@ -338,15 +365,22 @@ export class View {
         this.again();
       }
     });
+    this.watch = changed;
     changed.observe(scroller.root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
     changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
     const rest = window.setInterval(() => {
       if (settleSlides()) this.again(false, true);
+      for (const animation of document.getAnimations()) {
+        const { effect } = animation;
+        const { target, pseudoElement } = (effect ?? {}) as KeyframeEffect;
+        if (runs(animation) && target && !pseudoElement && !this.host.contains(target) && effect!.getComputedTiming().iterations !== Infinity) this.settle(target);
+      }
     }, 300);
     // A carousel sets off, or arrives.
     for (const type of ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend'] as const) {
       scroller.root.addEventListener(type, (event) => {
         if (this.host.contains(event.target as Node)) return;
+        if (patchOf(event.target as Element)) return;
         if (event instanceof TransitionEvent && !/transform|translate|height|opacity|display/.test(event.propertyName)) return;
         this.again(false, true);
       }, { signal, passive: true });
@@ -357,7 +391,11 @@ export class View {
   /** Passes a click back to the element it was meant for. */
   private press(index: number, event: MouseEvent) {
     const link = this.stage.scan.links[index];
-    if (!link) return;
+    // Beside every link: whatever is open on the page closes, as it would there.
+    if (!link) {
+      if (event.type === 'click') this.tap(document.body, event);
+      return this.answer();
+    }
     const { element, field } = link;
     if (field && element.ownerDocument === document) {
       // Typing needs the page itself.
@@ -381,8 +419,20 @@ export class View {
       copy.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey, button }));
       return copy.remove();
     }
-    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button }));
+    this.tap(element, event);
     this.answer();
+  }
+
+  /** The whole of a press as the page would see it: some menus open as the button goes down, not as it comes up. */
+  private tap(element: HTMLElement, { ctrlKey, metaKey, shiftKey, altKey, button }: MouseEvent) {
+    const box = element.getBoundingClientRect();
+    const how = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+    const pointer = { ...how, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    element.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    element.dispatchEvent(new MouseEvent('mousedown', { ...how, buttons: 1 }));
+    element.dispatchEvent(new PointerEvent('pointerup', pointer));
+    element.dispatchEvent(new MouseEvent('mouseup', how));
+    element.dispatchEvent(new MouseEvent('click', how));
   }
 
   /** What the reader made of the page, for whoever sets it up. */

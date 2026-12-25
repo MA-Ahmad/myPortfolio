@@ -7,6 +7,9 @@ const looking = new WeakSet<Live>();
 /** Ones that stayed empty for as long as they were looked at, and aren't asked again. */
 const empty = new WeakSet<Live>();
 
+/** Whether an element is being asked to draw, or holds one that is. */
+export const nudged = (element: Element) => [element, ...element.children].some((one) => looking.has(one as Live));
+
 /** What to copy a film or canvas from. */
 export const still = (live: Live) => stills.get(live) ?? live;
 

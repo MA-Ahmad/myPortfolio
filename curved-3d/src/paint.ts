@@ -68,6 +68,10 @@ export class Pictures {
     if (!image) this.blocked.add(src.slice(0, 160));
   }
 
+  known(src: string) {
+    return this.found.has(src);
+  }
+
   get(src: string) {
     return this.found.get(src) ?? null;
   }

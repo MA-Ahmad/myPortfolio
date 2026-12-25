@@ -14,6 +14,10 @@ export type Mover = {
   ops: Op[];
   /** The piece it lies on. */
   on: Solid | null;
+  /** Set for a part that changes where it stands (`patches.ts`): reads it as it is this moment. */
+  again?: () => { ops: Op[]; x: number; y: number };
+  /** Where that part itself lies on the sheet, somewhere inside its window. */
+  at?: Box;
 };
 
 /** The most strips at once: each has a picture of its own. */
@@ -45,18 +49,21 @@ export function slideOf(element: Element): { x: number; y: number } | null {
 
 /** Elements a script moves a little every frame, found by watching them (`watchSlides`). */
 const driven = new Map<Element, number>();
-const seen = new WeakMap<Element, { at: string; since: number; times: number }>();
+const seen = new WeakMap<Element, { at: string; look: string; since: number; times: number }>();
 const REST_MS = 500;
 
 /** Takes note of an element whose style was just written. True when it is found to be sliding. */
 export function noteSlide(element: Element) {
-  const { transform, translate } = (element as HTMLElement).style ?? {};
+  const { transform, translate, opacity, filter, scale } = (element as HTMLElement).style ?? {};
   const at = `${transform} ${translate}`;
+  // One that fades or grows on the way is more than a slide.
+  const look = `${opacity} ${filter} ${scale}`;
   const now = performance.now();
   const known = seen.get(element);
-  if (known?.at === at) return false;
-  if (!known || now - known.since > REST_MS) {
-    seen.set(element, { at, since: now, times: 1 });
+  if (known?.at === at && known.look === look) return false;
+  if (!known || now - known.since > REST_MS || known.look !== look) {
+    driven.delete(element);
+    seen.set(element, { at, look, since: now, times: 1 });
     return false;
   }
   Object.assign(known, { at, since: now, times: known.times + 1 });
@@ -80,13 +87,16 @@ export function settleSlides() {
   return any;
 }
 
+/** Whether an animation runs by the clock; one tied to the scrolling only looks as if it did. */
+export const runs = ({ playState, timeline }: Animation) => playState === 'running' && !(timeline && 'source' in timeline) && !(timeline && 'subject' in timeline);
+
 /** What moves on a page right now: what slides along, and what stirs where it is without end. */
 export function sliding(doc: Document) {
   const slides = new Set<Element>();
   const idle = new Set<Element>();
   for (const animation of doc.getAnimations?.() ?? []) {
     const effect = animation.effect as KeyframeEffect | null;
-    if (animation.playState !== 'running' || !effect?.target || effect.pseudoElement) continue;
+    if (!runs(animation) || !effect?.target || effect.pseudoElement) continue;
     const frames = effect.getKeyframes();
     const moves = frames.some((frame) => 'transform' in frame || 'translate' in frame);
     const plain = !frames.some((frame) => 'scale' in frame || 'rotate' in frame || /scale|rotate|skew/.test(String(frame.transform ?? '')));

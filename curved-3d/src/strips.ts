@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { type Mover, everyOp, slideOf } from './movers';
 import { type Pictures, put, reaches, settle } from './paint';
+import { changing, touch } from './patches';
 import type { Box, Op, Scan, Solid } from './read';
 import { stripFragment, stripVertex } from './shaders';
 
@@ -13,9 +14,17 @@ const PAD = 6;
 /** Strips are in motion, so they need not be as sharp as print. */
 const SHARP = 2;
 const NOTHING_SMALL = 2;
+/** A part that changes takes no more than this share of the time, however slow it is to paint. */
+const SHARE = 4;
+/** One whose drawings are new each time can't be kept up with, and is left to rest. */
+const NEWS = 60;
+
+let count = 0;
+const names = new WeakMap<Element, number>();
+const nameOf = (element: Element) => names.get(element) ?? (names.set(element, ++count), count);
 
 type Chunk = { area: Box; map: Texture | null; mesh: Mesh<BufferGeometry, RawShaderMaterial> };
-type Strip = { key: string; mover: Mover | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean };
+type Strip = { key: string; mover: Mover | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number };
 
 /** The sliding parts of a sheet, and whatever the page lays over them. */
 export class Strips {
@@ -51,13 +60,14 @@ export class Strips {
   }
 
   private add(before: Map<string, Strip>, mover: Mover | null, on: Solid | null, box: Box, ops: Op[], masks: Mover['masks'], base: Record<string, IUniform>, half: number, sign: (ops: Op[]) => string) {
-    const ends = mover ? { x: Math.min(...ops.map((op) => op.x)), y: Math.min(...ops.map((op) => op.y)), r: Math.max(...ops.map((op) => op.x + op.w)), b: Math.max(...ops.map((op) => op.y + op.h)) } : { x: box.x, y: box.y, r: box.x + box.w, b: box.y + box.h };
+    const again = mover?.again;
+    const ends = mover && !again ? { x: Math.min(...ops.map((op) => op.x)), y: Math.min(...ops.map((op) => op.y)), r: Math.max(...ops.map((op) => op.x + op.w)), b: Math.max(...ops.map((op) => op.y + op.h)) } : { x: box.x, y: box.y, r: box.x + box.w, b: box.y + box.h };
     // As far along as it could ever be seen, and no further.
-    if (mover) [ends.r, ends.b] = [Math.min(ends.r, ends.x + 14000), Math.min(ends.b, ends.y + 6000)];
-    const key = `${mover ? 'on' : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${sign(ops)}`;
+    if (mover && !again) [ends.r, ends.b] = [Math.min(ends.r, ends.x + 14000), Math.min(ends.b, ends.y + 6000)];
+    const key = `${mover ? 'on' : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
     const kept = before.get(key);
     before.delete(key);
-    const strip: Strip = { key, mover, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false };
+    const strip: Strip = { key, mover, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0 };
     if (kept) kept.fade = null;
     if (!strip.fade && masks?.length) strip.fade = this.fade(box, masks);
     const uniforms = {
@@ -69,7 +79,7 @@ export class Strips {
       uFaded: { value: strip.fade ? 1 : 0 },
       uNear: { value: mover ? 0.00003 : 0.00004 }
     };
-    const [across, down] = [Math.max(1, Math.ceil((ends.r - ends.x) / CHUNK)), Math.max(1, Math.ceil((ends.b - ends.y) / CHUNK))];
+    const [across, down] = again ? [1, 1] : [Math.max(1, Math.ceil((ends.r - ends.x) / CHUNK)), Math.max(1, Math.ceil((ends.b - ends.y) / CHUNK))];
     const [w, h] = [(ends.r - ends.x) / across, (ends.b - ends.y) / down];
     for (let j = 0; j < down; j++) {
       for (let i = 0; i < across; i++) {
@@ -101,6 +111,10 @@ export class Strips {
         for (const chunk of strip.chunks) chunk.mesh.visible = false;
         continue;
       }
+      if (mover?.again) {
+        this.renew(strip);
+        continue;
+      }
       const shift = (mover?.element.isConnected && slideOf(mover.element)) || null;
       for (const chunk of strip.chunks) {
         const { area, mesh } = chunk;
@@ -113,6 +127,38 @@ export class Strips {
       }
       strip.stale = false;
     }
+  }
+
+  /** Paints a part that changes as it is now, if it did. */
+  private renew(strip: Strip) {
+    const mover = strip.mover!;
+    const [chunk] = strip.chunks;
+    chunk.mesh.visible = !!chunk.map;
+    const began = performance.now();
+    if (began < strip.next || !mover.element.isConnected) return;
+    if (chunk.map && (strip.news > NEWS || !changing(mover.element))) return;
+    const { ops, x, y } = mover.again!();
+    const missing = ops.some((op) => op.kind === 'image' && op.src && !this.pictures.known(op.src));
+    if (missing) {
+      strip.news++;
+      void this.pictures.load(ops, 400, () => {}).then(() => touch(mover.element));
+      // What was there stays until the new picture is.
+      strip.next = began + 30;
+      if (chunk.map) return touch(mover.element);
+    }
+    const { box, at } = mover;
+    const wide = { x: box.x - PAD, y: box.y - PAD, w: box.w + PAD * 2, h: box.h + PAD * 2 };
+    const scale = Math.min(SHARP, 4096 / wide.w, 4096 / wide.h);
+    const canvas = (chunk.map?.image as HTMLCanvasElement | undefined) ?? canvasOf(wide, scale);
+    const g = pen(canvas, wide);
+    g.clearRect(wide.x, wide.y, wide.w, wide.h);
+    g.translate(at!.x - x, at!.y - y);
+    for (const op of ops) put(g, op, scale, this.pictures);
+    if (chunk.map) chunk.map.needsUpdate = true;
+    else chunk.mesh.material.uniforms.uMap.value = chunk.map = this.texture(canvas, true);
+    chunk.mesh.visible = true;
+    const now = performance.now();
+    strip.next = Math.max(strip.next, now + (now - began) * SHARE - 14);
   }
 
   /** A picture has come in that some of them show. */
@@ -140,7 +186,7 @@ export class Strips {
     return this.texture(canvas);
   }
 
-  private texture(canvas: HTMLCanvasElement) {
+  private texture(canvas: HTMLCanvasElement, again = false) {
     const texture = new CanvasTexture(canvas);
     texture.generateMipmaps = true;
     texture.minFilter = LinearMipmapLinearFilter;
@@ -149,7 +195,7 @@ export class Strips {
     texture.flipY = false;
     texture.premultiplyAlpha = true;
     this.renderer.initTexture(texture);
-    canvas.width = canvas.height = 0;
+    if (!again) canvas.width = canvas.height = 0;
     return texture;
   }
 
