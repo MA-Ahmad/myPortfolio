@@ -126,6 +126,8 @@ export class View {
 
   /** How often the walk below was cut short. */
   private woken = 0;
+  /** When it last took the page somewhere. */
+  private walked = -1e4;
 
   /**
    * More of the page is in sight on the sheet than in a window, and many pages leave a part empty until it
@@ -147,6 +149,7 @@ export class View {
     const to = (top: number) => {
       scroller.to(top);
       this.put = scroller.top;
+      this.walked = performance.now();
     };
     // What it does on the way, such as folding its menu up, is not for the sheet.
     this.waking = true;
@@ -348,7 +351,8 @@ export class View {
     }, { signal, passive: true });
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
     (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
-      if (Math.abs(scroller.top - this.put) < 1) return;
+      // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
+      if (Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
