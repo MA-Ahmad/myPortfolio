@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { COLORS, block, extrude, label, lettering, mesh, solid } from '../kit';
+import { COLORS, type SolidMaterial, block, extrude, label, lettering, mesh, soften, solid } from '../kit';
 import { LEVELS, barShader, keepBevel } from '../stops/contributions';
 
 export const ink = () => solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 });
-export const cream = () => solid({ color: '#d8d3c8', edge: '#fffaf0', metal: 0.15, rough: 0.42 });
 /** Polished, for thin things: wires, rods and rings. */
 export const chrome = () => new THREE.MeshStandardMaterial({ color: '#b4b4be', metalness: 0.95, roughness: 0.22 });
 
@@ -41,10 +40,61 @@ export function line(text: string, size: number, { lying = false, color = COLORS
   return m;
 }
 
-/** A round wire along a curve. */
-export const wire = (curve: THREE.Curve<THREE.Vector3>, r: number, material: THREE.Material, pieces = 96) =>
-  mesh(new THREE.TubeGeometry(curve, pieces, r, 12), material);
-export const rod = (from: THREE.Vector3, to: THREE.Vector3, r: number, material: THREE.Material) => wire(new THREE.LineCurve3(from, to), r, material, 1);
+export type Finish = { color: string; rough: number; /** Fine lines across it, as a brush leaves them. */ brushed?: number };
+
+/**
+ * Bare metal. The dark room around the walk would leave a flat metal face black, so this one
+ * mirrors a studio of its own, worked out in the shader: soft light above, a dark line at the
+ * horizon, a dim floor. Faces are shaded as if they swelled a little over `size`, so the light
+ * runs across them as the camera moves.
+ */
+export function metal({ color, rough, brushed = 0 }: Finish, size: number) {
+  const material = new THREE.MeshStandardMaterial({ color, metalness: 1, roughness: rough, envMapIntensity: 0.5 }) as SolidMaterial;
+  material.lit = { value: 0 };
+  const uniforms = { uSwell: { value: 0.62 / size }, uBrushed: { value: brushed }, uLit: material.lit };
+  material.customProgramCacheKey = () => 'walk-metal';
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uSwell;varying vec3 vAt;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal=normalize(objectNormal+vec3(position.xy*uSwell*step(.98,normal.z),0.));')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt=position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uBrushed;uniform float uLit;varying vec3 vAt;
+        float grain(float y){float i=floor(y);return mix(fract(sin(i*91.7)*4375.5),fract(sin((i+1.)*91.7)*4375.5),smoothstep(0.,1.,y-i))-.5;}
+        float studio(vec3 r,float soft){
+          float t=r.y+r.x*.28;
+          float light=mix(.07+soft*.5,.92,smoothstep(-.3-soft,.24+soft,t));
+          light=mix(light,.16,smoothstep(.3-soft,.42+soft,t)*(1.-smoothstep(.5-soft,.66+soft,t))*(1.-soft));
+          light+=.5*smoothstep(.55,.85+soft,t);
+          return light+.22*smoothstep(-.45,-.95,t);
+        }`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        // Brushed lines closer together than pixels fade out instead of flickering.
+        float line=vAt.y*70.+vAt.x*.8;
+        float brush=uBrushed*(grain(line)+grain(line*.37))*(1.-smoothstep(.5,1.4,fwidth(line)));
+        totalEmissiveRadiance+=diffuseColor.rgb*(studio(reflect(-normalize(vViewPosition),normal),roughnessFactor*.6)*(1.+brush)+uLit*.16);`
+      );
+  };
+  return material;
+}
+
+/** A flat shape cast in metal: well rounded edges, its middle at z = 0. */
+export function cast(shapes: THREE.Shape[], depth: number, round: number, material: THREE.Material) {
+  const geometry = new THREE.ExtrudeGeometry(shapes, {
+    depth: depth - round * 2, bevelEnabled: true, bevelThickness: round, bevelSize: round, bevelOffset: -round, bevelSegments: 6, curveSegments: 14
+  });
+  geometry.translate(0, 0, round - depth / 2);
+  soften(geometry);
+  return mesh(geometry, material);
+}
+
 /** A ring lying flat, or the piece of one from `from` on, `arc` long. */
 export const hoop = (r: number, thick: number, material: THREE.Material, from = 0, arc = Math.PI * 2) => {
   const m = mesh(new THREE.TorusGeometry(r, thick, 14, Math.ceil(arc * 32), arc).rotateZ(from), material);

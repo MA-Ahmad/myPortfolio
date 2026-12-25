@@ -95,7 +95,7 @@ export function extrude(shapes: THREE.Shape | THREE.Shape[], depth: number, beve
 }
 
 /** Rounds the shading along curved sides and bevels. Faces and corners stay crisp. */
-function soften(geometry: THREE.BufferGeometry) {
+export function soften(geometry: THREE.BufferGeometry) {
   const at = geometry.getAttribute('position');
   const normals = geometry.getAttribute('normal');
   const flat = normals.clone();
