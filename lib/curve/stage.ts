@@ -116,7 +116,8 @@ export class Stage {
       uRange: { value: new Vector2() },
       uHover: { value: new Vector4(-1, 0, -1, 0) },
       uScreen: { value: new Vector2(1, 1) },
-      uClear: { value: 0 }
+      uClear: { value: 0 },
+      uTime: { value: 0 }
     };
   }
 
@@ -371,6 +372,8 @@ export class Stage {
 
     const { shared } = this;
     shared.uOpen.value = this.open;
+    // The sculptures beside the sheet turn, unless the visitor asked for less motion.
+    if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
     shared.uScroll.value = this.scroll + this.view.height / 2;
     this.renderer.render(this.scene, this.camera);
     this.onFrame({

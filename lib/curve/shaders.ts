@@ -177,6 +177,8 @@ export const lineVertex = /* glsl */ `${COMMON}
   in vec3 position;
   in float alpha;
   in vec3 seed;
+  in vec4 spin;
+  uniform float uTime;
   uniform vec2 uSkew;
   uniform vec2 uScreen;
   uniform float uClear;
@@ -188,7 +190,17 @@ export const lineVertex = /* glsl */ `${COMMON}
     float over = hovered(seed.z);
     float h = position.z * up + min(position.z, 1.0) * over * HOVER + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, position.y - uSkew.x * (position.x - uSkew.y) * uOpen - uScroll, h), 1.0);
+    vec2 p = position.xy;
+    if (spin.w != 0.0) {
+      // Round and round, or to and fro where the reach is negative.
+      float turn = spin.w > 0.0 ? uTime * spin.z : 0.38 * sin(uTime * spin.z);
+      p -= spin.xy;
+      p = vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+      // The far side falls back, which is what gives a bundle of lines its form.
+      vAlpha *= mix(0.22, 1.15, smoothstep(-1.0, 0.9, p.y / abs(spin.w)));
+      p += spin.xy;
+    }
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uSkew.x * (p.x - uSkew.y) * uOpen - uScroll, h), 1.0);
     // A drawing passing behind the section list goes out whole, judged by where its middle is.
     vFloor = step(seed.x, -9000.0);
     if (vFloor < 0.5 && uClear > 1.0 && position.x < -uEdge) {

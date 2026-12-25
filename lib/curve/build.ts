@@ -31,6 +31,9 @@ export class Lines {
   position: number[] = [];
   alpha: number[] = [];
   seeds: number[] = [];
+  spins: number[] = [];
+  /** The spot a line turns about, how fast, and how far out it reaches (negative to sway); all zero if it stands still. */
+  spin: readonly number[] = [0, 0, 0, 0];
   seed: readonly number[] = [-9999, 0, -1];
   strength = 1;
 
@@ -42,6 +45,7 @@ export class Lines {
         this.position.push(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
         this.alpha.push(alpha * this.strength);
         this.seeds.push(this.seed[0], this.seed[1], this.seed[2]);
+        this.spins.push(this.spin[0], this.spin[1], this.spin[2], this.spin[3]);
       }
     }
   }
@@ -56,6 +60,7 @@ export class Lines {
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(this.position), 3));
     geometry.setAttribute('alpha', new BufferAttribute(new Float32Array(this.alpha), 1));
     geometry.setAttribute('seed', new BufferAttribute(new Float32Array(this.seeds), 3));
+    geometry.setAttribute('spin', new BufferAttribute(new Float32Array(this.spins), 4));
     return geometry;
   }
 }
