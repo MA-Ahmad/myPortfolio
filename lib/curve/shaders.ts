@@ -1,7 +1,7 @@
 import { SAMPLES } from './path';
 
 /** Shared by everything on the sheet: bends page coordinates, and raises a piece off it. */
-const COMMON = /* glsl */ `
+export const COMMON = /* glsl */ `
   #define HOVER 4.0
   precision highp float;
   uniform mat4 modelViewMatrix;
@@ -112,7 +112,7 @@ export const solidVertex = /* glsl */ `${COMMON}
   }
 `;
 
-const FALLOFF = /* glsl */ `
+export const FALLOFF = /* glsl */ `
   uniform vec2 uScreen;
   uniform float uOpen;
   // The near edge falls into the dark, as the floor of a stage does.

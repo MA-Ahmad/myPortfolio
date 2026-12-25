@@ -6,6 +6,7 @@ import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
 import { Overlay } from 'lib/curve/overlay';
 import { Stage } from 'lib/curve/stage';
+import { TOPS, topAsked } from 'lib/curve/tops';
 import s from './curve.module.css';
 
 type Phase = 'loading' | 'open' | 'closing' | 'gone';
@@ -24,6 +25,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const [phase, setPhase] = useState<Phase>('loading');
   const [sections, setSections] = useState<{ key: string; name: string }[]>([]);
   const [active, setActive] = useState(0);
+  const [top, setTop] = useState(topAsked);
   const placeDotsRef = useRef(() => {});
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -148,6 +150,27 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   // The wires leave from the list's dots, which exist once the sections are known.
   useEffect(() => placeDotsRef.current(), [sections]);
 
+  // On trial: the pixels above the page, one design at a time.
+  const chooseTop = useCallback((design: number) => {
+    setTop(design);
+    stageRef.current?.setTop(design);
+    const url = new URL(location.href);
+    url.searchParams.set('top', String(design));
+    history.replaceState(history.state, '', url);
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+  }, [reduced]);
+  const choosing = top > 0;
+  useEffect(() => {
+    if (!choosing) return;
+    const onKey = (event: KeyboardEvent) => {
+      const design = Number(event.key);
+      if (event.metaKey || event.ctrlKey || event.altKey || !(design >= 1 && design <= TOPS.length)) return;
+      chooseTop(design);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [choosing, chooseTop]);
+
   const goTo = (index: number) => {
     const stage = stageRef.current;
     const section = stage?.scan.sections[index];
@@ -174,6 +197,18 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ))}
         </ul>
       </nav>
+      {choosing && (
+        <div className={s.hud}>
+          <div className={s.tops} role="group" aria-label="Designs for the top">
+            {TOPS.map((name, index) => (
+              <button key={name} type="button" aria-label={name} aria-pressed={top === index + 1} onClick={() => chooseTop(index + 1)}>
+                <b>{index + 1}</b>
+                <span>{name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className={s.hud}>
         <button type="button" className={s.back} onClick={exit}>
           <SquareIcon size={15} aria-hidden />
