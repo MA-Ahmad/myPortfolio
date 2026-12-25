@@ -193,6 +193,8 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
     const up = layer < 0 ? -1 : (layer + 1) / LAYERS;
     for (const { cut, x, y, pad } of packed.items) {
       const { op } = cut;
+      // A low one needs only a few.
+      if (cut.lift < 2.6 && layer >= 0 && layer % 3 !== 2) continue;
       const [x0, x1] = [op.x - pad - half, op.x + op.w + pad - half];
       const tall = op.h + pad * 2;
       const rows = Math.max(1, Math.ceil(tall / 22));

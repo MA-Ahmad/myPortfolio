@@ -12,7 +12,7 @@ const args = process.argv.slice(2);
 const flag = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
 const only = args.filter((a) => !a.startsWith('--'));
 const out = flag('out', join(here, 'out'));
-const SIZES = { desktop: { width: 1440, height: 900 }, laptop: { width: 1024, height: 768 }, phone: { width: 390, height: 844 } };
+const SIZES = { big: { width: 2000, height: 1100 }, desktop: { width: 1440, height: 900 }, laptop: { width: 1024, height: 768 }, phone: { width: 390, height: 844 } };
 const sizes = flag('sizes', 'desktop').split(',');
 const sites = await pick(only);
 mkdirSync(out, { recursive: true });
@@ -22,7 +22,7 @@ const browser = await launch();
 async function run(site, size) {
   const id = `${site.name}-${size}`;
   const view = SIZES[size];
-  const context = await browser.newContext({ viewport: view, colorScheme: site.scheme ?? 'light', hasTouch: size === 'phone', isMobile: size === 'phone', bypassCSP: true, reducedMotion: args.includes('--motion') ? 'no-preference' : 'reduce' });
+  const context = await browser.newContext({ viewport: view, colorScheme: flag('scheme', site.scheme ?? 'light'), hasTouch: size === 'phone', isMobile: size === 'phone', bypassCSP: true, reducedMotion: args.includes('--motion') ? 'no-preference' : 'reduce' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));

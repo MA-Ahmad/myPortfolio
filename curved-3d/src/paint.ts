@@ -1,6 +1,33 @@
 import { hold, still } from './live';
 import { type Box, type Clip, type Fit, type Op, type Paint, type Radii, isClear, splitList } from './read';
 
+async function loaded(src: string, away: boolean) {
+  const image = new Image();
+  if (away) image.crossOrigin = 'anonymous';
+  image.src = src;
+  try {
+    await image.decode();
+  } catch {
+    // Some drawings load but can't be decoded ahead of time.
+    if (!image.complete || !image.naturalWidth) return null;
+  }
+  return image;
+}
+
+/**
+ * The page showed the picture without asking for permission to copy it, so the browser kept an answer
+ * that gives none. Asked again past what it kept, many hosts do give it.
+ */
+async function afresh(src: string) {
+  try {
+    const answer = await fetch(src, { mode: 'cors', credentials: 'omit', cache: 'reload' });
+    if (!answer.ok) return null;
+    return await loaded(URL.createObjectURL(await answer.blob()), false);
+  } catch {
+    return null;
+  }
+}
+
 /** Every picture the display list needs, loaded once and kept. */
 export class Pictures {
   /** Addresses of pictures that couldn't be used, for whoever sets the site up. */
@@ -34,21 +61,11 @@ export class Pictures {
   }
 
   private async fetch(src: string) {
-    const image = new Image();
     // Pictures from elsewhere would lock the canvas; without permission they are left out.
-    if (/^https?:/.test(src) && new URL(src).origin !== location.origin) image.crossOrigin = 'anonymous';
-    image.src = src;
-    try {
-      await image.decode();
-      this.found.set(src, image);
-    } catch {
-      // Some drawings load but can't be decoded ahead of time.
-      if (image.complete && image.naturalWidth) this.found.set(src, image);
-      else {
-        this.found.set(src, null);
-        this.blocked.add(src.slice(0, 160));
-      }
-    }
+    const away = /^https?:/.test(src) && new URL(src).origin !== location.origin;
+    const image = (await loaded(src, away)) ?? (away ? await afresh(src) : null);
+    this.found.set(src, image);
+    if (!image) this.blocked.add(src.slice(0, 160));
   }
 
   get(src: string) {
@@ -57,6 +74,32 @@ export class Pictures {
 
   has(src: string) {
     return this.found.has(src);
+  }
+
+  /** The colour of a picture's ground when its corners all share one, as a mark on plain white has. */
+  ground(src: string) {
+    this.seeThrough(src);
+    return this.grounds.get(src) ?? null;
+  }
+  private grounds = new Map<string, [number, number, number]>();
+  private films = new WeakMap<HTMLVideoElement, [number, number, number] | null>();
+
+  /** The same for a film, by the frame it is on. */
+  filmGround(film: HTMLVideoElement) {
+    const known = this.films.get(film);
+    if (known !== undefined) return known;
+    if (film.readyState < 2) return null;
+    const g = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true })!;
+    let found: [number, number, number] | null = null;
+    try {
+      g.drawImage(film, 0, 0, 24, 24);
+      const [first, ...rest] = [[1, 1], [22, 1], [1, 22], [22, 22]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data]);
+      if (rest.every((c) => c.every((v, i) => Math.abs(v - first[i]) < 8))) found = [first[0] / 255, first[1] / 255, first[2] / 255];
+    } catch {
+      // From elsewhere and not to be read.
+    }
+    this.films.set(film, found);
+    return found;
   }
 
   /** Whether the page shows through a picture's corners, so that it has a shape of its own. */
@@ -74,6 +117,8 @@ export class Pictures {
       g.drawImage(image, 0, 0, n, n);
       const { data } = g.getImageData(0, 0, n, n);
       const at = (x: number, y: number) => data[(y * n + x) * 4 + 3] < 128;
+      const colors = [0, n - 1].flatMap((y) => [0, n - 1].map((x) => [...data.slice((y * n + x) * 4, (y * n + x) * 4 + 4)]));
+      if (colors.every((c) => c[3] > 250 && c.every((v, i) => Math.abs(v - colors[0][i]) < 5))) this.grounds.set(src, [colors[0][0] / 255, colors[0][1] / 255, colors[0][2] / 255]);
       clear = [at(1, 1), at(n - 2, 1), at(1, n - 2), at(n - 2, n - 2)].filter(Boolean).length >= 2;
     } catch {
       this.found.set(src, null);

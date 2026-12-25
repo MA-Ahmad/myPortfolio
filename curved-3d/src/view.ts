@@ -1,4 +1,5 @@
 import { Overlay } from './overlay';
+import { everyOp, linkBox, noteSlide, settleSlides, slides } from './movers';
 import { Pages } from './pages';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
@@ -34,7 +35,7 @@ export async function warm(settings: Settings) {
   const joined = pagesFor(settings);
   await joined.open();
   const scan = joined.read(new Scroller(document, settings), pictures);
-  if (scan) await pictures.load(scan.ops, 8000, () => {});
+  if (scan) await pictures.load(everyOp(scan.ops), 8000, () => {});
 }
 
 /**
@@ -131,6 +132,7 @@ export class View {
     this.abort.abort();
     clearTimeout(this.timer);
     clearTimeout(this.syncing);
+    this.waits.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
     this.stage.dispose();
     this.host.remove();
@@ -174,40 +176,81 @@ export class View {
     this.scroller.to(top);
     this.put = this.scroller.top;
   };
+  /** Until when the sheet is gliding to where the page has jumped. */
+  private gliding = 0;
+  /** When the visitor last scrolled the sheet themselves. */
+  private hands = 0;
   /** Where we last scrolled the page to ourselves. */
   private put = -1;
 
-  /** Reads the page again a little after it last changed, less and less often if it never rests. */
-  private again = (force = false) => {
+  /** When the page is next read again, and how long doing that has lately taken. */
+  private due = 0;
+  private cost = 0;
+  private lastRead = 0;
+  /** When the visitor last moved the pointer or scrolled. */
+  private stirred = 0;
+
+  /**
+   * Reads the page again a little after it changed, less and less often if it never rests. `soon` is for
+   * what the visitor is waiting to see: the answer to a click, or a slide on its way.
+   */
+  private again = (force = false, soon = false) => {
     if (!this.ready || this.root.dataset.phase !== 'open') return;
+    const now = performance.now();
+    const due = now + (soon ? Math.max(20, this.lastRead + Math.min(400, 80 + this.cost * 4) - now) : force ? 140 : 350 * 2 ** this.busy);
+    // One that is on its way already comes no later for this.
+    if (this.timer && this.due <= due && !force) return;
     clearTimeout(this.timer);
+    this.due = due;
     this.timer = window.setTimeout(async () => {
-      if (this.syncing) return this.again(force);
+      this.timer = 0;
+      // What changed by itself waits while the visitor is at it, so that reading never gets in their way.
+      if (!soon && (this.syncing || (!force && performance.now() - this.stirred < 450))) return this.again(force);
+      const began = performance.now();
       const changed = await this.stage.refresh(force);
-      this.busy = changed && !force ? Math.min(7, this.busy + 1) : 0;
+      this.lastRead = performance.now();
+      this.cost = this.lastRead - began;
+      this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
       if (changed) this.arrange();
-    }, force ? 140 : 350 * 2 ** this.busy);
+    }, due - now);
   };
+
+  /** After a press: at once, and again as whatever it set off comes to rest. */
+  private answer() {
+    this.busy = 0;
+    this.again(false, true);
+    for (const wait of [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
+  }
+  private waits: number[] = [];
 
   private listen() {
     const { root, stage, overlay, track, scroller } = this;
     const { signal } = this.abort;
     track.addEventListener('scroll', () => {
+      this.stirred = performance.now();
       clearTimeout(this.syncing);
       this.syncing = window.setTimeout(() => {
         this.syncing = 0;
         this.sync();
         this.again();
-      }, 160);
+        // Not while it is on its way to where the page went: that would pull the page back.
+      }, Math.max(160, this.gliding - performance.now()));
     }, { signal, passive: true });
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
     (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
-      if (this.syncing || Math.abs(scroller.top - this.put) < 1) return;
-      const top = Math.min(track.scrollTop, scroller.most);
-      if (Math.abs(scroller.top - top) > 2) track.scrollTo({ top: scroller.top, behavior: 'instant' });
+      if (Math.abs(scroller.top - this.put) < 1) return;
+      this.put = -1;
+      const now = performance.now();
+      const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
+      if (by <= 1 || now - this.hands < 300) return;
+      // A page that jumps is followed at an even pace; one that glides there by itself is kept up with.
+      if (by > 140) this.gliding = now + 900;
+      track.scrollTo({ top: scroller.top, behavior: now < this.gliding && !this.reduced ? 'smooth' : 'instant' });
     }, { signal, passive: true });
 
     const free = () => {
+      this.hands = performance.now();
+      this.gliding = 0;
       overlay.picked = -1;
     };
     for (const type of ['wheel', 'touchmove'] as const) root.addEventListener(type, free, { signal, passive: true });
@@ -235,6 +278,7 @@ export class View {
     const onControls = (event: Event) => (event.composedPath()[0] as Element).closest?.('button') != null;
     root.addEventListener('pointermove', (event) => {
       if (event.pointerType !== 'mouse') return;
+      this.stirred = performance.now();
       const point = pointOf(event);
       const note = overlay.noteAt(point);
       stage.setPointer(onControls(event) || note ? null : point);
@@ -258,7 +302,7 @@ export class View {
       stage.setPointer(null);
       const link = stage.scan.links.findIndex((l) => l.element === event.target);
       stage.point(link);
-      const box = stage.scan.links[link];
+      const box = stage.scan.links[link] && linkBox(stage.scan.links[link]);
       if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
     window.addEventListener('keydown', (event) => {
@@ -277,7 +321,14 @@ export class View {
     grown.observe(root);
     grown.observe(scroller.root);
     if (!scroller.inner) grown.observe(document.documentElement);
-    const changed = new MutationObserver((records) => {
+    const changed = new MutationObserver((all) => {
+      // A script moving something a little every frame is no change to the page: the strip follows it by itself.
+      const records = all.filter((r) => {
+        if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
+        if (this.host.contains(r.target)) return false;
+        if (noteSlide(r.target as Element)) this.again(false, true);
+        return !slides(r.target as Element);
+      });
       if (records.some((r) => !this.host.contains(r.target) && !(r.target as Element).closest?.('[data-curved-3d-ignore]'))) {
         // Another page of the site opened in place of this one.
         if (this.address !== location.href) {
@@ -287,9 +338,20 @@ export class View {
         this.again();
       }
     });
-    changed.observe(scroller.root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
+    changed.observe(scroller.root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
     changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
-    this.observers.push(grown, changed);
+    const rest = window.setInterval(() => {
+      if (settleSlides()) this.again(false, true);
+    }, 300);
+    // A carousel sets off, or arrives.
+    for (const type of ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend'] as const) {
+      scroller.root.addEventListener(type, (event) => {
+        if (this.host.contains(event.target as Node)) return;
+        if (event instanceof TransitionEvent && !/transform|translate|height|opacity|display/.test(event.propertyName)) return;
+        this.again(false, true);
+      }, { signal, passive: true });
+    }
+    this.observers.push(grown, changed, { disconnect: () => clearInterval(rest) });
   }
 
   /** Passes a click back to the element it was meant for. */
@@ -308,7 +370,7 @@ export class View {
       const anchor = element.closest<HTMLAnchorElement>('a[href]');
       if (!anchor) {
         element.click();
-        return this.again();
+        return this.answer();
       }
       // A link on a joined page opens from this one, not in the frame it was read in.
       const copy = document.createElement('a');
@@ -320,7 +382,7 @@ export class View {
       return copy.remove();
     }
     element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button }));
-    this.again();
+    this.answer();
   }
 
   /** What the reader made of the page, for whoever sets it up. */

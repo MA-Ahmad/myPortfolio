@@ -1,9 +1,13 @@
 import { SAMPLES } from './path';
 import { THINGS } from './things';
 
+/** How many pieces can be on their way up or down at once under a passing pointer. */
+export const HOVERS = 6;
+
 /** Shared by everything on the sheet: bends page coordinates, and raises a piece off it. */
 export const COMMON = /* glsl */ `
-  #define HOVER 4.0
+  #define HOVER 2.2
+  #define HOVERS ${HOVERS}
   precision highp float;
   uniform mat4 modelViewMatrix;
   uniform mat4 projectionMatrix;
@@ -13,7 +17,7 @@ export const COMMON = /* glsl */ `
   uniform float uScroll;
   uniform float uOpen;
   uniform vec2 uRange;
-  uniform vec4 uHover;
+  uniform vec2 uHover[HOVERS];
 
   float leanAt(float s) {
     float at = clamp((s - uStart) / uStep, 0.0, ${(SAMPLES - 1).toFixed(1)});
@@ -45,7 +49,9 @@ export const COMMON = /* glsl */ `
   }
 
   float hovered(float id) {
-    return (id == uHover.x ? uHover.y : 0.0) + (id == uHover.z ? uHover.w : 0.0);
+    float by = 0.0;
+    for (int i = 0; i < HOVERS; i++) if (id == uHover[i].x) by += uHover[i].y;
+    return by;
   }
 `;
 
@@ -114,6 +120,8 @@ export const FALLOFF = /* glsl */ `
 export const solidFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D uMap;
+  uniform sampler2D uWas;
+  uniform float uMix;
   uniform float uShadow;
   uniform float uDark;
   in vec2 vUv;
@@ -130,6 +138,7 @@ export const solidFragment = /* glsl */ `
     // A wall takes the colour of the piece's own edge, never quite black, so its form still reads.
     float wall = 1.0 - step(0.999, vShade.x);
     vec3 page = mix(texture(uMap, vUv).rgb, textureLod(uMap, vUv, 4.0).rgb, wall);
+    if (uMix < 1.0) page = mix(texture(uWas, vUv).rgb, page, uMix);
     float pale = smoothstep(0.35, 0.75, dot(page, vec3(0.3, 0.59, 0.11)));
     vec3 top = page + mix(0.045, 0.0, pale) * vUp * uOpen;
     vec3 side = max(page, vec3(0.13)) * mix(vShade.x, 0.42 + 0.62 * vShade.x, pale) + 0.02;
@@ -156,6 +165,8 @@ export const groundVertex = /* glsl */ `${COMMON}
 export const groundFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D uMap;
+  uniform sampler2D uWas;
+  uniform float uMix;
   uniform float uMapped;
   uniform float uHalf;
   uniform float uGutter;
@@ -174,6 +185,7 @@ export const groundFragment = /* glsl */ `
     float inside = step(side, uHalf);
     // Beyond the column the page's own edge runs on, whatever colour it is there.
     vec3 page = mix(uGround, texture(uMap, vUv).rgb, uMapped);
+    if (uMix < 1.0) page = mix(texture(uWas, vUv).rgb, page, uMix);
     if (inside < 0.5 && uMapped > 0.5) page = textureLod(uMap, vec2(vUv.x < 0.5 ? 0.002 : 0.998, vUv.y), 3.0).rgb;
     float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));
     vec3 line = page + mix(vec3(0.085, 0.085, 0.095), vec3(-0.13), pale);
@@ -350,5 +362,56 @@ export const trackFragment = /* glsl */ `
     float up = gl_FragCoord.y / uScreen.y;
     a *= smoothstep(-0.04, 0.09, up) * mix(1.0, 0.7, smoothstep(0.75, 1.02, up));
     color = vec4(uDot, clamp(a, 0.0, 1.0) * smoothstep(0.35, 0.95, uOpen));
+  }
+`;
+
+/** A part of the page that slides (`strips.ts`), over the sheet or the piece it lies on. */
+export const stripVertex = /* glsl */ `${COMMON}
+  in vec3 position;
+  uniform vec4 uBox;
+  /** Height of what it lies on, that piece's middle and delay, and the link it answers to. */
+  uniform vec4 uStand;
+  uniform float uNear;
+  out vec2 vPage;
+  out vec2 vIn;
+  out float vLean;
+  void main() {
+    float s = position.y - uScroll;
+    float h = uStand.x > 0.0 ? uStand.x * rise(uStand.y, uStand.z) + hovered(uStand.w) * HOVER : 0.0;
+    vPage = position.xy;
+    vIn = (position.xy - uBox.xy) / uBox.zw;
+    vLean = leanAt(s);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, s, h), 1.0);
+    gl_Position.z -= uNear * gl_Position.w;
+  }
+`;
+
+export const stripFragment = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uMap;
+  uniform sampler2D uFade;
+  uniform float uFaded;
+  uniform vec4 uArea;
+  uniform vec4 uStand;
+  uniform vec2 uShift;
+  uniform float uPad;
+  in vec2 vPage;
+  in vec2 vIn;
+  in float vLean;
+  out vec4 color;
+  ${FALLOFF}
+  void main() {
+    vec2 at = vPage - uShift - uArea.xy;
+    vec4 ink = texture(uMap, (at + uPad) / (uArea.zw + uPad * 2.0));
+    if (at.x < 0.0 || at.y < 0.0 || at.x >= uArea.z || at.y >= uArea.w || ink.a < 0.003) discard;
+    if (uFaded > 0.5) ink *= texture(uFade, vIn).a;
+    // Lit as what it lies on is.
+    vec3 page = ink.rgb / max(ink.a, 0.004);
+    float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));
+    float light = exp(-pow((vLean - 0.52) / 0.36, 2.0));
+    vec3 lit = page + vec3(0.026, 0.026, 0.031) + vec3(0.048, 0.049, 0.056) * light;
+    vec3 flat_ = mix(lit, page * (0.9 + 0.09 * light), pale);
+    page = mix(page, uStand.x > 0.0 ? page + 0.045 * (1.0 - pale) : flat_, uOpen);
+    color = vec4(page * falloff() * ink.a, ink.a);
   }
 `;

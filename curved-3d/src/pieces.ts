@@ -43,6 +43,11 @@ export class Pieces {
     return (this.raised.get(element) ?? Math.min(8, Math.max(3, size * 0.13))) * this.k;
   }
 
+  /** How far the words of a link stand up when it is only words, with no surface of its own: a little, to say it can be pressed. */
+  link(element: Element) {
+    return this.raised.has(element) || !element.closest(this.flat) ? 1.7 * this.k : 0;
+  }
+
   /** How high a square of a grid stands for how strongly it is coloured, from 0 to 1. */
   cell(strength: number, size: number) {
     return strength < 0.05 ? 0 : (0.15 + strength * 0.85) * Math.min(6, size * 0.5) * this.k;

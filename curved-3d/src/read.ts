@@ -1,3 +1,4 @@
+import { MOVERS, type Mover, slideOf, sliding } from './movers';
 import { type Kind, Pieces } from './pieces';
 import type { Pictures } from './paint';
 import type { Scroller } from './scroller';
@@ -18,7 +19,7 @@ export type Clip = Box & { r: Radii; turn: Turn | null; path?: string };
 export type Fit = { size: string; position: string; repeat: string };
 /** What a CSS mask lets through: a picture or a gradient, or all but a hole in the middle. */
 export type Mask = Box & { r: Radii; turn: Turn | null; src?: string; paint?: Paint; fit: Fit; hole?: { t: number; r: number; b: number; l: number } };
-type Common = Box & { clips: readonly Clip[]; masks?: readonly Mask[]; alpha: number; turn: Turn | null; filter: string; blend: string };
+type Common = Box & { clips: readonly Clip[]; masks?: readonly Mask[]; alpha: number; turn: Turn | null; filter: string; blend: string; /** Stands for a part that slides, which is drawn apart. */ mover?: Mover; /** Always a little different, such as a glow that drifts: no reason to read the page again. */ idle?: boolean };
 type Side = { width: number; color: string; style: string };
 /** A CSS gradient, or a plain colour. */
 export type Paint = string;
@@ -62,7 +63,7 @@ export type Solid = Box & {
 
 /** Words and see-through pictures: they stand up as their own outline rather than as a box. */
 export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
-export type Link = Box & { element: HTMLElement; field: boolean };
+export type Link = Box & { element: HTMLElement; field: boolean; mover?: Mover };
 /** Where a line ends, and whether what it runs over there is light. */
 export type Target = { x: number; y: number; h: number; pale: boolean };
 export type Section = Box & { name: string; /** Where its lines from the list end: one for each of its items. */ targets: Target[] };
@@ -177,10 +178,11 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
   for (const source of sources) {
     enter(source.doc);
     const { dark } = source.settings;
+    const moving = sliding(source.doc);
     const reader = inDark(dark, () => {
       const letGo = unstick(source.scroller);
       try {
-        const made = new Reader(source, pictures);
+        const made = new Reader(source, pictures, moving);
         return made.collect() ? made : null;
       } finally {
         letGo();
@@ -278,6 +280,7 @@ type State = {
   turn: Turn | null;
   filter: string;
   blend: string;
+  idle?: boolean;
   context: Layer;
   layer: Layer;
   link: number;
@@ -315,7 +318,8 @@ class Reader {
 
   constructor(
     readonly source: Source,
-    private pictures: Pictures
+    private pictures: Pictures,
+    private moving: ReturnType<typeof sliding>
   ) {
     this.settings = source.settings;
     this.scroller = source.scroller;
@@ -325,9 +329,55 @@ class Reader {
   }
 
   private boxOf(rect: { left: number; top: number; width: number; height: number }): Box {
-    const top = rect.top + this.offset.y;
+    const top = rect.top - this.slid.y + this.offset.y;
     const y = this.folded(top);
-    return { x: rect.left - this.left, y, w: rect.width, h: this.folded(top + rect.height) - y };
+    return { x: rect.left - this.slid.x - this.left, y, w: rect.width, h: this.folded(top + rect.height) - y };
+  }
+
+  /** The sliding part being read, and how far it is from its own place right now. */
+  private mover: Mover | null = null;
+  private slid = { x: 0, y: 0 };
+  private movers = 0;
+
+  /** Reads a part that slides, as it would lie with no slide at all. False when it is better read as it stands. */
+  private slide(element: Element, style: CSSStyleDeclaration, from: State) {
+    if (this.mover || from.turn || this.movers >= MOVERS || style.position === 'fixed') return false;
+    const by = slideOf(element);
+    const own = element.getBoundingClientRect();
+    if (!by || own.width < 24 || own.height < 8) return false;
+    const clips = (style.position === 'absolute' ? from.held : from.clips).filter((c) => !c.turn);
+    const [x, y] = [Math.max(-1e4, ...clips.map((c) => c.x)), Math.max(-1e4, ...clips.map((c) => c.y))];
+    const box = { x, y, w: Math.min(1e6, ...clips.map((c) => c.x + c.w)) - x, h: Math.min(1e6, ...clips.map((c) => c.y + c.h)) - y };
+    if (box.w < 8 || box.h < 8) return false;
+    const mover: Mover = { element, box, masks: from.masks, ops: [], on: from.solid };
+    const layer = new Layer(0);
+    this.mover = mover;
+    this.slid = by;
+    this.place(element, style, this.boxOf(own), { ...from, clips: [], held: [], masks: undefined, context: layer, layer }, { ...from, context: layer, layer }, style.position !== 'static', false);
+    this.mover = null;
+    this.slid = { x: 0, y: 0 };
+    mover.ops = layer.flat([]).filter((op) => op.alpha > 0.02);
+    // Taking the slide back off leaves a trace of itself, which would make every reading look new.
+    const tidy = (v: number) => Math.round(v * 64) / 64;
+    const done = new Set<object>();
+    for (const op of mover.ops) for (const one of [op, ...op.clips, ...(op.masks ?? []), ...(op.kind === 'text' ? [...op.lines, op.over] : [])]) {
+      if (!one || done.has(one)) continue;
+      done.add(one);
+      for (const key of ['x', 'y', 'w', 'h', 'baseline'] as const) if (typeof (one as Record<string, unknown>)[key] === 'number') (one as Record<string, number>)[key] = tidy((one as Record<string, number>)[key]);
+    }
+    if (!mover.ops.length) return true;
+    // One with no window of its own near it is seen wherever it goes, which is not far.
+    if (box.h > this.scroller.view * 1.6) {
+      const [t, b] = [Math.min(...mover.ops.map((op) => op.y)), Math.max(...mover.ops.map((op) => op.y + op.h))];
+      const top = Math.max(box.y, t + by.y - 160);
+      [box.h, box.y] = [Math.min(box.y + box.h, b + by.y + 160) - top, top];
+    }
+    this.movers++;
+    const z = parseInt(style.zIndex);
+    const marker = new Layer(Number.isNaN(z) ? 0 : z);
+    (marker.z < 0 ? from.context.under : from.context.over).push(marker);
+    marker.flow.push({ ...this.common(box, { ...from, clips: [], masks: undefined, alpha: 1 }), kind: 'fill', paint: 'rgba(0, 0, 0, 0)', r: FLAT, mover });
+    return true;
   }
 
   /** Reads the page as it stands on the screen. */
@@ -349,6 +399,8 @@ class Reader {
     return this.raw.length > 0;
   }
 
+  private banner: Op[] = [];
+
   /** Sets it on a sheet this wide, from `from` down. */
   finish(width: number, left: number, from: number): Page {
     const { settings, scroller, scope, source } = this;
@@ -367,7 +419,19 @@ class Reader {
     const shift = from - Math.round(top);
     this.shift(this.raw, Math.round(left + this.anchor()), shift);
     const to = source.first && !apart ? height + shift : this.fold(from, height + shift);
-    const ops = this.raw.filter((op) => op.x < width && op.x + op.w > 0 && op.y < to && op.y + op.h > from);
+    for (const op of this.banner) {
+      if (op.w <= width) continue;
+      const k = (width - 24) / op.w;
+      Object.assign(op, { x: 12, w: op.w * k, h: op.h * k });
+    }
+    // A small note beside the column that the edge of the sheet would cut through is left off.
+    const [first, end] = [this.reach.from + this.anchor() - this.left, this.reach.to + this.anchor() - this.left];
+    const small = this.raw.filter((op) => scroller.width >= 768 && op.kind !== 'fill' && op.w < 220 && op.h < 220 && (op.x + op.w <= first + 1 || op.x >= end - 1));
+    const aside = new Set(small.filter((op) => op.x < -2 || op.x + op.w > width + 2));
+    // And with it the rest of the same note.
+    for (const op of aside) for (const other of small) if (Math.max(op.x - other.x - other.w, other.x - op.x - op.w) < 30 && Math.max(op.y - other.y - other.h, other.y - op.y - op.h) < 24) aside.add(other);
+    const ops = this.raw.filter((op) => op.x < width && op.x + op.w > 0 && op.y < to && op.y + op.h > from && !aside.has(op));
+    this.cuts = this.cuts.filter((cut) => !aside.has(cut.op));
     // Nothing on one page runs over onto the next.
     if (!source.first || !source.last) {
       const only: Clip = { x: -10, y: from, w: width + 20, h: to - from, r: FLAT, turn: null };
@@ -413,26 +477,34 @@ class Reader {
    */
   private across() {
     const view = this.scroller.width;
-    const spans: { from: number; to: number; much: number }[] = [];
-    let all = 0;
+    const spans: { from: number; to: number; y: number; much: number; text: boolean }[] = [];
     for (const op of this.raw) {
       if (op.alpha < 0.25 || op.w > view * 0.9 || op.y + op.h <= 0) continue;
-      if (op.kind !== 'text' && op.kind !== 'image' && op.kind !== 'ring') continue;
+      if (op.kind !== 'text' && op.kind !== 'image' && op.kind !== 'ring' && !op.mover) continue;
       let [from, to] = [op.x, op.x + op.w];
       for (const c of op.clips) [from, to] = [Math.max(from, c.x), Math.min(to, c.x + c.w)];
       if (to - from < 2) continue;
       const much = op.kind === 'ring' ? 0 : Math.min(op.h, 400) * (to - from);
-      spans.push({ from, to, much });
-      all += much;
+      spans.push({ from, to, y: op.y, much, text: op.kind === 'text' });
     }
     if (!spans.length) return { from: 0, to: view };
     // A stray mark far out at the side doesn't make the whole sheet wide: it has to hold a little of the page.
-    const edge = (at: (span: { from: number; to: number }) => number) => {
+    type Reach = (typeof spans)[number];
+    const edge = (of: Reach[], at: (span: Reach) => number) => {
       let sum = 0;
-      const sorted = [...spans].sort((a, b) => at(a) - at(b));
+      const all = of.reduce((total, span) => total + span.much, 0);
+      const sorted = [...of].sort((a, b) => at(a) - at(b));
       return at(sorted.find((span) => (sum += span.much) > all * 0.02) ?? sorted[0]);
     };
-    let [from, to] = [edge((s) => s.from), -edge((s) => -s.to)];
+    // Nor does one drawn right across the foot of the page: that is fitted to the sheet instead.
+    const read = spans.filter((span) => span.text);
+    const column = read.length ? -edge(read, (s) => -s.to) - edge(read, (s) => s.from) : view;
+    this.banner = this.raw.filter((op) => op.kind === 'image' && op.y > this.scroller.height - this.scroller.view && op.w > column * 1.35 && Math.abs(op.x + op.w / 2 - view / 2) < 20);
+    for (const op of this.banner) {
+      const at = spans.findIndex((span) => !span.text && span.y === op.y && span.to - span.from > column);
+      if (at >= 0) spans.splice(at, 1);
+    }
+    let [from, to] = [edge(spans, (s) => s.from), -edge(spans, (s) => -s.to)];
     // Nor does its edge go through the middle of a piece.
     for (let i = 0; i < 3; i++)
       for (const span of spans) {
@@ -440,11 +512,12 @@ class Reader {
         if (span.to > to && span.from < to - 20) to = span.to;
       }
     // What stands just outside, such as a logo at the start of the menu, is taken in rather than cut off.
-    const near = view * 0.06;
+    // Notes hung further down beside the column would leave it narrow on a wide sheet, so they stay off it.
     const [low, high] = [from, to];
+    const near = (y: number) => (y < 160 ? view * 0.06 : 4);
     for (const span of spans) {
-      if (span.from < from && span.from > low - near) from = span.from;
-      if (span.to > to && span.to < high + near) to = span.to;
+      if (span.from < from && span.from > low - near(span.y)) from = span.from;
+      if (span.to > to && span.to < high + near(span.y)) to = span.to;
     }
     const left = this.anchor();
     return { from: Math.max(0, from) - left, to: Math.min(view, to) - left };
@@ -473,8 +546,12 @@ class Reader {
       moved.add(box);
       move(box);
     };
-    for (const op of ops) {
+    for (const op of ops.flatMap((one) => (one.mover ? [one, ...one.mover.ops] : [one]))) {
       once(op);
+      if (op.mover) {
+        once(op.mover.box);
+        op.mover.masks?.forEach(once);
+      }
       op.clips.forEach(once);
       op.masks?.forEach(once);
       if (op.kind === 'text') {
@@ -493,7 +570,7 @@ class Reader {
 
   /** Takes the long empty stretches out of a joined page, such as the room a full-screen layout leaves. */
   private fold(from: number, to: number) {
-    const titles = new Set<Op>(this.cuts.map((cut) => cut.op));
+    const titles = new Set<Op>(this.cuts.filter((cut) => cut.lift >= 3).map((cut) => cut.op));
     const taken = this.raw
       .filter((op) => op.alpha > 0.1 && op.y < to && op.y + op.h > from && (op.kind === 'text' || op.h < this.scroller.view * 0.5 || (op.kind === 'image' && op.w < this.scroller.width * 0.9)))
       .map((op) => ({ top: op.y, bottom: op.y + op.h, title: titles.has(op) }))
@@ -559,7 +636,9 @@ class Reader {
     if (style.display === 'none') return;
     if (style.display === 'contents') return this.inside(element, style, from);
 
+    if (this.moving.slides.has(element) && this.slide(element, style, from)) return;
     const state = { ...from };
+    if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
     const rect = element.getBoundingClientRect();
     const box = this.boxOf(rect);
     const { position } = style;
@@ -714,7 +793,7 @@ class Reader {
   }
 
   private common(box: Box, state: State): Common {
-    return { x: box.x, y: box.y, w: box.w, h: box.h, clips: state.clips, masks: state.masks, alpha: state.alpha, turn: state.turn, filter: state.filter, blend: state.blend };
+    return { x: box.x, y: box.y, w: box.w, h: box.h, clips: state.clips, masks: state.masks, alpha: state.alpha, turn: state.turn, filter: state.filter, blend: state.blend, idle: state.idle };
   }
 
   /** A turned element's own size, about the middle of the box it covers on screen. */
@@ -745,7 +824,16 @@ class Reader {
       }
     }
     if (area.w < 2 || area.h < 2) return -1;
-    return this.links.push({ x: area.x, y: area.y, w: area.w, h: area.h, element: element as HTMLElement, field: element.matches(FIELD) }) - 1;
+    return this.links.push({ x: area.x, y: area.y, w: area.w, h: area.h, element: element as HTMLElement, field: element.matches(FIELD), mover: this.mover ?? undefined }) - 1;
+  }
+
+  /** How far a link's words stand up when they are all there is to it. One that says a lot, such as a whole row, lifts only its title. */
+  private worded(parent: Element, state: State) {
+    const { element, field } = this.links[state.link];
+    if (field || state.solid?.link === state.link) return 0;
+    const long = (element.textContent?.trim().length ?? 0) > 70;
+    if (long && !parent.closest('h1,h2,h3,h4,h5,h6,strong,b')) return 0;
+    return this.pieces.link(element);
   }
 
   /** Whether an element has a surface of its own: a colour, a line round it or a shadow under it. */
@@ -759,6 +847,7 @@ class Reader {
   }
 
   private raise(element: Element, style: CSSStyleDeclaration, box: Box, radii: Radii, state: State, surface: ReturnType<Reader['surface']>) {
+    if (this.mover) return;
     const title = this.pieces.title(element, style);
     if (title) state.title = title;
     if (surface.filled && box.w <= 22 && box.h <= 22 && box.w >= 5 && Math.abs(box.w - box.h) < 3 && this.inGrid(element)) return this.cell(element, box, style.backgroundColor, state.alpha, state);
@@ -768,7 +857,19 @@ class Reader {
     if (!this.pieces.asked(element) && !element.childElementCount && !element.textContent?.trim() && !element.matches(PRESS) && !/^(IMG|VIDEO|CANVAS)$/.test(element.tagName) && (state.layer.z < 0 || /absolute|fixed/.test(style.position))) return;
     const [kind, lift] = found;
     if (kind === 'image' && this.seeThrough(element, surface.filled)) return;
+    // One as tall as the card it is on is the card's own face.
+    if (kind === 'image' && state.solid && Math.abs(state.solid.y - box.y) < 3 && Math.abs(state.solid.h - box.h) < 5) return;
+    // Nor has a box that is only its background picture an edge where that is see-through.
+    const only = !surface.lined && !surface.shadow && isClear(style.backgroundColor);
+    const behind = kind !== 'image' && only ? urlOf(splitList(style.backgroundImage)[0]) : null;
+    if (behind && this.pictures.seeThrough(this.address(behind))) return;
+    // A picture whose ground is the very colour it lies on has no edge to stand up by.
+    const mark = behind ? this.address(behind) : kind === 'image' && is(element, 'IMG') && !surface.lined && !surface.shadow ? this.address(this.sourceOf(element)) : '';
+    const ground = is(element, 'VIDEO') && !surface.lined && !surface.shadow ? this.pictures.filmGround(element) : mark && this.pictures.ground(mark);
+    if (ground && toRgb(state.behind).every((v, i) => Math.abs(v - ground[i]) < 0.035)) return;
     if (kind === 'card' && !surface.shadow && !this.pieces.asked(element) && this.ruled(element, style)) return;
+    // A large square frame of thin lines with nothing on it is a table of the page, not a card.
+    if (kind === 'card' && !surface.filled && !surface.shadow && Math.max(...radii) < 2 && box.w > 560 && box.h > 260 && !this.pieces.asked(element)) return;
     const r = Math.min(Math.max(...radii), box.w / 2, box.h / 2);
     const solid: Solid = { ...box, r, lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind, link: state.link, on: state.solid, element };
     this.solids.push(solid);
@@ -997,14 +1098,15 @@ class Reader {
   }
 
   private cell(element: Element, box: Box, color: string, alpha: number, state: State) {
-    // Cut off, it isn't there.
+    // Cut off, it isn't there; and what slides by lies flat.
+    if (this.mover) return;
     if (state.clips.some((c) => box.x + box.w > c.x + c.w + 1 || box.x < c.x - 1)) return;
     const lift = contrast(color, state.behind) * alpha;
     this.solids.push({ ...box, r: 0, lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind: 'cell', link: -1, on: state.solid, element });
   }
 
   private cut(op: Op, lift: number, state: State) {
-    if (op.w * op.h > 600_000 || op.w < 2 || op.h < 2 || !this.whole(op, state) || /blur/.test(state.filter)) return;
+    if (this.mover || op.w * op.h > 600_000 || op.w < 2 || op.h < 2 || !this.whole(op, state) || /blur/.test(state.filter)) return;
     this.cuts.push({ op, lift, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
   }
 
@@ -1159,6 +1261,12 @@ class Reader {
       x += e + ox + t[0] * rx + t[2] * ry - w / 2;
       y += f + oy + t[1] * rx + t[3] * ry - h / 2;
     }
+    if (style.translate && style.translate !== 'none') {
+      const [dx, dy = '0'] = style.translate.split(' ');
+      const by = (value: string, size: number) => px(value) * (value.endsWith('%') ? size / 100 : 1);
+      x += by(dx, w);
+      y += by(dy, h);
+    }
     if (turned) state.turn = state.turn ? times(state.turn, turned) : turned;
     const box = { x, y, w, h };
     if (w <= 0 || h <= 0) return;
@@ -1202,6 +1310,7 @@ class Reader {
     const cutOff = style.textOverflow === 'ellipsis' && style.overflowX !== 'visible' && parent.scrollWidth > parent.clientWidth + 1;
     const limit = cutOff ? this.boxOf(parent.getBoundingClientRect()).x + parent.clientWidth - (parseFloat(style.paddingRight) || 0) : Infinity;
 
+    const low = state.title || state.link < 0 || size < 9 ? 0 : this.worded(parent, state);
     let before: Extract<Op, { kind: 'text' }> | null = null;
     const push = (text: string, rect: DOMRect) => {
       const seen = this.boxOf(rect);
@@ -1226,7 +1335,8 @@ class Reader {
       if (before?.lines.length && op.lines.length && Math.abs(before.baseline - baseline) < 1 && box.x > before.x) for (const line of before.lines) line.w = box.x - before.x;
       before = op;
       state.layer.flow.push(op);
-      if (state.title && !state.turn && !isClear(paint) && state.alpha > 0.4) this.cut(op, state.title, state);
+      const lift = state.title || low;
+      if (lift && !state.turn && !isClear(paint) && state.alpha > 0.4) this.cut(op, lift, state);
       return box.x + box.w < limit;
     };
 
@@ -1350,7 +1460,8 @@ class Reader {
     // What a line can end at: a word, a raised piece, or a small mark such as a bullet or a logo.
     const marks = [
       ...words.map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: tops.get(op) ?? 0, solid: false })),
-      ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && op.w > 3 && op.h > 3 && op.w < 48 && op.h < 48).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
+      ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && op.w > 3 && op.h > 3 && Math.max(op.w, op.h) < (op.kind === 'image' ? 240 : 48)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
+      ...this.cuts.filter((cut) => cut.op.kind === 'image' && !cut.on && (cut.op.w >= 48 || cut.op.h >= 48)).map(({ op, lift }) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: lift, solid: true })),
       ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true }))
     ];
     type Mark = (typeof marks)[number];
@@ -1398,6 +1509,14 @@ class Reader {
         if (box.h < 12 || box.w < 60 || box.y < top || box.y + box.h > end + 30 || !marks.some((m) => inBox(m, box))) continue;
         const kind = `${child.tagName} ${within.matches('ul,ol,dl') ? '' : child.getAttribute('class') ?? ''}`;
         kinds.set(kind, [...(kinds.get(kind) ?? []), box]);
+      }
+      // Cards of one size under one another are a list even where each has a class of its own.
+      const lone = [...kinds].filter(([, boxes]) => boxes.length === 1);
+      for (const [kind, [box]] of lone) {
+        const like = lone.find(([other, [b]]) => other !== kind && kinds.has(other) && other.split(' ')[0] === kind.split(' ')[0] && Math.abs(b.x - box.x) < 6 && Math.abs(b.w - box.w) < 6 && Math.abs(b.h - box.h) < box.h * 0.3);
+        if (!like) continue;
+        kinds.get(like[0])!.push(box);
+        kinds.delete(kind);
       }
       const found: Box[][] = [];
       for (const boxes of kinds.values()) {

@@ -1,18 +1,20 @@
 import {
   AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, Group, type IUniform,
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
-  PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
+  PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, WebGLRenderer
 } from 'three';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
+import { everyOp, linkBox } from './movers';
 import { type Pictures, paint, put, reaches, settle } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
 import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts } from './read';
 import type { Scroller } from './scroller';
 import type { Settings } from './settings';
-import { cutFragment, cutVertex, groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
+import { cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 import { type Label, buildShapes } from './shapes';
+import { Strips } from './strips';
 import { type Rect, THINGS, Things, measure } from './things';
 
 const OPEN_MS = 1450;
@@ -23,8 +25,10 @@ const FOLLOW_MS = 85;
 const GLIDE_MS = 170;
 /** How long to wait for pictures before the page bends without them. */
 const PATIENCE_MS = 1600;
-/** Pieces that are links but stand up as an outline are told apart from boxes by this. */
-const CUT_ID = 100_000;
+/** How quickly a piece comes up under the pointer. */
+const HOVER_PULL = 15;
+/** How long the old picture of a part that changed takes to give way. */
+const SWAP_MS = 260;
 
 type Uniforms = Record<string, IUniform>;
 export type Hit = { link: number; solid: Solid | null };
@@ -45,6 +49,8 @@ type Tile = Box & {
   meshes: { visible: boolean }[];
   map: Texture | null;
   cuts: Texture | null;
+  /** What it showed before the page changed, while that fades out. */
+  was: Texture | null;
   stale: boolean;
 };
 
@@ -73,6 +79,7 @@ export class Stage {
   private shared: Uniforms;
   private labels: Label[] = [];
   private things = new Things();
+  private strips: Strips;
   private tiles: Tile[] = [];
   private trash: { dispose(): void }[] = [];
   private frame = 0;
@@ -89,7 +96,7 @@ export class Stage {
   private progress = 0;
   private pointer: { x: number; y: number } | null = null;
   private lean = { x: 0, y: 0 };
-  private hovers: { id: number; amount: number }[] = [];
+  private hovers: { id: number; amount: number; speed: number }[] = [];
   private density = 2;
   private signature = '';
   private dead = false;
@@ -107,6 +114,7 @@ export class Stage {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setClearColor(0x000000, 0);
     this.scene.add(this.root);
+    this.strips = new Strips(this.renderer, pictures);
     this.shared = {
       uPath: { value: null },
       uStart: { value: 0 },
@@ -114,7 +122,7 @@ export class Stage {
       uScroll: { value: 0 },
       uOpen: { value: 0 },
       uRange: { value: new Vector2() },
-      uHover: { value: new Vector4(-1, 0, -1, 0) },
+      uHover: { value: Array.from({ length: HOVERS }, () => new Vector2(-7, 0)) },
       uScreen: { value: new Vector2(1, 1) },
       uClear: { value: 0 },
       uTime: { value: 0 },
@@ -137,10 +145,10 @@ export class Stage {
     const { pictures } = this;
     let scan = this.pages.read(this.scroller, pictures);
     if (!scan) return false;
-    await pictures.load(scan.ops, PATIENCE_MS, this.late);
+    await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
     if (this.dead) return false;
     // Read once more now it is known which pictures have a shape of their own.
-    if (scan.ops.some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && pictures.seeThrough(op.src))) scan = this.pages.read(this.scroller, pictures) ?? scan;
+    if (everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
     this.build(scan);
     return true;
   }
@@ -150,13 +158,14 @@ export class Stage {
     const scan = this.pages.read(this.scroller, this.pictures);
     if (!scan || this.dead) return false;
     if (!force && sign(scan) === this.signature) return false;
-    await this.pictures.load(scan.ops, 700, this.late);
+    await this.pictures.load(everyOp(scan.ops), 700, this.late);
     if (this.dead) return false;
     this.build(scan);
     return true;
   }
 
   private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
+    this.strips.late(src);
     for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || op.masks?.some((mask) => mask.src === src))) tile.stale = true;
   };
 
@@ -185,7 +194,6 @@ export class Stage {
     scan.cuts = scan.cuts.filter((c) => whole(c.op.y, c.op.h) && (!c.on || standing.has(c.on)));
 
     const lines = new Lines();
-    const idOf = new Map(scan.solids.map((solid, i) => [solid, i]));
     const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
     for (const { from, to, background, doc } of cuts) {
       const box: Box = { x: 0, y: from - EDGE, w: scan.width, h: to - from + EDGE * 2 };
@@ -199,18 +207,28 @@ export class Stage {
         uCuts: { value: null },
         uGround: { value: new Color().setRGB(...ground) },
         uMapped: { value: 0 },
+        uWas: { value: null },
+        uMix: { value: 1 },
         uDark: { value: pale ? 0.26 : 0.5 },
         uTile: { value: new Vector3(box.w, box.y, box.h) }
       };
       const packed = own.length ? pack(own, Math.min(2000, limit / this.density)) : null;
-      const key = `${from} ${to} ${scan.width} ${this.density} ${background} ${JSON.stringify(ops, bare)} ${own.length}`;
-      const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, stale: false };
+      const key = `${from} ${to} ${scan.width} ${this.density} ${background} ${told(ops)} ${own.length}`;
+      const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, was: null, stale: false };
       const kept = old.get(key);
       if (kept && !kept.stale) {
         // Nothing on it changed, so its picture is as good as new.
         [tile.map, tile.cuts] = [kept.map, kept.cuts];
         [kept.map, kept.cuts] = [null, null];
         this.dress(tile);
+      } else if (!this.reduced && this.open > 0.9 && !ops.some((op) => op.mover)) {
+        // Changed where it is: the old picture gives way to the new one.
+        const last = before.tiles.find((t) => t.map && !t.was && t.from === from && t.to === to && t.w === box.w && !t.ops.some((op) => op.mover));
+        if (last) {
+          [tile.was, last.map] = [last.map, null];
+          uniforms.uWas.value = tile.was;
+          uniforms.uMix.value = 0;
+        }
       }
       const add = (geometry: BufferGeometry, vertex: string, fragment: string, using: Uniforms, order: number, more: object = {}) => {
         const mesh = this.mesh(geometry, vertex, fragment, using, order, more);
@@ -219,7 +237,7 @@ export class Stage {
       };
       add(strip(half + scan.gutter, from, to), groundVertex, groundFragment, uniforms, 0);
       const solids = new Triangles();
-      for (const solid of scan.solids) if (solid.y + solid.h / 2 >= from && solid.y + solid.h / 2 < to) addSolid(solids, lines, solid, half, idOf.get(solid)!);
+      for (const solid of scan.solids) if (solid.y + solid.h / 2 >= from && solid.y + solid.h / 2 < to) addSolid(solids, lines, solid, half, solid.link);
       if (solids.position.length) {
         const geometry = solids.geometry();
         tile.meshes.push(add(geometry, solidVertex, solidFragment, uniforms, 3));
@@ -229,7 +247,7 @@ export class Stage {
         }));
       }
       if (packed) {
-        const geometry = buildCuts(packed, half, (cut: Cut) => (cut.on ? idOf.get(cut.on)! : cut.link >= 0 ? CUT_ID + cut.link : -1));
+        const geometry = buildCuts(packed, half, (cut: Cut) => (cut.on && cut.on.link >= 0 ? cut.on.link : cut.link));
         tile.meshes.push(add(geometry, cutVertex, cutFragment, uniforms, 4, {
           transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor
         }));
@@ -240,7 +258,7 @@ export class Stage {
 
     // The sheet runs on past its top and its end, in the colour the page has there, and off the screen.
     const [topColor, endColor] = [this.edgeColor(scan, 0), this.edgeColor(scan, scan.height - 1)];
-    const plain = (color: Rgb): Uniforms => ({ ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) }, uGround: { value: new Color().setRGB(...color) } });
+    const plain = (color: Rgb): Uniforms => ({ ...base, uMapped: { value: 0 }, uMap: { value: null }, uWas: { value: null }, uMix: { value: 1 }, uTile: { value: new Vector3(1, 0, 1) }, uGround: { value: new Color().setRGB(...color) } });
     objects.push(this.mesh(strip(half + scan.gutter, -3200, 0), groundVertex, groundFragment, plain(topColor), 0));
     objects.push(this.mesh(strip(half + scan.gutter, scan.height, scan.height + 3200), groundVertex, groundFragment, plain(endColor), 0));
 
@@ -269,6 +287,7 @@ export class Stage {
       if (last - after > 40) starlight(after, last + 240, (phone ? 5 : 6.5) * k, endColor, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
     }
 
+    objects.push(...this.strips.build(scan, base, told));
     this.labels = buildShapes(lines, scan, phone, this.settings.shapes);
     this.things.set(measure(lines));
     objects.push(this.mesh(lines.geometry(), lineVertex, lineFragment, base, 5, { transparent: true, depthWrite: false }, true));
@@ -278,7 +297,10 @@ export class Stage {
     this.renderer.compile(this.scene, this.camera);
     this.root.remove(...before.objects);
     for (const item of before.trash) item.dispose();
-    for (const tile of before.tiles) this.strip(tile);
+    for (const tile of before.tiles) {
+      this.strip(tile);
+      this.fade(tile);
+    }
     this.middleAt();
     void pictures;
     // The first screen is painted before the page bends; the rest as it comes near.
@@ -309,6 +331,12 @@ export class Stage {
     tile.uniforms.uCuts.value = tile.cuts;
     tile.uniforms.uMapped.value = tile.map ? 1 : 0;
     for (const mesh of tile.meshes) mesh.visible = !!tile.map;
+  }
+
+  private fade(tile: Tile) {
+    tile.was?.dispose();
+    tile.was = tile.uniforms.uWas.value = null;
+    tile.uniforms.uMix.value = 1;
   }
 
   private strip(tile: Tile) {
@@ -472,7 +500,8 @@ export class Stage {
     // The smallest one under the pointer is the one on top.
     let best = -1;
     let least = Infinity;
-    this.scan.links.forEach((l, i) => {
+    this.scan.links.forEach((link, i) => {
+      const l = linkBox(link);
       if (l.w * l.h < least && l.w > 0 && p.x >= l.x && p.x <= l.x + l.w && p.y >= l.y && p.y <= l.y + l.h) [best, least] = [i, l.w * l.h];
     });
     return best;
@@ -517,8 +546,14 @@ export class Stage {
 
     this.path.bend(this.open);
     this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 ? 0 : this.view.height * 1.4);
+    this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom);
     if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
     this.hover(dt);
+    for (const tile of this.tiles) {
+      if (!tile.was) continue;
+      tile.uniforms.uMix.value = Math.min(1, tile.uniforms.uMix.value + dt / SWAP_MS);
+      if (tile.uniforms.uMix.value === 1) this.fade(tile);
+    }
     this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
 
     const { shared } = this;
@@ -561,17 +596,23 @@ export class Stage {
     }
   };
 
+  /** Lifts what the pointer is on and lets go of what it left, each on a spring of its own so that nothing jumps. */
   private hover(dt: number) {
-    const { solid, link } = this.hit;
-    const id = solid ? this.scan.solids.indexOf(solid) : link >= 0 ? CUT_ID + link : -1;
-    if (id >= 0 && !this.hovers.some((h) => h.id === id)) {
-      this.hovers.unshift({ id, amount: 0 });
-      this.hovers.length = Math.min(2, this.hovers.length);
+    const id = this.hit.link >= 0 ? this.hit.link : -1;
+    const free = this.hovers.length < HOVERS;
+    if (id >= 0 && free && !this.hovers.some((h) => h.id === id)) this.hovers.push({ id, amount: 0, speed: 0 });
+    for (const h of this.hovers) {
+      const to = h.id === id ? 1 : 0;
+      if (this.reduced) h.amount = to;
+      // In small steps, so that a slow frame can't throw it past its end.
+      else for (let left = dt / 1000; left > 0; left -= 0.008) {
+        const step = Math.min(0.008, left);
+        h.speed += ((to - h.amount) * HOVER_PULL * HOVER_PULL - 2 * HOVER_PULL * h.speed) * step;
+        h.amount += h.speed * step;
+      }
     }
-    for (const h of this.hovers) h.amount += ((h.id === id ? 1 : 0) - h.amount) * (1 - Math.exp(-dt / 70));
-    this.hovers = this.hovers.filter((h) => h.id === id || h.amount > 0.01);
-    const [a, b] = this.hovers;
-    (this.shared.uHover.value as Vector4).set(a?.id ?? -7, a?.amount ?? 0, b?.id ?? -7, b?.amount ?? 0);
+    this.hovers = this.hovers.filter((h) => h.id === id || h.amount > 0.004);
+    (this.shared.uHover.value as Vector2[]).forEach((at, i) => at.set(this.hovers[i]?.id ?? -7, this.hovers[i]?.amount ?? 0));
   }
 
   /** The flat page as the reader painted it, to hold against the real one. */
@@ -586,7 +627,11 @@ export class Stage {
     this.dead = true;
     cancelAnimationFrame(this.frame);
     this.root.clear();
-    for (const tile of this.tiles) this.strip(tile);
+    for (const tile of this.tiles) {
+      this.strip(tile);
+      this.fade(tile);
+    }
+    this.strips.dispose();
     for (const item of this.trash) item.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -594,8 +639,10 @@ export class Stage {
 }
 
 /** Films and canvases are left out: they change by themselves and hold no text. */
-const bare = (key: string, value: unknown) => (key === 'live' ? undefined : value);
-const sign = (scan: Scan) => `${scan.width} ${scan.height} ${JSON.stringify(scan.ops, bare)}`;
+const bare = (key: string, value: unknown) => (key === 'live' || key === 'element' || key === 'on' ? undefined : value);
+/** What a list of things to paint says, but for what stirs all the time. */
+const told = (ops: Op[]) => JSON.stringify(ops.filter((op) => !op.idle), bare);
+const sign = (scan: Scan) => `${scan.width} ${scan.height} ${told(scan.ops)}`;
 
 function rgb(color: string, scan: Scan): Rgb {
   if (color === scan.background) return scan.ground;

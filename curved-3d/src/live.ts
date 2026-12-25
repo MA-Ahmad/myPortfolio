@@ -4,6 +4,8 @@ type Live = HTMLCanvasElement | HTMLVideoElement;
 const stills = new WeakMap<Live, HTMLCanvasElement>();
 
 const looking = new WeakSet<Live>();
+/** Ones that stayed empty for as long as they were looked at, and aren't asked again. */
+const empty = new WeakSet<Live>();
 
 /** What to copy a film or canvas from. */
 export const still = (live: Live) => stills.get(live) ?? live;
@@ -33,7 +35,7 @@ function blank(live: Live) {
 export function hold(lives: Iterable<Live | undefined>, late: (live: Live) => void) {
   return Promise.all(
     [...new Set(lives)].map((live) => {
-      if (live?.tagName !== 'CANVAS' || stills.has(live) || looking.has(live)) return;
+      if (live?.tagName !== 'CANVAS' || stills.has(live) || looking.has(live) || empty.has(live)) return;
       looking.add(live);
       const canvas = live as HTMLCanvasElement;
       if (!canvas.width || !canvas.height || !blank(canvas)) return void looking.delete(live);
@@ -88,7 +90,10 @@ export function hold(lives: Iterable<Live | undefined>, late: (live: Live) => vo
           waiting = false;
           done();
         }, HOLD_MS);
-        setTimeout(finish, LOOK_MS);
+        setTimeout(() => {
+          if (!over) empty.add(canvas);
+          finish();
+        }, LOOK_MS);
       });
     })
   );
