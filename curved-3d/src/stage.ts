@@ -157,10 +157,13 @@ export class Stage {
     return true;
   }
 
-  /** Reads the page again after it changed under us. True when there was something new. */
-  async refresh(force = false) {
+  /** Reads the page again after it changed under us. True when there was something new, null when `busy` said not to go on. */
+  async refresh(force = false, busy = () => false) {
     let scan = this.pages.read(this.scroller, this.pictures);
-    if (await arrivals(700)) scan = this.pages.read(this.scroller, this.pictures);
+    if (await arrivals(700)) {
+      if (busy()) return null;
+      scan = this.pages.read(this.scroller, this.pictures);
+    }
     if (!scan || this.dead) return false;
     if (!force && sign(scan) === this.signature) {
       // What a link belongs to may be another element by now.
@@ -169,6 +172,8 @@ export class Stage {
     }
     await this.pictures.load(everyOp(scan.ops), 700, this.late);
     if (this.dead) return false;
+    // The visitor may have moved on while its pictures came.
+    if (busy()) return null;
     this.build(scan);
     return true;
   }
@@ -374,7 +379,7 @@ export class Stage {
   }
 
   /** Paints the tiles in view, then those about to be, for no longer than `budget` ms. */
-  private develop(budget: number, ahead: number) {
+  private develop(budget: number, ahead: number, further = false) {
     const { path, middle, tiles } = this;
     const [low, high] = [middle + path.top, middle + path.bottom];
     const far = (tile: Tile) => Math.max(0, low - tile.to, tile.from - high);
@@ -382,12 +387,20 @@ export class Stage {
     const wanted = tiles.filter((tile) => (!tile.map || tile.stale) && far(tile) <= ahead).sort((a, b) => far(a) - far(b));
     for (const tile of wanted) {
       this.paint(tile);
-      if (performance.now() - start > budget) break;
+      this.painted = performance.now();
+      if (this.painted - start > budget) break;
     }
     // What is long out of sight gives its memory back.
     const kept = tiles.filter((tile) => tile.map);
     const most = (this.view.width < 768 ? 26e6 : 72e6) / (this.density * this.density);
     let sum = kept.reduce((all, tile) => all + tile.w * tile.h, 0);
+    if (further && !wanted.length) {
+      const next = tiles.filter((tile) => !tile.map || tile.stale).sort((a, b) => far(a) - far(b))[0];
+      if (next && sum + next.w * next.h < most * 0.9) {
+        this.paint(next);
+        this.painted = performance.now();
+      }
+    }
     if (sum <= most) return;
     for (const tile of kept.sort((a, b) => far(b) - far(a))) {
       if (sum <= most || far(tile) < 300) break;
@@ -467,6 +480,11 @@ export class Stage {
     shared.uStep.value = path.step;
     (shared.uRange.value as Vector2).set(path.top, path.bottom);
   }
+
+  /** When a tile was last painted. */
+  private painted = 0;
+  /** When the visitor last scrolled. */
+  moved = -1e4;
 
   start() {
     this.wanted = 1;
@@ -582,9 +600,13 @@ export class Stage {
     this.root.rotation.set(this.path.pitch, this.path.yaw, 0);
 
     this.path.bend(this.open);
-    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 ? 0 : this.view.height * 1.4);
-    this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom);
-    if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
+    const moving = now - this.moved < 140;
+    // While the sheet lies still what is further on is painted, one tile at a time, so little is left for the way.
+    const ahead = this.progress === 1 && now - this.moved > 350 && now - this.painted > 90;
+    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
+    this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom, now - this.moved < 300);
+    // What passes under a pointer that lies still isn't pointed at.
+    if (this.pointer && this.wanted) this.hit = moving ? NOTHING : this.pick(this.pointer);
     this.hover(dt);
     for (const tile of this.tiles) {
       if (!tile.was) continue;

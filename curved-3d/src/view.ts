@@ -9,6 +9,9 @@ import type { Settings } from './settings';
 import { Stage } from './stage';
 import { CSS_TEXT } from './style';
 
+/** How long the sheet lies still before the page is read again. */
+const REST_MS = 420;
+
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Kept between visits, so a second look opens at once. */
@@ -121,6 +124,9 @@ export class View {
     return true;
   }
 
+  /** How often the walk below was cut short. */
+  private woken = 0;
+
   /**
    * More of the page is in sight on the sheet than in a window, and many pages leave a part empty until it
    * comes into view. So the page underneath is taken past all of it once, a screen at a time, and put back.
@@ -128,6 +134,11 @@ export class View {
   private wake = async () => {
     const { scroller } = this;
     const start = performance.now();
+    // Not under the visitor's hands: it waits for them to rest.
+    if (start - this.moved < 900 || start - this.pressed < 2500) {
+      this.waits.push(window.setTimeout(this.wake, 1000));
+      return;
+    }
     const step = window.innerHeight * 0.85;
     const from = scroller.top;
     const end = Math.min(scroller.most, step * 14);
@@ -139,6 +150,11 @@ export class View {
     };
     // What it does on the way, such as folding its menu up, is not for the sheet.
     this.waking = true;
+    if (from > step / 2) {
+      // The visitor is already some way down: what it has at its top is what tells whether it takes things away.
+      to(0);
+      await new Promise((done) => setTimeout(done, 400));
+    }
     const much = (element: Element) => element.getElementsByTagName('*').length;
     const shown = [...scroller.root.getElementsByTagName('*')].filter((element) => {
       const { top, bottom, width, height } = element.getBoundingClientRect();
@@ -156,11 +172,14 @@ export class View {
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         if (!slow) continue;
         await new Promise((done) => setTimeout(done, 320));
+        if (this.stirred > start) break;
         this.stage.glance();
         this.again(false, true);
       }
     }
     if (this.abort.signal.aborted) return;
+    // Cut short by a scroll, it is gone over again at the next long rest.
+    if (this.moved > start && ++this.woken < 4) this.waits.push(window.setTimeout(this.wake, 1500));
     to(this.stirred > start ? Math.min(this.track.scrollTop, scroller.most) : from);
     // What was taken away or hidden while it was out of sight needs a moment to come back.
     for (const wait of [500, 1200])
@@ -244,6 +263,10 @@ export class View {
   private lastRead = 0;
   /** When the visitor last moved the pointer or scrolled. */
   private stirred = 0;
+  /** When the sheet last moved, when something on it was last pressed, and whether a change waits to be read. */
+  private moved = 0;
+  private pressed = -1e4;
+  private changed = false;
 
   /**
    * Reads the page again a little after it changed, less and less often if it never rests. `soon` is for
@@ -259,13 +282,28 @@ export class View {
     this.due = due;
     this.timer = window.setTimeout(async () => {
       this.timer = 0;
-      // What changed by itself waits while the visitor is at it, so that reading never gets in their way.
-      if (!soon && (this.syncing || (!force && performance.now() - this.stirred < 450))) return this.again(force);
+      // Reading takes a few frames, so it waits until the visitor has come to rest, but for the answer to a press.
+      const calm = performance.now() - this.moved;
+      const moving = () => performance.now() - this.pressed > 1500 && performance.now() - this.moved < REST_MS;
+      if (moving() || (performance.now() - this.pressed > 1500 && (!soon && !force && performance.now() - this.stirred < 450))) {
+        this.changed = true;
+        this.due = performance.now() + Math.max(60, REST_MS - calm);
+        this.timer = window.setTimeout(() => {
+          this.timer = 0;
+          this.again(force, soon);
+        }, this.due - performance.now());
+        return;
+      }
+      this.changed = false;
       const began = performance.now();
-      const reading = this.stage.refresh(force);
+      const reading = this.stage.refresh(force, moving);
       // Reading sets a few things aside for a moment, which is no change to the page.
       this.watch?.takeRecords();
       const changed = await reading;
+      if (changed === null) {
+        this.changed = true;
+        return this.again(force, soon);
+      }
       this.lastRead = performance.now();
       this.cost = this.lastRead - began;
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
@@ -283,6 +321,7 @@ export class View {
   /** After a press: at once, and again as whatever it set off comes to rest. */
   private answer() {
     hush(1500);
+    this.pressed = performance.now();
     this.waking = false;
     this.busy = 0;
     this.again(false, true);
@@ -294,20 +333,16 @@ export class View {
   private listen() {
     const { root, stage, overlay, track, scroller } = this;
     const { signal } = this.abort;
-    let followed = 0;
     track.addEventListener('scroll', () => {
-      this.stirred = performance.now();
+      this.stirred = this.moved = performance.now();
+      stage.moved = this.moved;
       hush(700);
-      // The page keeps up on the way too, so that what only runs while it is in sight does.
-      if (this.stirred > this.gliding && this.stirred - followed > 220) {
-        followed = this.stirred;
-        this.sync();
-      }
       clearTimeout(this.syncing);
       this.syncing = window.setTimeout(() => {
         this.syncing = 0;
         this.sync();
-        this.again();
+        // Only what goes by how far the page is scrolled can have changed without a word.
+        if (this.changed || document.getAnimations().some((animation) => animation.timeline !== document.timeline)) this.again();
         // Not while it is on its way to where the page went: that would pull the page back.
       }, Math.max(160, this.gliding - performance.now()));
     }, { signal, passive: true });

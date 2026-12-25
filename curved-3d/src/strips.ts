@@ -102,7 +102,7 @@ export class Strips {
   }
 
   /** Moves every strip to where the page has it now, painting what is about to be seen. */
-  update(low: number, high: number) {
+  update(low: number, high: number, moving: boolean) {
     for (const strip of this.all) {
       const { box, mover } = strip;
       const off = Math.max(0, low - box.y - box.h, box.y - high);
@@ -112,7 +112,9 @@ export class Strips {
         continue;
       }
       if (mover?.again) {
-        this.renew(strip);
+        // It keeps still for as long as the sheet moves.
+        if (moving && strip.chunks[0].map) strip.chunks[0].mesh.visible = true;
+        else this.renew(strip);
         continue;
       }
       const shift = (mover?.element.isConnected && slideOf(mover.element)) || null;
