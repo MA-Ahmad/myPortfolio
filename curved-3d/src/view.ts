@@ -213,8 +213,22 @@ export class View {
     for (const type of ['wheel', 'touchmove'] as const) root.addEventListener(type, free, { signal, passive: true });
     // Dragging the scroll bar, or moving on with the keyboard.
     track.addEventListener('pointerdown', free, { signal });
+    // A browser busy drawing now and then drops a key it should scroll by, so they are answered here.
+    let goal = 0;
+    let last = 0;
     window.addEventListener('keydown', (event) => {
-      if (/^(Arrow|Page|Home|End)/.test(event.key) || (event.key === ' ' && !(this.root.getRootNode() as ShadowRoot).activeElement?.matches('button'))) free();
+      const button = (this.root.getRootNode() as ShadowRoot).activeElement?.matches('button');
+      if (!/^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(event.key) && (event.key !== ' ' || button)) return;
+      free();
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      event.preventDefault();
+      const most = track.scrollHeight - track.clientHeight;
+      const page = track.clientHeight * 0.875;
+      const from = event.timeStamp - last < 400 ? goal : track.scrollTop;
+      const by = { ArrowUp: -40, ArrowDown: 40, PageUp: -page, PageDown: page, ' ': event.shiftKey ? -page : page, Home: -most, End: most }[event.key]!;
+      goal = Math.max(0, Math.min(most, from + (event.key === 'Home' || event.key === 'End' ? by * 2 : by)));
+      last = event.timeStamp;
+      track.scrollTo({ top: goal, behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal, capture: true });
 
     const pointOf = (event: MouseEvent) => ({ x: event.clientX, y: event.clientY });
