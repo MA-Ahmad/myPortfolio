@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { block, extrude, label, lettering, mesh, stroke, svgShapes } from '../kit';
+import { COLORS, stroke, svgShapes } from '../kit';
+import { cast, line, metal, words } from './parts';
 import { type Layout, StopSet } from './set';
 
 export type AboutContent = {
@@ -9,131 +10,91 @@ export type AboutContent = {
 };
 
 /** The Nuqty mark, from its own icon. */
-export const NUQTY = [
+const NUQTY = [
   'M200 150L200 50A50 50 0 0 1 250 0L350 0A50 50 0 0 1 400 50L400 150A50 50 0 0 1 350 200L250 200A50 50 0 0 1 200 150Z',
   'M0 650L0 350A50 50 0 0 1 50 300A50 50 0 0 1 100 350L100 550A50 50 0 0 0 150 600L450 600A50 50 0 0 0 500 550L500 450A50 50 0 0 1 550 400A50 50 0 0 1 600 450L600 650A50 50 0 0 1 550 700L50 700A50 50 0 0 1 0 650Z'
 ];
 
-/** What I do, what I make and how to reach me, on three plinths, with the social links as keys. */
+type Shape = AboutContent['items'][number]['shape'];
+
+/** The three items' signs as flat shapes, `size` high, their middle at the origin. */
+function sign(shape: Shape, size: number): THREE.Shape[] {
+  if (shape === 'nuqty') return svgShapes(NUQTY, size).shapes.map((s) => moved(s, -size / 2, size * 0.05));
+  if (shape === 'code') {
+    const k = size / 16.8;
+    const at = (x: number, y: number): [number, number] => [(x - 12) * k, (12 - y) * k];
+    return [
+      [at(18, 17), at(22.6, 12), at(18, 7)],
+      [at(6, 7), at(1.4, 12), at(6, 17)],
+      [at(14.4, 3.6), at(9.6, 20.4)]
+    ].map((line) => stroke(line as [number, number][], size * 0.125));
+  }
+  // An envelope: its outline and the fold of its flap.
+  const [w, h, t] = [size * 0.62, size * 0.42, size * 0.05];
+  const frame = new THREE.Shape([new THREE.Vector2(-w, -h), new THREE.Vector2(w, -h), new THREE.Vector2(w, h), new THREE.Vector2(-w, h)]);
+  frame.holes.push(
+    new THREE.Path([new THREE.Vector2(-w + t * 2, -h + t * 2), new THREE.Vector2(-w + t * 2, h - t * 4.2), new THREE.Vector2(0, -h * 0.18), new THREE.Vector2(w - t * 2, h - t * 4.2), new THREE.Vector2(w - t * 2, -h + t * 2)]),
+    new THREE.Path([new THREE.Vector2(-w + t * 4, h - t * 2), new THREE.Vector2(w - t * 4, h - t * 2), new THREE.Vector2(0, h * 0.14)])
+  );
+  return [frame];
+}
+/** `crumbs`: leave out holes smaller than this, like the dots in GitHub's tail, which are only specks this small. */
+function moved(shape: THREE.Shape, y: number, crumbs = 0) {
+  const { shape: outline, holes } = shape.extractPoints(10);
+  const up = (p: THREE.Vector2) => new THREE.Vector2(p.x, p.y + y);
+  const out = new THREE.Shape(outline.map(up));
+  const big = (h: THREE.Vector2[]) => new THREE.Box2().setFromPoints(h).getSize(new THREE.Vector2()).length() >= crumbs;
+  out.holes.push(...holes.filter(big).map((h) => new THREE.Path(h.map(up))));
+  return out;
+}
+
+/** How high each sign is, so that all three look equally big. */
+const HIGH: Record<Shape, number> = { code: 2.9, nuqty: 2.7, mail: 2.2 };
+
+/** The three signs in metal, each over its name, with the title and the social ones as a row in front. */
 export class About extends StopSet {
   pitch: number;
 
-  constructor(content: AboutContent, { portrait }: Layout) {
+  constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
     super();
-    this.pitch = portrait ? 0.58 : 0.33;
-    const wide = portrait ? 6.8 : 5.2;
-    const high = 1.15;
-
-    const stands: THREE.Object3D[] = [];
-    content.items.forEach((item, i) => {
-      const x = portrait ? 0 : (i - 1) * 6.1;
-      const z = portrait ? [-10, 0, 7.4][i] : Math.abs(i - 1) * 0.7;
-      const piece = this.piece(i, x, z, high - 0.06);
-      const plinth = mesh(block(wide, high, 3), this.solid());
-      const line = label(item.line, { size: portrait ? 0.46 : 0.37 });
-      line.position.set(0, high / 2, 1.51);
-      const body = new THREE.Group();
-      body.position.y = high;
-      if (portrait) body.scale.setScalar(0.8);
-      body.rotation.y = portrait ? 0 : (1 - i) * 0.16;
-      const solids = this.build(item.shape);
-      body.add(...solids);
-      piece.add(plinth, line, body);
-      this.thing(item.id, body, [...solids, plinth]);
-      stands.push(piece.parent!);
+    this.pitch = portrait ? 0.3 : 0.17;
+    const step = 6;
+    const foot = 1.5;
+    const pieces = items.map((item, i) => {
+      const lift = portrait ? foot + (2 - i) * 4.3 : foot;
+      const piece = this.piece(i, portrait ? 0 : (i - 1) * step);
+      const high = HIGH[item.shape];
+      const m = cast(sign(item.shape, high), 0.62, 0.075, metal(high));
+      // All three stand on one middle line.
+      m.position.y = lift + 1.45;
+      m.rotation.y = portrait ? -0.25 : (1 - i) * 0.2;
+      const under = line(item.line, portrait ? 0.52 : 0.44, { color: COLORS.ink });
+      under.position.y = lift - 0.6;
+      piece.add(m, under);
+      this.thing(item.id, m, [m]);
+      return piece.parent!;
     });
-    if (portrait) stands.forEach((stand, i) => this.door(i % 2 ? 1 : -1, stand));
+    const edge = step + 2.35;
+    const gap = portrait ? 1.5 : 1.4;
+    const size = portrait ? 0.86 : 0.78;
+    const row = this.piece(3, portrait ? 0 : edge - (gap * (keys.length - 1) + size) / 2, portrait ? 4.8 : 6);
+    keys.forEach((key, i) => {
+      const shapes = svgShapes([key.path], size).shapes.map((s) => moved(s, -size / 2));
+      // Small, and finely cut: more rounding than this closes up the thin parts.
+      const m = cast(shapes, 0.2, 0.005, metal(size));
+      m.position.set((i - (keys.length - 1) / 2) * gap, size / 2 + 0.02, 0);
+      row.add(m);
+      this.thing(key.id, m, [m]);
+    });
+    const { word, width } = words(title, portrait ? 1.45 : 1.2, 0.4, metal(2.4));
+    const name = this.piece(4, portrait ? 0 : -edge + width / 2, portrait ? 10.6 : 6);
+    name.add(word);
+
+    // On the curved walks the camera goes on through the middle, and they part for it.
+    if (portrait) pieces.forEach((p, i) => this.door(i % 2 ? 1 : -1, p));
     else {
-      this.door(-1, stands[0], stands[1]);
-      this.door(1, stands[2]);
+      this.door(-1, pieces[0], pieces[1]);
+      this.door(1, pieces[2]);
     }
-
-    // Keycaps on a tilted tray.
-    const gap = portrait ? 1.36 : 1.42;
-    const count = content.keys.length;
-    const tray = this.piece(3, portrait ? 0 : 4.55, portrait ? 12 : 6.7);
-    const tilt = new THREE.Group();
-    tilt.rotation.x = 0.42;
-    tilt.position.y = 0.55;
-    const board = mesh(block(gap * count + 0.35, 0.4, 1.75, 0.1), this.solid());
-    board.position.y = -0.2;
-    tilt.add(board);
-    const back = mesh(block(gap * count + 0.1, 0.8, 0.5), this.solid());
-    back.position.z = -0.4;
-    tray.add(tilt, back);
-    content.keys.forEach((key, i) => {
-      const cap = this.keycap(key.path);
-      cap.position.set((i - (count - 1) / 2) * gap, 0.22, 0.02);
-      tilt.add(cap);
-      this.thing(key.id, cap, cap.children as THREE.Mesh[], true);
-    });
-
-    const title = this.piece(4, portrait ? 0 : -8.65, portrait ? -23.5 : 6.7);
-    const word = lettering(content.title, portrait ? 1.7 : 1.35, 0.5);
-    const letters = mesh(word.geometry, this.solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 }));
-    if (portrait) letters.position.x = -word.width / 2;
-    title.add(letters);
-  }
-
-  private build(shape: AboutContent['items'][number]['shape']): THREE.Mesh[] {
-    if (shape === 'code') {
-      // The site's own `</>` icon, on its 24-unit grid.
-      const k = 0.2;
-      const at = (x: number, y: number): [number, number] => [(x - 12) * k, (20.4 - y) * k];
-      const lines: [number, number][][] = [
-        [at(18, 17), at(22.6, 12), at(18, 7)],
-        [at(6, 7), at(1.4, 12), at(6, 17)],
-        [at(14.4, 3.6), at(9.6, 20.4)]
-      ];
-      const material = this.solid({ color: '#26262c', metal: 0.5, rough: 0.38 });
-      return lines.map((line) => {
-        const m = mesh(extrude(stroke(line, 0.52), 0.8, 0.06), material);
-        m.position.z = -0.4;
-        return m;
-      });
-    }
-    if (shape === 'nuqty') {
-      const material = this.solid({ color: '#d8d3c8', edge: '#fffaf0', metal: 0.15, rough: 0.42 });
-      return svgShapes(NUQTY, 3.1).shapes.map((s) => {
-        const m = mesh(extrude(s, 0.9, 0.07, 10), material);
-        m.position.z = -0.45;
-        return m;
-      });
-    }
-    const material = this.solid({ color: '#26262c', metal: 0.5, rough: 0.38 });
-    const sheet = mesh(block(3.7, 2.5, 0.55, 0.09), material);
-    sheet.position.y = 0.05;
-    const flap = mesh(
-      extrude(new THREE.Shape([new THREE.Vector2(-1.72, 2.42), new THREE.Vector2(0, 0.95), new THREE.Vector2(1.72, 2.42)]), 0.2, 0.05),
-      material
-    );
-    flap.position.set(0, 0.03, 0.2);
-    const folds = [-1, 1].map((side) => {
-      const fold = mesh(extrude(stroke([[side * 1.72, 0.18], [side * 0.6, 1.5]], 0.09), 0.09, 0.025), material);
-      fold.position.z = 0.24;
-      return fold;
-    });
-    return [sheet, flap, ...folds];
-  }
-
-  private keycap(path: string) {
-    const group = new THREE.Group();
-    const metal = this.solid({ color: '#2a2a31', metal: 0.85, rough: 0.3 });
-    const geometry = block(1.16, 0.56, 1.16, 0.12);
-    const p = geometry.getAttribute('position');
-    for (let i = 0; i < p.count; i++) {
-      const k = 1 - 0.2 * (p.getY(i) / 0.56);
-      p.setX(i, p.getX(i) * k);
-      p.setZ(i, p.getZ(i) * k);
-    }
-    const icon = svgShapes([path], 0.5);
-    const sign = mesh(
-      extrude(icon.shapes, 0.06, 0.008, 6),
-      this.solid({ color: '#f2f2f5', edge: '#ffffff', metal: 0.1, rough: 0.4 })
-    );
-    sign.rotation.x = -Math.PI / 2;
-    sign.position.set(0, 0.54, 0.25);
-    group.add(mesh(geometry, metal), sign);
-    return group;
   }
 }

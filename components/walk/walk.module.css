@@ -102,33 +102,6 @@
 .view {
   min-width: 148px;
 }
-.designs > div {
-  display: flex;
-  align-items: center;
-}
-.tab {
-  height: 36px;
-  border-radius: 8px;
-  padding: 0 12px;
-  color: #a1a1aa;
-  transition: color 0.15s ease-out, background-color 0.15s ease-out;
-}
-.tab[aria-pressed='true'] {
-  background: #27272a;
-  color: #fafafa;
-}
-.tab:focus-visible {
-  outline: 2px solid #fafafa;
-  outline-offset: 1px;
-}
-@media (max-width: 480px) {
-  .designs {
-    flex-direction: column;
-  }
-  .designs > i {
-    display: none;
-  }
-}
 .hint {
   position: fixed;
   bottom: 76px;

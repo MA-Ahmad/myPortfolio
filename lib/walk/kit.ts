@@ -20,43 +20,33 @@ export async function loadFonts() {
 }
 const GLYPHS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('');
 
-export type SolidOptions = { color?: string; edge?: string; rough?: number; metal?: number; hatch?: number };
+export type SolidOptions = { color?: string; edge?: string; rough?: number; metal?: number };
 export type SolidMaterial = THREE.MeshStandardMaterial & { lit: { value: number } };
 
 /**
- * The walk's one material: a dark body whose bevels are bright polished metal. `hatch` draws the
- * mark's diagonal lines on front faces, that many units apart. `lit` brightens it when pointed at.
+ * The walk's one material: a dark body whose bevels are bright polished metal. `lit`
+ * brightens it when pointed at.
  */
-export function solid({ color = COLORS.body, edge = COLORS.edge, rough = 0.46, metal = 0.35, hatch = 0 }: SolidOptions = {}) {
+export function solid({ color = COLORS.body, edge = COLORS.edge, rough = 0.46, metal = 0.35 }: SolidOptions = {}) {
   const material = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }) as SolidMaterial;
   material.lit = { value: 0 };
-  const uniforms = { uEdge: { value: new THREE.Color(edge) }, uHatch: { value: hatch }, uLit: material.lit };
+  const uniforms = { uEdge: { value: new THREE.Color(edge) }, uLit: material.lit };
   material.customProgramCacheKey = () => 'walk-solid';
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float edge;varying float vEdge;varying vec3 vAt;varying float vFront;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge=edge;vAt=position;vFront=step(.99,normal.z);');
+      .replace('#include <common>', '#include <common>\nattribute float edge;varying float vEdge;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge=edge;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform vec3 uEdge;uniform float uHatch;uniform float uLit;varying float vEdge;varying vec3 vAt;varying float vFront;'
+        '#include <common>\nuniform vec3 uEdge;uniform float uLit;varying float vEdge;'
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         // A bevel seen from the side is thinner than a pixel and would break up into dots.
         float walkEdge=vEdge*smoothstep(.1,.35,abs(dot(normalize(vNormal),normalize(vViewPosition))));
-        float walkHatch=0.;
-        if(uHatch>0.){
-          float c=(vAt.x-vAt.y)/uHatch;
-          float w=max(fwidth(c),1e-4);
-          float d=abs(fract(c)-.5);
-          // Thinner than a pixel, a line keeps its share of light instead of flickering.
-          float thick=.06;
-          walkHatch=vFront*(1.-vEdge)*smoothstep(.5-thick-w,.5-thick+w,d)*min(1.,thick*2.5/w);
-        }
-        diffuseColor.rgb=mix(diffuseColor.rgb,uEdge*.55,walkHatch*.6);
         diffuseColor.rgb=mix(diffuseColor.rgb,uEdge,walkEdge);`
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.26,walkEdge);')
@@ -150,20 +140,13 @@ export function lettering(text: string, size: number, depth: number, bevel = siz
   return { geometry, width: max.x - min.x };
 }
 
-/** How far one letter stands from the next in `lettering` of that size. */
-export function advance(letter: string, size: number) {
-  const { glyphs, resolution } = solidFont!.data;
-  return ((glyphs[letter]?.ha ?? 0) * size) / 0.727 / resolution;
-}
-
 /** Shapes from SVG path data, y up, fitted to `height` and centred on x with the foot at y = 0. */
-export function svgShapes(paths: string[], height: number, unskew?: (p: THREE.Vector2) => void) {
+export function svgShapes(paths: string[], height: number) {
   const markup = `<svg xmlns="http://www.w3.org/2000/svg">${paths.map((d) => `<path d="${d}"/>`).join('')}</svg>`;
   const shapes = new SVGLoader().parse(markup).paths.flatMap((path) => path.toShapes());
   const flat = shapes.map((shape) => {
     const { shape: outline, holes } = shape.extractPoints(10);
     for (const p of [...outline, ...holes.flat()]) {
-      unskew?.(p);
       p.y = -p.y;
     }
     return { outline, holes };

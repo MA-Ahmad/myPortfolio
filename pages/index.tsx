@@ -13,7 +13,7 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
-import { isWalk, walkDesigns, walkView } from 'lib/walk/query';
+import { isWalk, walkView } from 'lib/walk/query';
 import {
   REDRAW_EVENT,
   type RedrawOrigin,
@@ -28,7 +28,6 @@ const PlayToolbar = dynamic(() => import('components/play/play-toolbar'), { ssr:
 const Redraw = dynamic(() => import('components/redraw/redraw'), { ssr: false });
 // And for the 3D walk (`/?type=3d`), which brings three.js.
 const Walk = dynamic(() => import('components/walk/walk'), { ssr: false });
-const Designs = dynamic(() => import('components/walk/designs'), { ssr: false });
 
 type RedrawRun = { id: number; origin?: RedrawOrigin };
 
@@ -62,7 +61,6 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
   }, [router]);
 
   const walking = isWalk(router.query);
-  const designs = walkDesigns(router.query);
   const closeWalk = useCallback(() => {
     router.replace('/', undefined, { shallow: true, scroll: false });
   }, [router]);
@@ -81,16 +79,7 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
       <PersonJsonLd />
       <Home contributions={contributions} socialStats={socialStats} />
       {!walking && <StudioDock />}
-      {walking && designs && (
-        <Designs
-          key={designs}
-          contributions={contributions}
-          section={designs}
-          onSection={(next) => router.replace({ pathname: '/', query: { ...router.query, designs: next } }, undefined, { shallow: true, scroll: false })}
-          onClose={closeWalk}
-        />
-      )}
-      {walking && !designs && (
+      {walking && (
         <Walk
           key={walkView(router.query)}
           contributions={contributions}

@@ -4,7 +4,6 @@ import { City, PITCH } from './city';
 import { COLORS, loadFonts, release, studio } from './kit';
 import type { Mode, World } from './modes/mode';
 import type { ViewKey } from './modes/names';
-import type { SectionKey } from './designs/names';
 import { Follow, clamp, damp, moveTime, smooth } from './motion';
 import { type Framed, Route, type View, frameSet } from './route';
 import { About, type AboutContent } from './stops/about';
@@ -22,8 +21,6 @@ export type WalkOptions = {
   reduced: boolean;
   /** One of the other ways through the walk (`modes/`); without it, the walk itself. */
   view?: ViewKey;
-  /** Other designs of one section, each at a stop of its own, to choose from (`designs/`). */
-  designs?: SectionKey;
   onLoad: (share: number) => void;
   onStop: (index: number) => void;
   onSelect: (id: string) => void;
@@ -204,8 +201,7 @@ export class Walk {
     const { content } = this.options;
     this.view = this.readView();
     const layout = { portrait: this.view.portrait };
-    const { designs } = this.options;
-    const makers: (() => StopSet)[] = designs ? (await import('./designs')).makers(designs, content, this.avatar!, layout) : [
+    const makers: (() => StopSet)[] = [
       () => new Intro(content.intro, this.avatar!, layout),
       () => new About(content.about, layout),
       () => new Contributions(content.days, layout)
@@ -280,7 +276,7 @@ export class Walk {
     renderer.setSize(view.width, view.height, false);
     const curve = this.modes?.CURVES[this.options.view!];
     const framed: Framed[] = this.sets.map((set, i) =>
-      curve ? frameFrom(set.points, (view.portrait ? [19, 18, 20] : [6.4, 7.8, 9.6])[i], view) : frameSet(set.points, set.pitch, view)
+      curve ? frameFrom(set.points, (view.portrait ? [13, 13, 40] : [8.5, 10, 15])[i], view) : frameSet(set.points, set.pitch, view)
     );
     // On curved ground the stops stand in one straight line.
     this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, view.portrait ? 22 : 20));
@@ -303,7 +299,7 @@ export class Walk {
       this.scene.remove(this.city.mesh);
       release(this.city.mesh);
     }
-    this.city = new City(this.options.content.days.map((d) => d.level), this.route, clearings, this.options.designs ? { x: 0, z: 0, radius: 1e4 } : clearings[2], room);
+    this.city = new City(this.options.content.days.map((d) => d.level), this.route, clearings, clearings[2], room);
     // Sides that roll up overhead face the light at a slant, which glares on anything smooth.
     if (curve?.sides) (this.city.mesh.material as THREE.MeshStandardMaterial).roughness = 0.85;
     this.scene.add(this.city.mesh);
@@ -398,7 +394,7 @@ export class Walk {
     this.sky.position.copy(camera.position);
     const lit = this.focused ?? this.lit;
     this.sets.forEach((set, i) => set.update(i - p, dt, lit, this.pressed));
-    this.city?.setCalm(this.options.designs ? 0.6 : smooth(1 - Math.abs(2 - p)));
+    this.city?.setCalm(smooth(1 - Math.abs(2 - p)));
   }
 
   private frame = (now: number) => {
@@ -646,7 +642,7 @@ export class Walk {
   }
   private day(index: number) {
     const set = this.sets[2];
-    if (set instanceof Contributions) set.hover(index, this.camera);
+    if (set instanceof Contributions) set.hover(index, this.seer);
   }
 
   /** Keyboard focus on a link: goes to its stop and lights its object. */

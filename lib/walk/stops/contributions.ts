@@ -1,18 +1,18 @@
 import * as THREE from 'three';
 import type { Activity } from 'lib/github-contributions';
 import { MONTHS, formatDay, weekdayOf } from 'lib/dates';
-import { COLORS, block, extrude, label, lettering, mesh } from '../kit';
-import { type Layout, StopSet, risen } from './set';
+import { COLORS, block, extrude, label, lettering, mesh, solid } from '../kit';
+import { disc, ink, line } from './parts';
+import { type Layout, StopSet } from './set';
 
-export const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
+const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
 const HOT = new THREE.Color('#ffffff').multiplyScalar(2.4);
-const HIGH = 5.6;
 
 /**
  * A bar is one shape stretched to its height. Its top and foot are put back to their own size here,
  * so a tall bar's bevel is as fine as a short one's.
  */
-export const keepBevel = (shader: { vertexShader: string }) => {
+const keepBevel = (shader: { vertexShader: string }) => {
   shader.vertexShader = shader.vertexShader.replace(
     '#include <begin_vertex>',
     `#include <begin_vertex>
@@ -21,7 +21,7 @@ export const keepBevel = (shader: { vertexShader: string }) => {
   );
 };
 
-export const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
+const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
   keepBevel(shader);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nattribute float edge;varying float vEdge;varying float vHigh;varying float vRoof;')
@@ -44,111 +44,99 @@ export const barShader: THREE.Material['onBeforeCompile'] = (shader) => {
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=glow;');
 };
 
-export const blankYear = (): Activity[] =>
+const blankYear = (): Activity[] =>
   Array.from({ length: 365 }, (_, i) => ({
     date: new Date(Date.now() - (364 - i) * 86400000).toISOString().slice(0, 10),
     count: 0,
     level: 0
   }));
 
-/** The last year of GitHub contributions: one bar a day, a week per column, as tall as its count. */
+/** How far round the ring is left open, towards the camera, so the middle can be seen. */
+const OPEN = 1.05;
+/** The first day of a week stands this far from the middle, and every next one a step further out. */
+const NEAR = 5.4;
+const STEP = 0.72;
+
+/** The last year of GitHub contributions as a stadium: weeks go round, the days of a week rise outward, the total stands in the middle. */
 export class Contributions extends StopSet {
   pitch: number;
-  private bars: THREE.InstancedMesh;
-  private cells: { x: number; z: number; h: number; order: number }[] = [];
-  private dates: Activity[];
+  /** One bar a day. */
+  readonly picks: THREE.InstancedMesh;
+  private spots: THREE.Vector3[];
+  private days: Activity[];
+  private known: boolean;
   private tip: ReturnType<typeof label>;
   private hovered = -1;
-  private known: boolean;
-  private m = new THREE.Matrix4();
-  private size: { x: number; z: number };
 
   constructor(known: Activity[], { portrait }: Layout) {
     super();
-    // GitHub's numbers can be missing for a while: then the field lies flat and claims nothing.
+    // GitHub's numbers can be missing for a while: then the ring lies flat and claims nothing.
     this.known = known.length > 0;
-    const days = this.known ? known : blankYear();
-    this.pitch = portrait ? 0.62 : 0.42;
-    this.dates = days;
-    const first = days.length ? weekdayOf(days[0].date) : 0;
+    const days = (this.days = this.known ? known : blankYear());
+    this.pitch = portrait ? 0.95 : 0.62;
+    const first = weekdayOf(days[0].date);
     const weeks = Math.ceil((first + days.length) / 7);
-    // A year in one row on a wide screen, in four on a tall one.
-    const perRow = portrait ? Math.ceil(weeks / 4) : weeks;
-    const step = portrait ? { x: 0.62, z: 0.52 } : { x: 0.46, z: 0.8 };
-    const rowGap = 7 * step.z + 3.6;
-    const rows = Math.ceil(weeks / perRow);
-    this.size = { x: step.x * 0.72, z: step.z * 0.72 };
     const most = Math.max(1, ...days.map((d) => d.count));
-    const place = (week: number, day: number) => {
-      const row = Math.floor(week / perRow);
-      return {
-        x: ((week % perRow) - (perRow - 1) / 2) * step.x,
-        z: (row - (rows - 1) / 2) * rowGap + (day - 3) * step.z,
-        row
-      };
-    };
+    const angle = (week: number) => -Math.PI / 2 - OPEN / 2 - ((week + 0.5) / weeks) * (Math.PI * 2 - OPEN);
+    const on = (a: number, r: number, y: number) => new THREE.Vector3(Math.cos(a) * r, y, -Math.sin(a) * r);
 
-    const geometry = block(this.size.x, 1, this.size.z, 0.035, 2);
-    const material = new THREE.MeshStandardMaterial({ metalness: 0.25, roughness: 0.42 });
-    material.customProgramCacheKey = () => 'walk-bar';
-    material.onBeforeCompile = barShader;
-    this.bars = new THREE.InstancedMesh(geometry, material, Math.max(1, days.length));
-    this.bars.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    this.bars.customDepthMaterial.customProgramCacheKey = () => 'walk-bar-depth';
-    this.bars.customDepthMaterial.onBeforeCompile = keepBevel;
-    this.bars.castShadow = this.bars.receiveShadow = true;
-    this.bars.frustumCulled = false;
-    this.group.add(this.bars);
-    days.forEach((d, i) => {
-      const week = Math.floor((first + i) / 7);
-      const at = place(week, (first + i) % 7);
-      const h = d.count ? 0.22 + (HIGH - 0.22) * (portrait ? 0.34 : 1) * Math.sqrt(d.count / most) : 0.1;
-      this.cells.push({ x: at.x, z: at.z, h, order: (week % perRow) / perRow });
-      this.bars.setColorAt(i, LEVELS[d.level]);
+    this.picks = dayBars(days.length, 0.5, STEP * 0.8);
+    const turn = new THREE.Quaternion();
+    const m = new THREE.Matrix4();
+    this.spots = days.map((d, i) => {
+      const a = angle(Math.floor((first + i) / 7));
+      const h = d.count ? 0.25 + 3.9 * Math.sqrt(d.count / most) : 0.12;
+      const top = on(a, NEAR + ((first + i) % 7) * STEP, h);
+      turn.setFromAxisAngle(UP, a + Math.PI / 2);
+      this.picks.setMatrixAt(i, m.compose(new THREE.Vector3(top.x, 0, top.z), turn, new THREE.Vector3(1, h, 1)));
+      this.picks.setColorAt(i, LEVELS[d.level]);
+      return top;
     });
+    this.piece(1, 0, 0, 4.4).add(this.picks);
 
-    // Month names on a sloped kerb along the front of each row.
-    const kerb = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.95, 0), new THREE.Vector2(0.1, 0.5), new THREE.Vector2(0, 0.5)]);
-    const slope = Math.atan2(0.85, 0.5);
-    const long = perRow * step.x;
-    for (let row = 0; row < rows; row++) {
-      const piece = this.piece(row, 0, (row - (rows - 1) / 2) * rowGap + 3.5 * step.z + 0.25);
-      const m = mesh(extrude(kerb, long, 0.03), this.solid());
-      m.rotation.y = -Math.PI / 2;
-      m.position.x = long / 2;
-      piece.add(m);
-      let last = '';
-      for (let week = row * perRow; week < Math.min(weeks, (row + 1) * perRow); week++) {
-        const day = days[Math.max(0, week * 7 - first)];
-        const month = MONTHS[Number(day.date.slice(5, 7)) - 1];
-        // A month starting at the very end of a row has no room for its name.
-        if (month === last || (row + 1) * perRow - week < 2) continue;
-        // The first column may hold the last days of a month that is named again next to it.
-        const next = days[Math.min(days.length - 1, (week + 2) * 7 - first)];
-        if (!last && next.date.slice(5, 7) !== day.date.slice(5, 7)) continue;
-        last = month;
-        const text = label(month, { size: portrait ? 0.62 : 0.52, color: COLORS.soft, align: 'left' });
-        text.position.set(place(week, 0).x - step.x / 2 + 0.16, 0.26, 0.53);
-        text.rotation.x = -slope;
-        piece.add(text);
-      }
+    // The ground it stands on, and month names along the inside.
+    const far = NEAR + 6 * STEP + 0.4;
+    const inside = NEAR - 1.95;
+    const [from, to] = [-Math.PI / 2 + OPEN / 2 - 0.03, Math.PI * 1.5 - OPEN / 2 + 0.03];
+    const track = new THREE.Shape().absarc(0, 0, far + 0.25, from, to, false);
+    for (let i = 0; i <= 96; i++) {
+      const a = to - (i / 96) * (to - from);
+      track.lineTo(Math.cos(a) * inside, Math.sin(a) * inside);
+    }
+    const floor = mesh(extrude(track, 0.16, 0.03, 96), solid({ color: '#141417' }));
+    floor.rotation.x = -Math.PI / 2;
+    const ground = this.piece(0);
+    ground.add(floor);
+    const monthAt = (day: number) => MONTHS[Number(days[Math.max(0, Math.min(days.length - 1, day))].date.slice(5, 7)) - 1];
+    let last = '';
+    for (let week = 0; week < weeks - 2; week++) {
+      const month = monthAt(week * 7 - first);
+      // The first week may hold the last days of a month that is named again next to it.
+      if (month === last || (!last && monthAt((week + 2) * 7 - first) !== month)) continue;
+      last = month;
+      const name = label(month, { size: portrait ? 0.62 : 0.5, color: COLORS.soft });
+      name.position.copy(on(angle(week + 0.6), NEAR - 1.3, 0.17));
+      name.rotation.x = -Math.PI / 2;
+      ground.add(name);
     }
 
-    // No comma: its tail would be sunk in the plate the number stands on.
+    const middle = this.piece(2);
+    const drum = mesh(disc(2.75, 0.9, 0.08), solid());
+    drum.rotation.x = -Math.PI / 2;
     const total = this.known ? String(days.reduce((sum, d) => sum + d.count, 0)) : 'GitHub';
-    const sign = this.piece(rows, portrait ? 0 : -long / 2, (rows / 2) * rowGap + (portrait ? 2.6 : 4.6));
-    const number = lettering(total, portrait ? 1.35 : 1.3, 0.42);
-    const plate = mesh(block(portrait ? long : 7.4, 0.72, 1), this.solid());
-    const left = portrait ? -long / 2 : 0;
-    plate.position.x = left + (portrait ? long / 2 : 3.7);
-    const letters = mesh(number.geometry, this.solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 }));
-    letters.position.set(left + 0.4, 0.72, -0.2);
-    const line = label(this.known ? 'GitHub contributions in a year' : 'Not loading right now', { size: portrait ? 0.48 : 0.42, color: COLORS.soft, align: 'left' });
-    line.position.set(left + 0.4, 0.36, 0.51);
-    sign.add(plate, letters, line);
-    this.thing('contributions', letters, [letters, plate]);
+    const { geometry, width } = lettering(total, this.known ? 1.5 : 1.05, 0.55);
+    const word = mesh(geometry, ink());
+    word.position.set(-width / 2, 0.9, -0.27);
+    middle.add(drum, word);
+    this.thing('contributions', word, [word, drum]);
+    const says = this.known ? 'GitHub contributions in a year' : 'Not loading right now';
+    const under = line(says, portrait ? 0.86 : 0.62, { lying: true });
+    // Raised towards the camera a little, or it would look squashed.
+    under.rotation.x += portrait ? 0.7 : 0.35;
+    under.position.y = portrait ? 0.4 : 0.2;
+    this.piece(3, 0, far + 0.5).add(under);
 
-    this.tip = label(' ', { size: portrait ? 0.62 : 0.5 });
+    this.tip = label(' ', { size: portrait ? 1 : 0.6 });
     // Set before the outline, so both are drawn over the bars in front.
     this.tip.material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, fog: false });
     this.tip.outlineWidth = '16%';
@@ -159,42 +147,43 @@ export class Contributions extends StopSet {
     this.group.add(this.tip);
   }
 
-  get picks() {
-    return this.bars;
-  }
-
   protected extraPoints() {
-    return this.cells.flatMap((c) => [new THREE.Vector3(c.x, 0, c.z), new THREE.Vector3(c.x, c.h, c.z)]);
-  }
-
-  protected onAway(away: number) {
-    this.cells.forEach((c, i) => {
-      // The field comes up in one sweep, inside the same time as any other set.
-      const k = risen(away, c.order * 5, 6, 0.4);
-      this.m.makeScale(1, Math.max(0.02, c.h * k), 1).setPosition(c.x, 0, c.z);
-      this.bars.setMatrixAt(i, this.m);
-    });
-    this.bars.instanceMatrix.needsUpdate = true;
-    this.bars.boundingSphere = null;
+    return this.spots.map((p) => p.clone());
   }
 
   /** Lights a day's bar and says what it was. `-1` for none. */
   hover(index: number, camera: THREE.Camera) {
     if (index === this.hovered || !this.known) return;
-    if (this.hovered >= 0) this.bars.setColorAt(this.hovered, LEVELS[this.dates[this.hovered].level]);
+    if (this.hovered >= 0) this.picks.setColorAt(this.hovered, LEVELS[this.days[this.hovered].level]);
     this.hovered = index;
     this.tip.visible = index >= 0;
     if (index >= 0) {
-      this.bars.setColorAt(index, HOT);
-      const { count, date } = this.dates[index];
+      this.picks.setColorAt(index, HOT);
+      const { count, date } = this.days[index];
       this.tip.text = `${count || 'No'} contribution${count === 1 ? '' : 's'}, ${formatDay(date)}`;
-      const c = this.cells[index];
-      // Held inside the field's width, so the words never leave the frame.
-      const reach = Math.max(0, Math.abs(this.cells[0].x) - 2.6);
-      this.tip.position.set(Math.max(-reach, Math.min(reach, c.x)), c.h + 0.6, c.z);
+      const { x, y, z } = this.spots[index];
+      // Held inside the ring's width, so the words never leave the frame.
+      this.tip.position.set(Math.max(-REACH, Math.min(REACH, x)), y + 0.7, z);
       this.tip.quaternion.copy(this.group.quaternion).invert().multiply(camera.quaternion);
       this.tip.sync();
     }
-    if (this.bars.instanceColor) this.bars.instanceColor.needsUpdate = true;
+    if (this.picks.instanceColor) this.picks.instanceColor.needsUpdate = true;
   }
+}
+const UP = new THREE.Vector3(0, 1, 0);
+const REACH = 5.6;
+
+/** They cast shadows on the ground but not on each other: a tall bar's hard shadow cuts its neighbours into black pieces. */
+function dayBars(count: number, w: number, d: number) {
+  const material = new THREE.MeshStandardMaterial({ metalness: 0.25, roughness: 0.42 });
+  material.customProgramCacheKey = () => 'walk-bar';
+  material.onBeforeCompile = barShader;
+  const all = new THREE.InstancedMesh(block(w, 1, d, 0.035, 2), material, count);
+  all.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  all.customDepthMaterial.customProgramCacheKey = () => 'walk-bar-depth';
+  all.customDepthMaterial.onBeforeCompile = keepBevel;
+  all.castShadow = true;
+  all.frustumCulled = false;
+  all.userData.unframed = true;
+  return all;
 }

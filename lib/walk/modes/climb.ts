@@ -38,6 +38,7 @@ export class Climb extends Mode {
       Float64Array.from(this.rests.flatMap(({ y, turn }) => [y, turn.x, turn.y, turn.z])),
       4
     );
+    w.sets.forEach((set, i) => set.through(this.pose.evaluate(-stops[i].position.z)[0]));
     // The ground itself, with points enough to bend at.
     const { from, to } = this.setting;
     const wide = (curve.half ?? 110) * 2;
@@ -52,7 +53,7 @@ export class Climb extends Mode {
     const { eye, look, position } = route.stops[i];
     const axis = Math.atan2(look.y - eye.y, eye.z - look.z);
     const lowest = Math.min(...sets[i].points.map((p) => Math.atan2(p.y + position.y - eye.y, eye.z - p.z - position.z)));
-    const bar = Math.atan((1 - (2 * (view.bottom + view.height * 0.035)) / view.height) * Math.tan(THREE.MathUtils.degToRad(this.fov / 2)));
+    const bar = Math.atan((1 - (2 * (view.bottom + view.height * 0.08)) / view.height) * Math.tan(THREE.MathUtils.degToRad(this.fov / 2)));
     return clamp(bar + lowest - axis, 0, this.curve.lift);
   }
 

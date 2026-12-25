@@ -11,8 +11,6 @@ export type Thing = {
   body: THREE.Object3D;
   meshes: THREE.Object3D[];
   materials: SolidMaterial[];
-  /** Keycaps go down when pressed; everything else lifts slightly when lit. */
-  key?: boolean;
   lit: number;
   pressed: number;
 };
@@ -27,12 +25,12 @@ const STAGGER = 0.03;
 const STAGGER_ALL = 0.15;
 
 /** How far out of the ground (0-1) a piece is, when the camera is at `away` stops from its set. */
-export function risen(away: number, order: number, count: number, early = 0) {
+function risen(away: number, order: number, count: number) {
   if (away <= 0) return 1;
-  if (away >= 1) return early;
+  if (away >= 1) return 0;
   const travelled = 1 - away;
   const start = 0.12 + (count > 1 ? (order / (count - 1)) * Math.min(STAGGER_ALL, STAGGER * (count - 1)) : 0);
-  return early + (1 - early) * smooth((travelled - start) / (0.8 - 0.12 - STAGGER_ALL));
+  return smooth((travelled - start) / (0.8 - 0.12 - STAGGER_ALL));
 }
 
 /** One stop: objects standing on the ground, which rise out of it as the camera arrives. */
@@ -75,11 +73,16 @@ export abstract class StopSet {
     }
   }
 
-  protected thing(id: string, body: THREE.Object3D, meshes: THREE.Mesh[], key = false) {
+  /** Told once how high above the ground the camera goes through the set. */
+  through(height: number) {
+    void height;
+  }
+
+  protected thing(id: string, body: THREE.Object3D, meshes: THREE.Mesh[]) {
     // Whatever moves it, moves it from where it was built.
     body.userData.y ??= body.position.y;
     const materials = meshes.map((m) => m.material as SolidMaterial).filter((m) => m.lit);
-    this.things.push({ id, body, meshes, materials: Array.from(new Set(materials)), key, lit: 0, pressed: 0 });
+    this.things.push({ id, body, meshes, materials: Array.from(new Set(materials)), lit: 0, pressed: 0 });
   }
 
   protected solid = (options?: SolidOptions) => solid(options);
@@ -132,16 +135,12 @@ export abstract class StopSet {
         const k = risen(away, p.order, this.pieces.length);
         p.group.position.y = -(p.rise ?? p.height + 0.2) * (1 - k);
       }
-      this.onAway(clamp(away, -1, 2));
     }
     for (const t of this.things) {
       t.lit = damp(t.lit, t.id === lit ? 1 : 0, 12, dt);
       t.pressed = damp(t.pressed, t.id === pressed ? 1 : 0, 30, dt);
       for (const m of t.materials) m.lit.value = t.lit;
-      t.body.position.y = (t.body.userData.y) + (t.key ? t.lit * 0.04 - t.pressed * 0.24 : t.lit * 0.12);
+      t.body.position.y = t.body.userData.y + t.lit * 0.12 * (1 - t.pressed);
     }
-  }
-  protected onAway(away: number) {
-    void away;
   }
 }
