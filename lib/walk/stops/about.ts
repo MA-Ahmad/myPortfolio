@@ -54,10 +54,12 @@ const HIGH: Record<Shape, number> = { code: 2.9, nuqty: 2.7, mail: 2.2 };
 /** The three signs in metal, each over its name, with the title and the social ones as a row in front. */
 export class About extends StopSet {
   pitch: number;
+  eye: number;
 
   constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
     super();
     this.pitch = portrait ? 0.3 : 0.17;
+    this.eye = portrait ? 13 : 10;
     const step = 6;
     const foot = 1.5;
     const pieces = items.map((item, i) => {

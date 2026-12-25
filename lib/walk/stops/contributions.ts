@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Activity } from 'lib/github-contributions';
 import { MONTHS, formatDay, weekdayOf } from 'lib/dates';
 import { COLORS, block, extrude, label, lettering, mesh, solid } from '../kit';
-import { disc, ink, line } from './parts';
+import { disc, ink, line, words } from './parts';
 import { type Layout, StopSet } from './set';
 
 const LEVELS = ['#1b1b1f', '#34343a', '#5d5d66', '#9a9aa4', '#f4f4f7'].map((c) => new THREE.Color(c));
@@ -51,48 +51,139 @@ const blankYear = (): Activity[] =>
     level: 0
   }));
 
+/** The last year of GitHub contributions, one bar a day. Pointing at a bar says what day it was. */
+export abstract class Contributions extends StopSet {
+  picks!: THREE.InstancedMesh;
+  /** The free end of every day's bar. */
+  private tops: THREE.Vector3[] = [];
+  private feet: THREE.Vector3[] = [];
+  protected days: Activity[];
+  protected known: boolean;
+  /** Which weekday the year begins on (0-6), so how many days its first week is short of. */
+  protected first: number;
+  protected weeks: number;
+  /** How far to the side the words over a bar may stand, so they never leave the frame. */
+  protected abstract reach: number;
+  private tip: ReturnType<typeof label>;
+  private hovered = -1;
+
+  constructor(known: Activity[], { portrait }: Layout) {
+    super();
+    // GitHub's numbers can be missing for a while: then the bars lie flat and claim nothing.
+    this.known = known.length > 0;
+    this.days = this.known ? known : blankYear();
+    this.first = weekdayOf(this.days[0].date);
+    this.weeks = Math.ceil((this.first + this.days.length) / 7);
+    this.tip = label(' ', { size: portrait ? 1 : 0.6 });
+    // Set before the outline, so both are drawn over the bars in front.
+    this.tip.material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, fog: false });
+    this.tip.outlineWidth = '16%';
+    this.tip.outlineColor = COLORS.background;
+    this.tip.userData.unframed = true;
+    this.tip.visible = false;
+    this.tip.renderOrder = 5;
+    this.group.add(this.tip);
+  }
+
+
+  /** Puts a bar down for every day. `at` gives its foot and which way it is turned, for a week and a weekday. */
+  protected plant(size: [number, number], long: number, flat: number, at: (week: number, day: number) => { foot: THREE.Vector3; turn: THREE.Quaternion }) {
+    const most = Math.max(1, ...this.days.map((d) => d.count));
+    const m = new THREE.Matrix4();
+    this.picks = dayBars(this.days.length, ...size);
+    this.days.forEach((d, i) => {
+      const { foot, turn } = at(Math.floor((this.first + i) / 7), (this.first + i) % 7);
+      const h = d.count ? 0.25 + long * Math.sqrt(d.count / most) : flat;
+      this.picks.setMatrixAt(i, m.compose(foot, turn, new THREE.Vector3(1, h, 1)));
+      this.picks.setColorAt(i, LEVELS[d.level]);
+      this.feet.push(foot);
+      this.tops.push(new THREE.Vector3(0, h, 0).applyQuaternion(turn).add(foot));
+    });
+    return this.picks;
+  }
+
+  /** The day whose place a point between the bars is nearest to, or -1. Without this the words would blink in every gap. */
+  near(point: THREE.Vector3) {
+    this.group.worldToLocal(point);
+    let [day, best] = [-1, STEP * 0.75];
+    this.feet.forEach((foot, i) => {
+      const far = foot.distanceTo(point);
+      if (far < best) [day, best] = [i, far];
+    });
+    return day;
+  }
+
+  /** The weeks from `from` to `to` where a month's name goes. */
+  protected months(from: number, to: number) {
+    const { days, first } = this;
+    const monthAt = (day: number) => MONTHS[Number(days[Math.max(0, Math.min(days.length - 1, day))].date.slice(5, 7)) - 1];
+    const out: { month: string; week: number }[] = [];
+    // The last two weeks have no room for a name.
+    for (let week = from; week < Math.min(to, this.weeks) - 2; week++) {
+      const month = monthAt(week * 7 - first);
+      // The first week may hold the last days of a month that is named again next to it.
+      if (month === out.at(-1)?.month || (!out.length && monthAt((week + 2) * 7 - first) !== month)) continue;
+      out.push({ month, week });
+    }
+    return out;
+  }
+
+  protected get total() {
+    return this.known ? String(this.days.reduce((sum, d) => sum + d.count, 0)) : 'GitHub';
+  }
+  protected get says() {
+    return this.known ? 'GitHub contributions in a year' : 'Not loading right now';
+  }
+
+  protected extraPoints() {
+    return this.tops.map((p) => p.clone());
+  }
+
+  /** Lights a day's bar and says what it was. `-1` for none. */
+  hover(index: number, camera: THREE.Camera) {
+    if (index === this.hovered || !this.known) return;
+    if (this.hovered >= 0) this.picks.setColorAt(this.hovered, LEVELS[this.days[this.hovered].level]);
+    this.hovered = index;
+    this.tip.visible = index >= 0;
+    if (index >= 0) {
+      this.picks.setColorAt(index, HOT);
+      const { count, date } = this.days[index];
+      this.tip.text = `${count || 'No'} contribution${count === 1 ? '' : 's'}, ${formatDay(date)}`;
+      const { x, y, z } = this.tops[index];
+      // Held in, so the words never leave the frame.
+      this.tip.position.set(Math.max(-this.reach, Math.min(this.reach, x)), y + 0.7, z);
+      this.tip.quaternion.copy(this.group.quaternion).invert().multiply(camera.quaternion);
+      this.tip.sync();
+    }
+    if (this.picks.instanceColor) this.picks.instanceColor.needsUpdate = true;
+  }
+}
+
 /** How far round the ring is left open, towards the camera, so the middle can be seen. */
 const OPEN = 1.05;
 /** The first day of a week stands this far from the middle, and every next one a step further out. */
 const NEAR = 5.4;
 const STEP = 0.72;
 
-/** The last year of GitHub contributions as a stadium: weeks go round, the days of a week rise outward, the total stands in the middle. */
-export class Contributions extends StopSet {
+/** The year as a stadium: weeks go round, the days of a week rise outward, the total stands in the middle. */
+export class Ring extends Contributions {
   pitch: number;
-  /** One bar a day. */
-  readonly picks: THREE.InstancedMesh;
-  private spots: THREE.Vector3[];
-  private days: Activity[];
-  private known: boolean;
-  private tip: ReturnType<typeof label>;
-  private hovered = -1;
+  eye: number;
+  protected reach = 5.6;
 
-  constructor(known: Activity[], { portrait }: Layout) {
-    super();
-    // GitHub's numbers can be missing for a while: then the ring lies flat and claims nothing.
-    this.known = known.length > 0;
-    const days = (this.days = this.known ? known : blankYear());
+  constructor(known: Activity[], layout: Layout) {
+    super(known, layout);
+    const { portrait } = layout;
     this.pitch = portrait ? 0.95 : 0.62;
-    const first = weekdayOf(days[0].date);
-    const weeks = Math.ceil((first + days.length) / 7);
-    const most = Math.max(1, ...days.map((d) => d.count));
-    const angle = (week: number) => -Math.PI / 2 - OPEN / 2 - ((week + 0.5) / weeks) * (Math.PI * 2 - OPEN);
+    this.eye = portrait ? 40 : 15;
+    const angle = (week: number) => -Math.PI / 2 - OPEN / 2 - ((week + 0.5) / this.weeks) * (Math.PI * 2 - OPEN);
     const on = (a: number, r: number, y: number) => new THREE.Vector3(Math.cos(a) * r, y, -Math.sin(a) * r);
-
-    this.picks = dayBars(days.length, 0.5, STEP * 0.8);
-    const turn = new THREE.Quaternion();
-    const m = new THREE.Matrix4();
-    this.spots = days.map((d, i) => {
-      const a = angle(Math.floor((first + i) / 7));
-      const h = d.count ? 0.25 + 3.9 * Math.sqrt(d.count / most) : 0.12;
-      const top = on(a, NEAR + ((first + i) % 7) * STEP, h);
-      turn.setFromAxisAngle(UP, a + Math.PI / 2);
-      this.picks.setMatrixAt(i, m.compose(new THREE.Vector3(top.x, 0, top.z), turn, new THREE.Vector3(1, h, 1)));
-      this.picks.setColorAt(i, LEVELS[d.level]);
-      return top;
-    });
-    this.piece(1, 0, 0, 4.4).add(this.picks);
+    this.piece(1, 0, 0, 4.4).add(
+      this.plant([0.5, STEP * 0.8], 3.9, 0.12, (week, day) => ({
+        foot: on(angle(week), NEAR + day * STEP, 0),
+        turn: new THREE.Quaternion().setFromAxisAngle(UP, angle(week) + Math.PI / 2)
+      }))
+    );
 
     // The ground it stands on, and month names along the inside.
     const far = NEAR + 6 * STEP + 0.4;
@@ -107,13 +198,7 @@ export class Contributions extends StopSet {
     floor.rotation.x = -Math.PI / 2;
     const ground = this.piece(0);
     ground.add(floor);
-    const monthAt = (day: number) => MONTHS[Number(days[Math.max(0, Math.min(days.length - 1, day))].date.slice(5, 7)) - 1];
-    let last = '';
-    for (let week = 0; week < weeks - 2; week++) {
-      const month = monthAt(week * 7 - first);
-      // The first week may hold the last days of a month that is named again next to it.
-      if (month === last || (!last && monthAt((week + 2) * 7 - first) !== month)) continue;
-      last = month;
+    for (const { month, week } of this.months(0, this.weeks)) {
       const name = label(month, { size: portrait ? 0.62 : 0.5, color: COLORS.soft });
       name.position.copy(on(angle(week + 0.6), NEAR - 1.3, 0.17));
       name.rotation.x = -Math.PI / 2;
@@ -123,55 +208,82 @@ export class Contributions extends StopSet {
     const middle = this.piece(2);
     const drum = mesh(disc(2.75, 0.9, 0.08), solid());
     drum.rotation.x = -Math.PI / 2;
-    const total = this.known ? String(days.reduce((sum, d) => sum + d.count, 0)) : 'GitHub';
-    const { geometry, width } = lettering(total, this.known ? 1.5 : 1.05, 0.55);
+    const { geometry, width } = lettering(this.total, this.known ? 1.5 : 1.05, 0.55);
     const word = mesh(geometry, ink());
     word.position.set(-width / 2, 0.9, -0.27);
     middle.add(drum, word);
-    this.thing('contributions', word, [word, drum]);
-    const says = this.known ? 'GitHub contributions in a year' : 'Not loading right now';
-    const under = line(says, portrait ? 0.86 : 0.62, { lying: true });
+    this.thing('contributions', word, [word, drum, floor]);
+    const under = line(this.says, portrait ? 0.86 : 0.62, { lying: true });
     // Raised towards the camera a little, or it would look squashed.
     under.rotation.x += portrait ? 0.7 : 0.35;
     under.position.y = portrait ? 0.4 : 0.2;
     this.piece(3, 0, far + 0.5).add(under);
-
-    this.tip = label(' ', { size: portrait ? 1 : 0.6 });
-    // Set before the outline, so both are drawn over the bars in front.
-    this.tip.material = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, fog: false });
-    this.tip.outlineWidth = '16%';
-    this.tip.outlineColor = COLORS.background;
-    this.tip.userData.unframed = true;
-    this.tip.visible = false;
-    this.tip.renderOrder = 5;
-    this.group.add(this.tip);
-  }
-
-  protected extraPoints() {
-    return this.spots.map((p) => p.clone());
-  }
-
-  /** Lights a day's bar and says what it was. `-1` for none. */
-  hover(index: number, camera: THREE.Camera) {
-    if (index === this.hovered || !this.known) return;
-    if (this.hovered >= 0) this.picks.setColorAt(this.hovered, LEVELS[this.days[this.hovered].level]);
-    this.hovered = index;
-    this.tip.visible = index >= 0;
-    if (index >= 0) {
-      this.picks.setColorAt(index, HOT);
-      const { count, date } = this.days[index];
-      this.tip.text = `${count || 'No'} contribution${count === 1 ? '' : 's'}, ${formatDay(date)}`;
-      const { x, y, z } = this.spots[index];
-      // Held inside the ring's width, so the words never leave the frame.
-      this.tip.position.set(Math.max(-REACH, Math.min(REACH, x)), y + 0.7, z);
-      this.tip.quaternion.copy(this.group.quaternion).invert().multiply(camera.quaternion);
-      this.tip.sync();
-    }
-    if (this.picks.instanceColor) this.picks.instanceColor.needsUpdate = true;
   }
 }
+
+/** The calendar as GitHub draws it, stood up as a wall that bends round you, whose days push out as far as they were busy. */
+export class Wall extends Contributions {
+  pitch: number;
+  eye: number;
+  protected reach: number;
+
+  constructor(known: Activity[], layout: Layout) {
+    super(known, layout);
+    const { portrait } = layout;
+    this.pitch = portrait ? 0.14 : 0.16;
+    this.eye = portrait ? 22 : 11;
+    const rows = portrait ? 4 : 2;
+    const perRow = Math.ceil(this.weeks / rows);
+    const high = 7 * STEP + 1.05;
+    const base = 0.7;
+    const round = portrait ? 26 : 22;
+    const at = (column: number, out: number) => {
+      const a = ((column - (perRow - 1) / 2) * STEP) / round;
+      return { x: Math.sin(a) * (round - out), z: round - Math.cos(a) * (round - out), turn: -a };
+    };
+    const foot = (week: number) => base + (rows - 1 - Math.floor(week / perRow)) * high;
+    this.reach = Math.max(0, (perRow * STEP) / 2 - (portrait ? 5 : 3.4));
+    const tall = base + rows * high + 0.15;
+    const wall = this.piece(0, 0, 0, tall + 1);
+    const out = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    wall.add(
+      this.plant([STEP * 0.84, STEP * 0.84], 1.9, 0.14, (week, day) => {
+        const { x, z, turn } = at(week % perRow, 0);
+        return { foot: new THREE.Vector3(x, foot(week) + (6.5 - day) * STEP + 0.2, z), turn: new THREE.Quaternion().setFromAxisAngle(UP, turn).multiply(out) };
+      })
+    );
+
+    const edge = perRow / 2 + 0.35;
+    const side = (deep: number) =>
+      Array.from({ length: 49 }, (_, i) => {
+        const p = at((perRow - 1) / 2 - edge + (i / 48) * edge * 2, deep);
+        return new THREE.Vector2(p.x, -p.z);
+      });
+    const slab = mesh(extrude(new THREE.Shape([...side(-0.7), ...side(0.02).reverse()]), tall, 0.05), solid({ color: '#111114', rough: 0.6 }));
+    slab.rotation.x = -Math.PI / 2;
+    wall.add(slab);
+    for (let row = 0; row < rows; row++) {
+      for (const { month, week } of this.months(row * perRow, (row + 1) * perRow)) {
+        const p = at((week % perRow) + 0.45, 0.05);
+        const name = label(month, { size: portrait ? 0.62 : 0.5, color: COLORS.soft });
+        name.position.set(p.x, foot(week) + 7 * STEP + 0.62, p.z);
+        name.rotation.y = p.turn;
+        wall.add(name);
+      }
+    }
+
+    const size = portrait ? 1.65 : 1.45;
+    const { word, width } = words(this.total, size);
+    const under = line(this.says, size * 0.33, { align: portrait ? 'center' : 'left' });
+    word.position.set(portrait ? 0 : width / 2, size * 0.62, 0);
+    under.position.y = size * 0.26;
+    const sign = this.piece(1, portrait ? 0 : -(perRow * STEP) / 2, portrait ? 6.6 : 8.4);
+    sign.add(word, under);
+    this.thing('contributions', word, [word, slab]);
+  }
+}
+
 const UP = new THREE.Vector3(0, 1, 0);
-const REACH = 5.6;
 
 /** They cast shadows on the ground but not on each other: a tall bar's hard shadow cuts its neighbours into black pieces. */
 function dayBars(count: number, w: number, d: number) {

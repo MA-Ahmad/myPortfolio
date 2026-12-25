@@ -13,7 +13,7 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
-import { isWalk, walkView } from 'lib/walk/query';
+import { isWalk, walkView, walkWall } from 'lib/walk/query';
 import {
   REDRAW_EVENT,
   type RedrawOrigin,
@@ -81,9 +81,10 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
       {!walking && <StudioDock />}
       {walking && (
         <Walk
-          key={walkView(router.query)}
+          key={`${walkView(router.query)}${walkWall(router.query)}`}
           contributions={contributions}
           view={walkView(router.query)}
+          wall={walkWall(router.query)}
           onView={(view) => router.replace({ pathname: '/', query: { ...router.query, view } }, undefined, { shallow: true, scroll: false })}
           onClose={closeWalk}
         />

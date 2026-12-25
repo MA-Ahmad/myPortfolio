@@ -9,3 +9,6 @@ export const walkView = (query: ParsedUrlQuery) => {
   const n = Number(query.view);
   return Number.isInteger(n) && n >= 1 && n <= VIEWS.length ? n : 1;
 };
+
+/** `&github=wall`: the contributions as a wall instead of a ring, for Ahmad to compare. */
+export const walkWall = (query: ParsedUrlQuery) => query.github === 'wall';

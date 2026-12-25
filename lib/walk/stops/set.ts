@@ -40,6 +40,8 @@ export abstract class StopSet {
   /** Corners of everything that has to be in the frame. */
   points: THREE.Vector3[] = [];
   abstract pitch: number;
+  /** How high the camera stands at this stop on curved ground. From one stop to the next it should only go up. */
+  abstract eye: number;
   protected pieces: Piece[] = [];
   private away = NaN;
   private doors: Door[] = [];

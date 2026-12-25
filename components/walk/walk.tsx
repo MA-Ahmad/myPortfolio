@@ -10,6 +10,7 @@ import styles from './walk.module.css';
 
 type Props = {
   contributions: Activity[];
+  wall: boolean;
   /** One of the other ways through the walk, by number. */
   view?: number;
   onView: (view: number) => void;
@@ -19,7 +20,7 @@ type Props = {
 const outside = (href: string) => (href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {});
 
 /** The 3D walk (`/?type=3d`): the canvas, the bar under it, the details panel, and the words for screen readers. */
-export default function WalkView({ contributions, view, onView, onClose }: Props) {
+export default function WalkView({ contributions, view, wall, onView, onClose }: Props) {
   const host = useMemo(() => document.querySelector<HTMLElement>('[data-redraw-scope]'), []);
   const stage = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -72,6 +73,7 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
         }),
         reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         view: view ? VIEWS[view - 1].key : undefined,
+        wall,
         onLoad: setLoaded,
         onStop: setStop,
         onSelect: select,
@@ -96,7 +98,7 @@ export default function WalkView({ contributions, view, onView, onClose }: Props
       if (!wasDark) root.classList.remove('dark');
       window.scrollTo(0, scrolled);
     };
-  }, [contributions, select, view]);
+  }, [contributions, select, view, wall]);
 
   const shut = useCallback(() => {
     setOpen(null);

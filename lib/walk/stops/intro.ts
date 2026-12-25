@@ -23,6 +23,7 @@ function signed(set: THREE.Group, { name, role }: IntroContent, size: number, ta
 /** The avatar pushed out of a round of thousands of pins, as in a pin-art toy. For the camera to go through, the pins move out from the middle and leave a round way. */
 export class Intro extends StopSet {
   pitch: number;
+  eye: number;
   private rim: THREE.Vector3[];
   /** The way through the pins: where its middle is, and how wide it stands open. */
   private hole = { value: new THREE.Vector3() };
@@ -31,6 +32,7 @@ export class Intro extends StopSet {
   constructor(content: IntroContent, avatar: THREE.Texture, { portrait }: Layout) {
     super();
     this.pitch = portrait ? 0.14 : 0.12;
+    this.eye = portrait ? 13 : 8.5;
     const r = 4.5;
     const middle = (this.middle = r + (portrait ? 4.6 : 2.3));
     const face = this.piece(0, 0, 0, middle + r + 1);

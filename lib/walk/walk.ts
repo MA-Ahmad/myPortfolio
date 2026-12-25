@@ -7,7 +7,7 @@ import type { ViewKey } from './modes/names';
 import { Follow, clamp, damp, moveTime, smooth } from './motion';
 import { type Framed, Route, type View, frameSet } from './route';
 import { About, type AboutContent } from './stops/about';
-import { Contributions } from './stops/contributions';
+import { Contributions, Ring, Wall } from './stops/contributions';
 import { Intro, type IntroContent } from './stops/intro';
 import type { StopSet, Thing } from './stops/set';
 
@@ -21,6 +21,8 @@ export type WalkOptions = {
   reduced: boolean;
   /** One of the other ways through the walk (`modes/`); without it, the walk itself. */
   view?: ViewKey;
+  /** GitHub as a wall instead of a ring. */
+  wall?: boolean;
   onLoad: (share: number) => void;
   onStop: (index: number) => void;
   onSelect: (id: string) => void;
@@ -204,7 +206,7 @@ export class Walk {
     const makers: (() => StopSet)[] = [
       () => new Intro(content.intro, this.avatar!, layout),
       () => new About(content.about, layout),
-      () => new Contributions(content.days, layout)
+      () => new (this.options.wall ? Wall : Ring)(content.days, layout)
     ];
     this.count = makers.length;
     const sets: StopSet[] = [];
@@ -275,8 +277,8 @@ export class Walk {
     renderer.setPixelRatio(this.ratio);
     renderer.setSize(view.width, view.height, false);
     const curve = this.modes?.CURVES[this.options.view!];
-    const framed: Framed[] = this.sets.map((set, i) =>
-      curve ? frameFrom(set.points, (view.portrait ? [13, 13, 40] : [8.5, 10, 15])[i], view) : frameSet(set.points, set.pitch, view)
+    const framed: Framed[] = this.sets.map((set) =>
+      curve ? frameFrom(set.points, set.eye, view) : frameSet(set.points, set.pitch, view)
     );
     // On curved ground the stops stand in one straight line.
     this.route = new Route(framed, view.portrait, curve && inLine(this.sets, framed, view.portrait ? 22 : 20));
@@ -627,6 +629,7 @@ export class Walk {
     const hit = this.ray.intersectObjects(targets, false)[0];
     if (!hit) return null;
     const owner = owners.get(hit.object);
+    if (owner && set instanceof Contributions) return { id: owner.id, day: set.near(hit.point) };
     return owner ? { id: owner.id, day: -1 } : { id: 'contributions', day: hit.instanceId ?? -1 };
   }
 
