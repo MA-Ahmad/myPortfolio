@@ -13,6 +13,7 @@ import {
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
 import { isPlaying } from 'lib/play';
+import { isCurved } from 'lib/curve';
 import {
   REDRAW_EVENT,
   type RedrawOrigin,
@@ -25,6 +26,8 @@ import {
 const PlayToolbar = dynamic(() => import('components/play/play-toolbar'), { ssr: false });
 // Same for redraw: the agents, rulers and toolbar load on the first press.
 const Redraw = dynamic(() => import('components/redraw/redraw'), { ssr: false });
+// And for the curved page (`/?curve=1`), which brings three.js.
+const Curve = dynamic(() => import('components/curve/curve'), { ssr: false });
 
 type RedrawRun = { id: number; origin?: RedrawOrigin };
 
@@ -57,6 +60,12 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
     requestRedraw();
   }, [router]);
 
+  const closeCurve = useCallback(() => {
+    const query = { ...router.query };
+    delete query.curve;
+    router.replace({ pathname: '/', query }, undefined, { shallow: true, scroll: false });
+  }, [router]);
+
   const closeRedraw = useCallback(() => setRun(null), []);
   const restartRedraw = useCallback(() => {
     blankPage();
@@ -72,6 +81,7 @@ const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
       <Home contributions={contributions} socialStats={socialStats} />
       <StudioDock />
       {isPlaying(router.query) && <PlayToolbar />}
+      {isCurved(router.query) && <Curve contributions={contributions} onClose={closeCurve} />}
       {run && (
         <Redraw key={run.id} origin={run.origin} onClose={closeRedraw} onRestart={restartRedraw} />
       )}
