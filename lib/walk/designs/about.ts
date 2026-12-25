@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { block, extrude, label, lettering, mesh, solid, stroke, svgShapes } from '../kit';
+import { COLORS, extrude, mesh, solid, stroke, svgShapes } from '../kit';
 import { type AboutContent, NUQTY } from '../stops/about';
 import { type Layout, StopSet } from '../stops/set';
-import { coin, ink, steel } from './parts';
+import { chrome, cream, hoop, line, rod, still, wire, words } from './parts';
 
 type Shape = AboutContent['items'][number]['shape'];
 
-const cream = () => solid({ color: '#d8d3c8', edge: '#fffaf0', metal: 0.15, rough: 0.42 });
 const white = () => solid({ color: '#f2f2f5', edge: '#ffffff', metal: 0.1, rough: 0.4 });
 
 /** The three items' signs as flat shapes, `size` high, their middle at the origin. */
@@ -38,369 +37,263 @@ function moved(shape: THREE.Shape, y: number) {
   return out;
 }
 
-/** A keycap `w` wide and `d` deep, narrower at the top. */
-function cap(w: number, d: number, high: number, material: THREE.Material) {
-  const geometry = block(w, high, d, 0.12);
-  const at = geometry.getAttribute('position');
-  for (let i = 0; i < at.count; i++) {
-    const up = at.getY(i) / high;
-    at.setX(i, at.getX(i) - Math.sign(at.getX(i)) * 0.16 * up);
-    at.setZ(i, at.getZ(i) - Math.sign(at.getZ(i)) * 0.14 * up);
-  }
-  return mesh(geometry, material);
-}
-/** Lies on a top face, read from the front. */
-const flat = (shapes: THREE.Shape[], depth: number, material: THREE.Material) => {
-  const m = mesh(extrude(shapes, depth, 0.012, 8), material);
-  m.rotation.x = -Math.PI / 2;
+/** One of the three signs made solid, its middle at the origin. */
+const icon = (shape: Shape, size: number, depth = size * 0.26) => {
+  const m = mesh(extrude(sign(shape, size), depth, size * 0.018, 10), shape === 'nuqty' ? cream() : white());
+  m.geometry.translate(0, 0, -depth / 2);
   return m;
 };
-
-/** One big keyboard: a wide key for each thing about me, a row of social keys, and a space bar. */
-export class Keyboard extends StopSet {
-  pitch: number;
-
-  constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
-    super();
-    this.pitch = portrait ? 0.5 : 0.42;
-    const metal = () => solid({ color: '#26262c', metal: 0.8, rough: 0.32 });
-    const across = portrait ? 9.6 : 18.6;
-    const rows = portrait ? [3.4, 3.4, 3.4, 1.9, 1.9] : [4.6, 2.1, 2.1];
-    const gap = 0.16;
-    const deep = rows.reduce((a, b) => a + b, 0) + 0.7;
-    const board = this.piece(0);
-    const tilt = new THREE.Group();
-    tilt.rotation.x = 0.34;
-    tilt.position.y = (Math.sin(0.34) * deep) / 2 + 0.35;
-    const tray = mesh(block(across + 0.7, 0.7, deep, 0.14), solid());
-    tray.position.y = -0.35;
-    tilt.add(tray);
-    board.add(tilt);
-    // What holds it up at the back.
-    const legs = mesh(block(across - 1, Math.sin(0.34) * deep - 0.3, 0.7), solid());
-    legs.position.z = (-Math.cos(0.34) * deep) / 2 + 1;
-    board.add(legs);
-
-    let z = -deep / 2 + 0.35;
-    const row = (index: number) => {
-      const at = z + rows[index] / 2;
-      z += rows[index];
-      return at;
-    };
-    const put = (id: string, x: number, at: number, w: number, d: number, high: number, top: THREE.Object3D[], material = metal()) => {
-      const key = new THREE.Group();
-      key.position.set(x, 0.04, at);
-      const body = cap(w - gap, d - gap, high, material);
-      key.add(body, ...top);
-      for (const t of top) t.position.y = high + 0.002;
-      tilt.add(key);
-      this.thing(id, key, [body, ...(top.filter((t) => 'isMesh' in t && !('text' in t)) as THREE.Mesh[])], true);
-    };
-
-    const big = (item: AboutContent['items'][number], x: number, at: number, w: number, d: number) => {
-      const icon = flat(sign(item.shape, 1.9), 0.14, item.shape === 'nuqty' ? cream() : white());
-      const words = label(item.line, { size: portrait ? 0.46 : 0.4, align: portrait ? 'left' : 'center' });
-      words.rotation.x = -Math.PI / 2;
-      if (portrait) {
-        icon.position.set(-w / 2 + 1.75, 0, 0);
-        words.position.set(-w / 2 + 3.3, 0, 0);
-      } else {
-        icon.position.z = -0.5;
-        words.position.z = 1.35;
-      }
-      put(item.id, x, at, w, d, 0.95, [icon, words]);
-    };
-    if (portrait) items.forEach((item, i) => big(item, 0, row(i), across, rows[i]));
-    else {
-      const at = row(0);
-      items.forEach((item, i) => big(item, (i - 1) * (across / 3), at, across / 3, rows[0]));
-    }
-    // In portrait the socials are a row of five; on a wide board Tab-like keys fill both ends.
-    const at = row(portrait ? 3 : 1);
-    const one = portrait ? across / keys.length : 2.6;
-    keys.forEach((key, i) => {
-      const { shapes } = svgShapes([key.path], 0.86);
-      put(key.id, (i - (keys.length - 1) / 2) * one, at, one, rows[1] > 3 ? 1.9 : rows[1], 0.8, [flat(shapes.map((s) => moved(s, -0.43)), 0.08, white())]);
-    });
-    if (!portrait) {
-      const side = (across - one * keys.length) / 2;
-      for (const way of [-1, 1]) {
-        const blank = cap(side - gap, rows[1] - gap, 0.8, metal());
-        blank.position.set(way * (across / 2 - side / 2), 0.04, at);
-        tilt.add(blank);
-      }
-    }
-    // The space bar is lit, and says where you are.
-    const last = row(portrait ? 4 : 2);
-    const space = portrait ? across : 10.4;
-    const { geometry, width } = lettering(title, 0.82, 0.12, 0.02);
-    const word = mesh(geometry, solid({ color: '#18181b', edge: '#3f3f46', metal: 0.2, rough: 0.5 }));
-    word.rotation.x = -Math.PI / 2;
-    word.position.set(-width / 2, 0, 0.4);
-    const bar = new THREE.Group();
-    const body = cap(space - gap, rows[rows.length - 1] - gap, 0.8, solid({ color: '#dcdce0', edge: '#ffffff', metal: 0, rough: 0.45 }));
-    word.position.y = 0.8;
-    bar.add(body, word);
-    bar.position.set(0, 0.04, last);
-    tilt.add(bar);
-    if (!portrait) {
-      const side = (across - space) / 4;
-      for (const n of [0, 1, 2, 3]) {
-        const blank = cap(side - gap, rows[2] - gap, 0.8, metal());
-        blank.position.set(n < 2 ? -across / 2 + side * (n + 0.5) : across / 2 - side * (n - 1.5), 0.04, last);
-        tilt.add(blank);
-      }
-    }
-  }
-}
-
-/** Three great medals standing in a groove, the social links as small ones in front. */
-export class Medals extends StopSet {
-  pitch: number;
-
-  constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
-    super();
-    this.pitch = portrait ? 0.3 : 0.34;
-    const r = portrait ? 2.5 : 2.55;
-    const step = 6.2;
-    items.forEach((item, i) => {
-      // On a tall screen they stand one behind the other, the next higher than the last.
-      const x = portrait ? 0 : (i - 1) * step;
-      const lift = portrait ? (2 - i) * 6 : 0;
-      const piece = this.piece(i, x, portrait ? (i - 1) * 2.6 : Math.abs(i - 1) * 0.9);
-      const high = 1.1 + lift;
-      const foot = mesh(block(portrait ? 6.6 : 5.6, high, 2.2), solid());
-      const line = label(item.line, { size: portrait ? 0.5 : 0.4 });
-      line.position.set(0, high - 0.55, 1.11);
-      const medal = coin(r, 0.62, 0.24);
-      const relief = mesh(extrude(sign(item.shape, r * 1.02), 0.3, 0.05, 10), item.shape === 'nuqty' ? cream() : white());
-      relief.position.z = 0.55;
-      const inside = mesh(extrude(ringOf(r - 0.42, r - 0.5), 0.06, 0.02, 64), medal.parts[0].material as THREE.Material);
-      inside.position.z = 0.6;
-      const body = new THREE.Group();
-      body.add(medal.group, relief, inside);
-      body.position.set(0, high + r - 0.32, -0.3);
-      body.rotation.y = portrait ? 0 : (1 - i) * 0.2;
-      piece.add(foot, line, body);
-      this.thing(item.id, body, [...medal.parts, relief, foot]);
-    });
-    const gap = portrait ? 1.9 : 1.86;
-    const rail = this.piece(3, portrait ? 0 : 3.5, portrait ? 11 : 7.4);
-    const bench = mesh(block(gap * keys.length + 0.5, 0.42, 1.3), solid());
-    rail.add(bench);
-    keys.forEach((key, i) => {
-      const small = coin(0.8, 0.26, 0.2);
-      const icon = mesh(extrude(svgShapes([key.path], 0.8).shapes.map((s) => moved(s, -0.4)), 0.12, 0.008, 6), white());
-      icon.position.z = 0.24;
-      const body = new THREE.Group();
-      body.add(small.group, icon);
-      body.position.set((i - (keys.length - 1) / 2) * gap, 0.42 + 0.72, -0.13);
-      body.rotation.x = -0.12;
-      rail.add(body);
-      this.thing(key.id, body, [...small.parts, icon]);
-    });
-    const { geometry, width } = lettering(title, portrait ? 1.6 : 1.5, 0.5);
-    const word = mesh(geometry, ink());
-    const name = this.piece(4, portrait ? -width / 2 : -step - 2.8, portrait ? 16.4 : 7.4);
-    name.add(word);
-  }
-}
-const ringOf = (outer: number, inner: number) => {
-  const shape = new THREE.Shape().absarc(0, 0, outer, 0, Math.PI * 2, false);
-  shape.holes.push(new THREE.Path().absarc(0, 0, inner, 0, Math.PI * 2, true));
-  return shape;
+const social = (path: string, size: number, depth = size * 0.24) => {
+  const m = mesh(extrude(svgShapes([path], size).shapes.map((s) => moved(s, -size / 2)), depth, size * 0.012, 8), white());
+  m.geometry.translate(0, 0, -depth / 2);
+  return m;
 };
+/** Half as high as `sign` draws each shape, so it can stand on the ground. */
+const half = (shape: Shape) => (shape === 'mail' ? 0.42 : 0.5);
 
-/** Three small scenes: a laptop with code on it, the Nuqty mark being built from pixels, and a mailbox. */
-export class Scenes extends StopSet {
+/** The three signs themselves, big and bare on the ground, with the social ones as a row in front. */
+export class Signs extends StopSet {
   pitch: number;
 
   constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
     super();
-    this.pitch = portrait ? 0.3 : 0.42;
-    const wide = 5.7;
-    const deep = 4.4;
+    this.pitch = portrait ? 0.3 : 0.17;
     items.forEach((item, i) => {
-      const piece = this.piece(i, portrait ? 0 : (i - 1) * 6.4, portrait ? (i - 1) * 4.5 : 0);
-      // On a tall screen they go up like stairs.
-      const high = 0.95 + (portrait ? (2 - i) * 6.2 : 0);
-      const stand = mesh(block(wide, high, deep), solid());
-      const line = label(item.line, { size: 0.42 });
-      line.position.set(0, high - 0.475, deep / 2 + 0.01);
-      const body = new THREE.Group();
-      body.position.y = high;
-      const solids = item.shape === 'code' ? this.laptop() : item.shape === 'nuqty' ? this.pixels() : this.mailbox();
-      body.add(...solids);
-      piece.add(stand, line, body);
-      this.thing(item.id, body, [...solids, stand]);
+      const size = portrait ? 3.1 : 4;
+      const lift = portrait ? 1.3 + (2 - i) * 4.6 : 2;
+      const piece = this.piece(i, portrait ? 0 : (i - 1) * 7.6);
+      const m = icon(item.shape, size * (item.shape === 'mail' ? 1.05 : 1));
+      m.position.y = lift + size * half(item.shape) * (item.shape === 'mail' ? 1.05 : 1);
+      m.rotation.y = portrait ? -0.25 : (1 - i) * 0.22;
+      const under = line(item.line, 0.58, { color: COLORS.ink });
+      under.position.y = lift - 0.85;
+      piece.add(m, under);
+      this.thing(item.id, m, [m]);
     });
-    const gap = portrait ? 1.5 : 1.7;
-    const row = this.piece(3, portrait ? 0 : 5.4, portrait ? 9.6 : 6);
+    const gap = portrait ? 1.7 : 1.75;
+    const row = this.piece(3, portrait ? 0 : 7.6 - gap * 1.1, portrait ? 5 : 7);
     keys.forEach((key, i) => {
-      const cube = mesh(block(1.3, 0.75, 1.3, 0.1), solid({ color: '#26262c', metal: 0.8, rough: 0.32 }));
-      const icon = flat(svgShapes([key.path], 0.74).shapes.map((s) => moved(s, -0.37)), 0.08, white());
-      icon.position.y = 0.752;
-      const body = new THREE.Group();
-      body.add(cube, icon);
-      // Tipped towards whoever reads them, with the front edge still on the ground.
-      const tip = portrait ? 0.5 : 0.25;
-      body.rotation.x = tip;
-      body.position.set((i - (keys.length - 1) / 2) * gap, Math.sin(tip) * 0.65 - 0.02, 0);
-      const back = mesh(block(1.2, Math.sin(tip) * 1.25, 0.4, 0.04), solid());
-      back.position.set(body.position.x, 0, -0.42);
-      row.add(body, back);
-      this.thing(key.id, body, [cube, icon], true);
+      const m = social(key.path, 0.95);
+      m.position.set((i - (keys.length - 1) / 2) * gap, 0.475, 0);
+      row.add(m);
+      this.thing(key.id, m, [m]);
     });
-    const { geometry, width } = lettering(title, 1.6, 0.5);
-    this.piece(4, portrait ? -width / 2 : -9.2, portrait ? 15.6 : 6.3).add(mesh(geometry, ink()));
+    const { word, width } = words(title, 1.5);
+    this.piece(4, portrait ? 0 : -9.6 + width / 2, portrait ? 9.8 : 7).add(word);
   }
+}
 
-  private laptop() {
-    const shell = solid({ color: '#2a2a31', metal: 0.8, rough: 0.34 });
-    const base = mesh(block(4.2, 0.22, 2.7, 0.08), shell);
-    base.position.z = 0.45;
-    const caps = solid({ color: '#0f0f12', metal: 0.3, rough: 0.5 });
-    const keys = Array.from({ length: 4 }, (_, row) =>
-      Array.from({ length: 11 }, (_, i) => {
-        const key = mesh(block(0.28, 0.07, 0.28, 0.025, 2), caps);
-        key.position.set((i - 5) * 0.34, 0.21, -0.38 + row * 0.34);
-        return key;
-      })
-    ).flat();
-    const lean = -0.2;
-    const place = (m: THREE.Mesh, x: number, y: number, z: number) => {
-      m.rotation.x = lean;
-      m.position.set(x, 0.2 + y * Math.cos(lean) - z * Math.sin(lean), -0.85 + y * Math.sin(lean) + z * Math.cos(lean));
-      return m;
+/** Set like a poster, every line as wide as the next, and laid out on the ground. */
+export class Poster extends StopSet {
+  pitch: number;
+
+  constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
+    super();
+    this.pitch = portrait ? 1.15 : 1.08;
+    const wide = portrait ? 10 : 17;
+    const rows: { id: string; text: string }[] = items.flatMap((item) => {
+      const cut = item.line.lastIndexOf(' ');
+      return portrait && item.line.length > 16 ? [{ id: item.id, text: item.line.slice(0, cut) }, { id: item.id, text: item.line.slice(cut + 1) }] : [{ id: item.id, text: item.line }];
+    });
+    let z = 0;
+    const gap = portrait ? 0.6 : 0.65;
+    const lay = (m: THREE.Mesh, high: number) => {
+      m.rotation.x = -Math.PI / 2;
+      m.position.z = z + high;
     };
-    const lid = place(mesh(block(4.2, 2.9, 0.2, 0.07), shell), 0, 0, 0);
-    const glass = place(mesh(block(3.9, 2.55, 0.03, 0.01), solid({ color: '#0b0b0f', edge: '#26262c', rough: 0.35 })), 0, 0.18, 0.1);
-    const code = mesh(extrude(sign('code', 1.5), 0.2, 0.03), white());
-    place(code, 0, 1.45, 0.11);
-    return [base, lid, glass, code, ...keys];
-  }
-
-  private pixels() {
-    // The mark is drawn on a grid of six by seven, so it can be laid pixel by pixel.
-    const on = (x: number, y: number) => (y < 2 ? x > 1 && x < 4 : y === 6 || (x === 0 && y > 2) || (x === 5 && y > 3));
-    const size = 0.56;
-    const paint = cream();
-    const board = mesh(block(size * 6 + 0.7, size * 7 + 0.6, 0.35, 0.07), steel());
-    board.position.z = -0.55;
-    const dark = solid({ color: '#1f1f24', edge: '#4a4a52' });
-    const cells = Array.from({ length: 42 }, (_, i) => {
-      const [x, y] = [i % 6, Math.floor(i / 6)];
-      const lit = on(x, y);
-      const cell = mesh(block(size - 0.05, size - 0.05, lit ? 0.62 : 0.14, 0.03, 2), lit ? paint : dark);
-      cell.position.set((x - 2.5) * size, 0.3 + (6 - y) * size + 0.02, -0.38 + (lit ? 0.31 : 0.07));
-      return cell;
+    const top = line(title, portrait ? 0.7 : 0.75, { lying: true, align: 'left' });
+    top.position.set(-wide / 2, 0.03, -0.85);
+    const bodies = new Map<string, { group: THREE.Group; meshes: THREE.Mesh[] }>();
+    rows.forEach(({ id, text }, i) => {
+      // As high as makes it exactly `wide`; short lines come out big.
+      const size = wide / words(text, 1).width;
+      const { word } = words(text, size, 0.32, id === 'product' ? cream() : white());
+      word.geometry.translate(0, 0, 0.16);
+      const drop = /[gjpqy]/.test(text) ? size * 0.26 : 0;
+      lay(word, size);
+      z += size + drop + gap;
+      const piece = this.piece(i);
+      if (!i) piece.add(top);
+      const own = bodies.get(id) ?? { group: new THREE.Group(), meshes: [] };
+      if (!own.meshes.length) piece.add(own.group);
+      own.group.add(word);
+      own.meshes.push(word);
+      bodies.set(id, own);
     });
-    // The last two are still on their way.
-    const loose = [0, 1].map((i) => {
-      const cell = mesh(block(size - 0.05, size - 0.05, size - 0.05, 0.03, 2), paint);
-      cell.position.set(2.15 + i * 0.05, i * (size - 0.04), 1.1 - i * 0.02);
-      cell.rotation.y = 0.35 + i * 0.35;
-      return cell;
+    bodies.forEach(({ group, meshes }, id) => this.thing(id, group, meshes));
+    const piece = this.piece(4);
+    const size = portrait ? 1.25 : 1.3;
+    const marks = keys.map((key) => {
+      const m = social(key.path, size, 0.28);
+      m.geometry.translate(0, 0, 0.14);
+      m.geometry.computeBoundingBox();
+      return { key, m, wide: m.geometry.boundingBox!.max.x * 2 };
     });
-    return [board, ...cells, ...loose];
-  }
-
-  private mailbox() {
-    const metal = steel();
-    const post = mesh(block(0.42, 1.5, 0.42, 0.05), solid());
-    const arch = new THREE.Shape().moveTo(-1, 0).lineTo(1, 0).lineTo(1, 1.1).absarc(0, 1.1, 1, 0, Math.PI, false);
-    const box = mesh(extrude(arch, 2.9, 0.07, 24), metal);
-    box.position.set(0, 1.45, -1.45);
-    const small = new THREE.Shape().moveTo(-0.8, 0).lineTo(0.8, 0).lineTo(0.8, 1.08).absarc(0, 1.08, 0.8, 0, Math.PI, false);
-    const door = mesh(extrude(small, 0.12, 0.03, 24), metal);
-    door.position.set(0, 1.62, 1.44);
-    const letter = mesh(extrude(sign('mail', 1.1), 0.1, 0.02), white());
-    letter.position.set(0, 2.55, 1.55);
-    const arm = mesh(block(0.12, 1.5, 0.22, 0.03), ink());
-    arm.position.set(1.12, 2.4, 0.3);
-    const flag = mesh(block(0.12, 0.62, 0.95, 0.03), ink());
-    flag.position.set(1.12, 3.28, 0.66);
-    const all = [post, box, door, letter, arm, flag];
-    // Turned a little, so its side and flag show.
-    for (const m of all) {
-      m.scale.setScalar(1.18);
-      m.position.multiplyScalar(1.18).applyAxisAngle(UP, -0.5);
-      m.rotation.y = -0.5;
+    const free = (wide - marks.reduce((sum, m) => sum + m.wide, 0)) / (marks.length - 1);
+    let x = -wide / 2;
+    for (const { key, m, wide: w } of marks) {
+      lay(m, size / 2);
+      m.position.x = x + w / 2;
+      x += w + free;
+      piece.add(m);
+      this.thing(key.id, m, [m]);
     }
-    return all;
+    const middle = (z + size) / 2;
+    for (const p of this.pieces) p.group.parent!.position.z -= middle;
   }
 }
-const UP = new THREE.Vector3(0, 1, 0);
 
-/** A signpost in the middle of the city: one arm for each thing, small signs for the social links. */
-export class Signpost extends StopSet {
+/** Everything on two thin rings round the title, the big ones further out. */
+export class Orbits extends StopSet {
   pitch: number;
+  private rings: { group: THREE.Group; riders: THREE.Object3D[]; speed: number }[] = [];
+  private time = 0;
+  private still = still();
 
   constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
     super();
-    this.pitch = portrait ? 0.12 : 0.1;
-    const arms = this.piece(0);
-    const high = 1.75;
-    const step = 2.15;
-    const low = 3.5;
-    const tall = low + step * 3 + 0.4;
-    const post = mesh(disc6(0.32, tall), steel());
-    post.rotation.x = -Math.PI / 2;
-    const foot = mesh(disc6(1.9, 0.5), solid());
-    foot.rotation.x = -Math.PI / 2;
-    const foot2 = mesh(disc6(1.2, 0.4), solid());
-    foot2.rotation.x = -Math.PI / 2;
-    foot2.position.y = 0.5;
-    arms.add(post, foot, foot2);
-    items.forEach((item, i) => {
-      const way = i % 2 ? -1 : 1;
-      const size = portrait ? 0.54 : 0.6;
-      const wide = portrait ? 9.4 : 10.8;
-      const back = portrait ? -4.4 : -2.4;
-      const h = high / 2;
-      // Pointed at the far end, notched at the near one.
-      const outline = [[back, -h], [back + wide - 0.95, -h], [back + wide, 0], [back + wide - 0.95, h], [back, h]].map(([x, y]) => new THREE.Vector2(x * way, y));
-      const arm = mesh(extrude(new THREE.Shape(way > 0 ? outline : outline.reverse()), 0.5, 0.07), solid());
-      const icon = mesh(extrude(sign(item.shape, 1.12), 0.16, 0.025), item.shape === 'nuqty' ? cream() : white());
-      icon.position.set((back + 1.15) * way, 0, 0.48);
-      const line = label(item.line, { size, align: way > 0 ? 'left' : 'right' });
-      line.position.set((back + 2.2) * way, 0, 0.51);
-      const body = new THREE.Group();
-      body.add(arm, icon, line);
-      body.position.set(0, low + (2 - i) * step + high / 2, 0.3);
-      body.rotation.y = way * (portrait ? 0.07 : 0.12);
-      arms.add(body);
-      this.thing(item.id, body, [arm, icon]);
-    });
-    const { geometry, width } = lettering(title, 1.45, 0.5);
-    const word = mesh(geometry, ink());
-    word.position.set(-width / 2, tall + 0.3, -0.25);
-    const shelf = mesh(block(width + 0.7, 0.3, 1), solid());
-    shelf.position.y = tall;
-    arms.add(shelf, word);
-    // Five small signs hang from a bar across the post.
-    const gap = 1.62;
-    const rod = mesh(block(gap * keys.length + 0.3, 0.2, 0.3, 0.05), steel());
-    rod.position.set(0, low - 0.42, 0.5);
-    arms.add(rod);
+    this.pitch = portrait ? 0.78 : 0.52;
+    const metal = chrome();
+    const { word } = words(title, portrait ? 1.2 : 1.7);
+    word.position.y = 1;
+    this.piece(0).add(word);
+    /** `count` things share the ring evenly, the first at angle `start`; it leaves `gap` open on both sides of each. */
+    const ring = (order: number, r: number, y: number, count: number, start: number, gap: number) => {
+      const piece = this.piece(order);
+      const group = new THREE.Group();
+      group.position.y = y;
+      const share = (Math.PI * 2) / count;
+      for (let i = 0; i < count; i++) group.add(hoop(r, 0.045, metal, Math.PI / 2 - start + i * share + gap, share - gap * 2));
+      piece.add(group);
+      const riders: THREE.Object3D[] = [];
+      this.rings.push({ group, riders, speed: order % 2 ? 0.09 : -0.07 });
+      return (i: number, m: THREE.Object3D) => {
+        const a = start + i * share;
+        const rider = new THREE.Group();
+        rider.position.set(Math.sin(a) * r, 0, Math.cos(a) * r);
+        rider.add(m);
+        group.add(rider);
+        riders.push(rider);
+      };
+    };
+    const inner = ring(1, portrait ? 3.5 : 5.4, 1.6, keys.length, 0, portrait ? 0.2 : 0.17);
     keys.forEach((key, i) => {
-      const plate = mesh(extrude(roundedSquare(1.36, 0.22), 0.3, 0.05), solid({ color: '#26262c', metal: 0.8, rough: 0.32 }));
-      const icon = mesh(extrude(svgShapes([key.path], 0.72).shapes.map((s) => moved(s, -0.36)), 0.1, 0.012, 6), white());
-      icon.position.z = 0.29;
+      const m = social(key.path, portrait ? 0.8 : 0.95);
+      inner(i, m);
+      this.thing(key.id, m, [m]);
+    });
+    const outer = ring(2, portrait ? 5.7 : 9.6, 2.4, items.length, portrait ? Math.PI : Math.PI / 3, 0.32);
+    items.forEach((item, i) => {
+      // Each fills a gap in its ring, with its name under it.
+      const size = portrait ? 1.8 : 2.3;
+      const m = icon(item.shape, size);
+      m.position.y = 0.4;
       const body = new THREE.Group();
-      body.add(plate, icon);
-      body.position.set((i - (keys.length - 1) / 2) * gap, low - 1.16, 0.4);
-      arms.add(body);
-      this.thing(key.id, body, [plate, icon]);
+      const under = line(item.line, portrait ? 0.5 : 0.54, { color: COLORS.ink });
+      under.position.y = -size * half(item.shape) - 0.2;
+      body.add(m, under);
+      // The longest name goes to the back, where a narrow screen has room for it.
+      outer(i, body);
+      this.thing(item.id, m, [m]);
     });
   }
+
+  update(away: number, dt: number, lit: string | null, pressed: string | null) {
+    super.update(away, dt, lit, pressed);
+    if (this.still) return;
+    // They swing round and back a little way, and always face the front.
+    this.time += dt;
+    for (const { group, riders, speed } of this.rings) {
+      group.rotation.y = Math.sin(this.time * 0.35) * speed * 2.4;
+      for (const rider of riders) rider.rotation.y = -group.rotation.y;
+    }
+  }
 }
-const disc6 = (r: number, depth: number) => extrude(new THREE.Shape().absarc(0, 0, r, 0, Math.PI * 2, false), depth, 0.06, 48);
-function roundedSquare(size: number, r: number) {
-  const s = size / 2;
-  return new THREE.Shape()
-    .moveTo(-s + r, -s).lineTo(s - r, -s).absarc(s - r, -s + r, r, -Math.PI / 2, 0, false)
-    .lineTo(s, s - r).absarc(s - r, s - r, r, 0, Math.PI / 2, false)
-    .lineTo(-s + r, s).absarc(-s + r, s - r, r, Math.PI / 2, Math.PI, false)
-    .lineTo(-s, -s + r).absarc(-s + r, -s + r, r, Math.PI, Math.PI * 1.5, false);
+
+/** A mobile: everything hangs from thin arms in balance, and sways. */
+export class Mobile extends StopSet {
+  pitch: number;
+  private arms: { group: THREE.Group; phase: number; far: number }[] = [];
+  private time = 0;
+  private still = still();
+
+  constructor({ title, items, keys }: AboutContent, { portrait }: Layout) {
+    super();
+    this.pitch = portrait ? 0.08 : 0.07;
+    const metal = chrome();
+    // It comes down from above.
+    const piece = this.piece(0, 0, 0, -45);
+    const v = (x: number, y: number) => new THREE.Vector3(x, y, 0);
+    /** An arm hung at its middle from (x, y) of `on`. What hangs from its ends is added to the group it gives back. */
+    const arm = (on: THREE.Object3D, x: number, y: number, drop: number, left: number, right: number, far = 0.1) => {
+      const group = new THREE.Group();
+      group.position.set(x, y, 0);
+      const bend = 0.5;
+      group.add(rod(v(0, 0), v(0, -drop), 0.022, metal));
+      group.add(wire(new THREE.CatmullRomCurve3([v(-left, -drop - bend), v(-left / 2, -drop - bend * 0.22), v(0, -drop), v(right / 2, -drop - bend * 0.22), v(right, -drop - bend)]), 0.05, metal));
+      on.add(group);
+      this.arms.push({ group, phase: this.arms.length * 1.7, far });
+      return { group, y: -drop - bend };
+    };
+    const hang = (on: THREE.Object3D, x: number, y: number, drop: number, item: AboutContent['items'][number], size: number) => {
+      const group = new THREE.Group();
+      group.position.set(x, y, 0);
+      const m = icon(item.shape, size);
+      const top = size * half(item.shape);
+      // The middle stroke of the code sign and the dot of Nuqty's are what the thread holds.
+      m.position.y = -drop - top;
+      const under = line(item.line, portrait ? 0.46 : 0.5, { color: COLORS.ink });
+      under.position.y = -drop - top * 2 - 0.6;
+      group.add(rod(v(0, 0), v(0, -drop - 0.08), 0.022, metal), m, under);
+      on.add(group);
+      this.arms.push({ group, phase: this.arms.length * 1.7, far: 0.16 });
+      this.thing(item.id, m, [m]);
+    };
+    const row = (on: THREE.Object3D, x: number, y: number, drop: number) => {
+      const gap = portrait ? 1.45 : 1.5;
+      const wide = ((keys.length - 1) / 2) * gap;
+      const { group } = arm(on, x, y, drop, wide, wide, 0.12);
+      keys.forEach((key, i) => {
+        const at = (i - (keys.length - 1) / 2) * gap;
+        const from = -drop - 0.5 * (Math.abs(at) / wide) ** 1.9;
+        const long = -drop - 1.25 - from;
+        const m = social(key.path, 0.85);
+        m.position.set(at, from + long - 0.42, 0);
+        group.add(rod(v(at, from), v(at, from + long), 0.018, metal), m);
+        this.thing(key.id, m, [m]);
+      });
+    };
+    // The thread it all hangs from goes up out of sight.
+    const thread = rod(v(0, 0), v(0, 40), 0.022, metal);
+    thread.position.y = portrait ? 18.5 : 12.6;
+    thread.userData.unframed = true;
+    piece.add(thread);
+    const [code, nuqty, mail] = items;
+    if (portrait) {
+      const high = 18.5;
+      const top = arm(piece, 0, high, 1, 2.9, 2.7, 0.05);
+      hang(top.group, -2.9, top.y, 0.9, code, 2.4);
+      const next = arm(top.group, 2.7, top.y, 5.2, 4.4, 0.5);
+      hang(next.group, 0.5, next.y, 0.8, nuqty, 2.4);
+      hang(next.group, -4.4, next.y, 1.8, mail, 2.4);
+      row(top.group, 0.3, -1, 12.6);
+    } else {
+      const high = 12.6;
+      const top = arm(piece, 0, high, 1.1, 6.6, 5.4, 0.05);
+      hang(top.group, -6.6, top.y, 1.5, code, 2.7);
+      const next = arm(top.group, 5.4, top.y, 1.1, 4.1, 3.4);
+      hang(next.group, -4.1, next.y, 0.6, nuqty, 2.7);
+      hang(next.group, 3.4, next.y, 1.4, mail, 2.7);
+      row(top.group, -1.9, -1.12, 7.6);
+    }
+    const { word } = words(title, 1.4);
+    this.piece(1, portrait ? 0 : -8.2, portrait ? 2 : 2.5).add(word);
+  }
+
+  update(away: number, dt: number, lit: string | null, pressed: string | null) {
+    super.update(away, dt, lit, pressed);
+    if (this.still) return;
+    this.time += dt;
+    for (const { group, phase, far } of this.arms) group.rotation.y = Math.sin(this.time * 0.5 + phase) * far;
+  }
 }

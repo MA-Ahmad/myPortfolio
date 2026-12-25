@@ -1,25 +1,10 @@
 import * as THREE from 'three';
 import type { Activity } from 'lib/github-contributions';
 import { MONTHS, weekdayOf } from 'lib/dates';
-import { COLORS, block, extrude, label, lettering, mesh, solid } from '../kit';
+import { COLORS, extrude, label, lettering, mesh, solid, stroke } from '../kit';
 import { blankYear } from '../stops/contributions';
 import { type Layout, StopSet } from '../stops/set';
-import { type Bar, bars, disc, ink } from './parts';
-
-type Month = { name: string; days: Activity[]; total: number };
-
-/** The last twelve months, oldest first. A few days of a thirteenth, at the start, are left out. */
-function monthsOf(days: Activity[]): Month[] {
-  const all = new Map<string, Month>();
-  for (const d of days) {
-    const key = d.date.slice(0, 7);
-    const month = all.get(key) ?? { name: MONTHS[Number(key.slice(5)) - 1], days: [], total: 0 };
-    month.days.push(d);
-    month.total += d.count;
-    all.set(key, month);
-  }
-  return Array.from(all.values()).slice(-12);
-}
+import { type Bar, bars, disc, ink, line, words } from './parts';
 
 abstract class Year extends StopSet {
   protected corners: THREE.Vector3[] = [];
@@ -40,71 +25,26 @@ abstract class Year extends StopSet {
     for (let i = 0; i < 8; i++) this.corners.push(new THREE.Vector3(i & 1 ? x : x2, i & 2 ? y : y2, i & 4 ? z : z2));
   }
 
-  /** The number of the year on a plate, `x` at its left end, or its middle. */
+  /** What each whole week came to, oldest first. */
+  protected weeks() {
+    const { days } = this;
+    return Array.from({ length: Math.floor(days.length / 7) }, (_, i) => days.slice(days.length % 7 + i * 7, (days.length % 7) + i * 7 + 7).reduce((sum, d) => sum + d.count, 0));
+  }
+  /** Where along the weeks each month begins, but for a month cut short at the start. */
+  protected starts() {
+    const { days } = this;
+    return days.flatMap((d, i) => (i > 0 && d.date.endsWith('-01') ? [{ name: MONTHS[Number(d.date.slice(5, 7)) - 1], at: (i - (days.length % 7)) / 7 }] : []));
+  }
+
+  /** The number of the year over a line that says what it is, `x` at its left end, or its middle. */
   protected sign(order: number, x: number, z: number, size: number, middle = false) {
     const piece = this.piece(order, x, z);
-    const { geometry, width } = lettering(this.total, size, size * 0.34);
-    const line = label(this.line, { size: size * 0.33, color: COLORS.soft, align: middle ? 'center' : 'left' });
-    const wide = Math.max(width, size * 5) + size * 0.7;
-    const plate = mesh(block(wide, size * 0.58, size * 0.85), solid());
-    const word = mesh(geometry, ink());
-    plate.position.x = middle ? 0 : wide / 2;
-    word.position.set(middle ? -width / 2 : size * 0.35, size * 0.58, -size * 0.17);
-    line.position.set(middle ? 0 : size * 0.35, size * 0.29, size * 0.43);
-    piece.add(plate, word, line);
-    this.thing('contributions', word, [word, plate]);
-    return wide;
-  }
-}
-
-/** Twelve towers, one a month: a floor for every week, as high as that week was busy. */
-export class MonthTowers extends Year {
-  pitch: number;
-
-  constructor(known: Activity[], { portrait }: Layout) {
-    super(known);
-    this.pitch = portrait ? 0.32 : 0.3;
-    const months = monthsOf(this.days);
-    const most = Math.max(1, ...months.map((m) => m.total));
-    const perRow = portrait ? 4 : 12;
-    const step = portrait ? 3 : 1.95;
-    const size = portrait ? 2.1 : 1.42;
-    const high = portrait ? 4.2 : 7.4;
-    const back = portrait ? 3.2 : 0;
-    const shades = ['#1e1e23', '#2c2c32', '#45454d', '#70707a', '#a5a5ae'];
-    const best = months.reduce((a, b) => (b.total > a.total ? b : a), months[0]);
-    months.forEach((month, i) => {
-      const row = Math.floor(i / perRow);
-      const rows = Math.ceil(months.length / perRow);
-      const piece = this.piece(i / 3, ((i % perRow) - (perRow - 1) / 2) * step, (row - (rows - 1) / 2) * back);
-      // On a tall screen each season stands a level above the next.
-      const base = portrait ? 0.75 + (rows - 1 - row) * 6.4 : 0.62;
-      const foot = mesh(block(step - 0.12, base, size + 0.75), solid());
-      const name = label(month.name, { size: portrait ? 0.56 : 0.44, color: month === best ? COLORS.ink : COLORS.soft });
-      name.position.set(0, base - (portrait ? 0.375 : 0.31), (size + 0.75) / 2 + 0.01);
-      piece.add(foot, name);
-      let y = base;
-      for (let w = 0; w < month.days.length; w += 7) {
-        const week = month.days.slice(w, w + 7);
-        const sum = week.reduce((a, d) => a + d.count, 0);
-        const h = Math.max(0.12, (sum / most) * high);
-        const level = Math.min(4, Math.floor((sum / week.length / (most / 30)) * 3.4));
-        const floor = mesh(
-          block(size, h - 0.06, size, Math.min(0.05, h * 0.2)),
-          month === best ? solid({ color: '#e4e4e8', edge: '#ffffff', metal: 0, rough: 0.45 }) : solid({ color: shades[level], metal: 0.3, rough: 0.42 })
-        );
-        floor.position.y = y;
-        // Floors sit a little off each other, as if stacked by hand.
-        floor.rotation.y = ((w / 7) % 2 ? 1 : -1) * 0.035;
-        piece.add(floor);
-        y += h;
-      }
-      const count = label(String(month.total), { size: portrait ? 0.62 : 0.5, color: month === best ? COLORS.ink : COLORS.soft });
-      count.position.set(0, y + (portrait ? 0.55 : 0.42), 0);
-      piece.add(count);
-    });
-    const long = perRow * step;
-    this.sign(4, portrait ? 0 : -long / 2, portrait ? 12.6 : 6.6, portrait ? 1.9 : 1.35, portrait);
+    const { word, width } = words(this.total, size);
+    const under = line(this.line, size * 0.33, { align: middle ? 'center' : 'left' });
+    word.position.set(middle ? 0 : width / 2, size * 0.62, 0);
+    under.position.set(0, size * 0.26, 0);
+    piece.add(word, under);
+    this.thing('contributions', word, [word]);
   }
 }
 
@@ -167,15 +107,7 @@ export class Ring extends Year {
     word.position.set(-width / 2, 0.9, -0.27);
     middle.add(drum, word);
     this.thing('contributions', word, [word, drum]);
-    const plate = this.piece(3, 0, far - 0.6);
-    const sill = mesh(block(portrait ? 13 : 9, 0.85, portrait ? 1.7 : 1), solid());
-    const line = label(this.line, { size: portrait ? 0.86 : 0.52, color: COLORS.soft });
-    line.position.set(0, 0.425, 0.51);
-    if (portrait) {
-      line.position.set(0, 0.855, 0);
-      line.rotation.x = -Math.PI / 2;
-    }
-    plate.add(sill, line);
+    this.piece(3, 0, far + (portrait ? 0.5 : 0)).add(line(this.line, portrait ? 0.86 : 0.62, { lying: true }));
   }
 }
 
@@ -245,46 +177,71 @@ export class Wall extends Year {
   }
 }
 
-/** Twelve ridges, one a month, cut from solid black: the bright line on top is how each month went. */
-export class Ridges extends Year {
+/** One ray for every week, going round like a clock from the top, with the total in the middle. */
+export class Sunburst extends Year {
   pitch: number;
 
   constructor(known: Activity[], { portrait }: Layout) {
     super(known);
-    this.pitch = portrait ? 0.62 : 0.52;
-    const months = monthsOf(this.days);
-    const wide = portrait ? 9 : 17;
-    const step = portrait ? 1.75 : 1.35;
-    const most = Math.max(1, ...this.days.map((d) => d.count));
-    const high = portrait ? 3 : 4;
-    const black = solid({ color: '#131316', edge: '#e4e4e8', metal: 0.3, rough: 0.5 });
-    const bright = solid({ color: '#dcdce0', edge: '#ffffff', metal: 0, rough: 0.45 });
-    const best = months.reduce((a, b) => (b.total > a.total ? b : a), months[0]);
-    months.forEach((month, i) => {
-      const z = (i - (months.length - 1) / 2) * step;
-      const piece = this.piece(i / 3, 0, z);
-      const heights = month.days.map((d) => 0.25 + high * Math.sqrt(d.count / most));
-      // A little smoothing keeps each busy day a peak of its own without needles.
-      const soft = heights.map((h, k) => h * 0.6 + ((heights[k - 1] ?? h) + (heights[k + 1] ?? h)) * 0.2);
-      const line = new THREE.SplineCurve([
-        new THREE.Vector2(-wide / 2, 0.16),
-        new THREE.Vector2(-wide / 2 + 0.7, 0.2),
-        ...soft.map((h, k) => new THREE.Vector2(((k + 0.5) / soft.length - 0.5) * (wide - 2.6), h)),
-        new THREE.Vector2(wide / 2 - 0.7, 0.2),
-        new THREE.Vector2(wide / 2, 0.16)
-      ]).getPoints(soft.length * 5);
-      const shape = new THREE.Shape([new THREE.Vector2(-wide / 2, 0), new THREE.Vector2(wide / 2, 0), ...line.reverse()]);
-      const ridge = mesh(extrude(shape, 0.42, 0.045), month === best ? bright : black);
-      ridge.position.z = -0.21;
-      piece.add(ridge);
-      const name = label(month.name, { size: portrait ? 0.6 : 0.5, color: COLORS.soft, align: 'right' });
-      name.position.set(-wide / 2 - 0.35, 0.02, 0);
-      name.rotation.x = -Math.PI / 2;
-      const sum = label(String(month.total), { size: portrait ? 0.6 : 0.5, color: COLORS.soft, align: 'left' });
-      sum.position.set(wide / 2 + 0.35, 0.02, 0);
-      sum.rotation.x = -Math.PI / 2;
-      piece.add(name, sum);
+    this.pitch = portrait ? 0.1 : 0.09;
+    const weeks = this.weeks();
+    const most = Math.max(1, ...weeks);
+    const near = 3.7;
+    const far = near + 2.6;
+    const middle = far + 0.7;
+    const angle = (week: number) => Math.PI / 2 - (week / weeks.length) * Math.PI * 2;
+    const list = weeks.map((sum, i): Bar => {
+      const along = new THREE.Vector3(Math.cos(angle(i + 0.5)), Math.sin(angle(i + 0.5)), 0);
+      const share = sum / most;
+      return { x: along.x * near, y: middle + along.y * near, z: 0, along, h: 0.22 + (far - near - 0.22) * share, level: sum ? Math.min(4, 1 + Math.floor(share * 3.6)) : 0 };
     });
-    this.sign(4, portrait ? 0 : -wide / 2, ((months.length - 1) / 2) * step + (portrait ? 3.6 : 4.2), portrait ? 1.6 : 1.3, portrait);
+    const sun = this.piece(0, 0, 0, middle + far + 1);
+    sun.add(bars(list, 0.7, 0.26));
+    for (const { name, at } of this.starts()) {
+      const text = label(name, { size: portrait ? 0.46 : 0.38, color: COLORS.soft });
+      const a = angle(at + 2);
+      text.position.set(Math.cos(a) * (near - 0.55), middle + Math.sin(a) * (near - 0.55), 0);
+      sun.add(text);
+    }
+    const { word } = words(this.total, 1.45);
+    word.position.y = middle - 0.45;
+    const under = line(this.line, 0.34);
+    under.position.y = middle - 1.1;
+    sun.add(word, under);
+    this.thing('contributions', word, [word]);
+    this.frame(-far, middle - far, -0.3, far, middle + far, 0.3);
+  }
+}
+
+/** The whole year as one ribbon, rising and falling with every week. */
+export class Ribbon extends Year {
+  pitch: number;
+
+  constructor(known: Activity[], { portrait }: Layout) {
+    super(known);
+    this.pitch = portrait ? 0.3 : 0.26;
+    const weeks = this.weeks();
+    const most = Math.max(1, ...weeks);
+    const wide = portrait ? 10.5 : 20;
+    const high = portrait ? 5 : 5.4;
+    const x = (week: number) => (week / (weeks.length - 1) - 0.5) * wide;
+    // Each week leans on its neighbours, so the ribbon flows instead of jumping.
+    const soft = weeks.map((v, i) => ((weeks[i - 2] ?? v) + (weeks[i - 1] ?? v) * 2 + v * 3 + (weeks[i + 1] ?? v) * 2 + (weeks[i + 2] ?? v)) / 9);
+    const top = Math.max(...soft, most * 0.2);
+    const curve = new THREE.SplineCurve(soft.map((v, i) => new THREE.Vector2(x(i), 1.3 + (v / top) * high)));
+    const points = curve.getPoints(weeks.length * 6).map((p) => [p.x, p.y] as [number, number]);
+    const deep = portrait ? 2.6 : 3.2;
+    const ribbon = mesh(extrude(stroke(points, 0.16), deep, 0.03), ink());
+    ribbon.position.z = -deep / 2;
+    ribbon.receiveShadow = false;
+    const piece = this.piece(0);
+    piece.add(ribbon);
+    this.starts().forEach(({ name, at }, i) => {
+      if (portrait && i % 2) return;
+      const text = line(name, portrait ? 0.5 : 0.46);
+      text.position.set(x(at + 2), 0.35, deep / 2);
+      piece.add(text);
+    });
+    this.sign(1, portrait ? 0 : -wide / 2, portrait ? 12.5 : 10.5, portrait ? 1.9 : 1.5, portrait);
   }
 }

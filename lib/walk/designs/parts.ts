@@ -1,63 +1,58 @@
 import * as THREE from 'three';
-import { MARK_FACES } from 'lib/mark';
-import { block, extrude, mesh, solid, svgShapes } from '../kit';
+import { COLORS, block, extrude, label, lettering, mesh, solid } from '../kit';
 import { LEVELS, barShader, keepBevel } from '../stops/contributions';
 
 export const ink = () => solid({ color: '#dcdce0', edge: '#ffffff', rough: 0.45, metal: 0 });
-export const steel = () => solid({ color: '#26262c', metal: 0.5, rough: 0.38 });
+export const cream = () => solid({ color: '#d8d3c8', edge: '#fffaf0', metal: 0.15, rough: 0.42 });
+/** Polished, for thin things: wires, rods and rings. */
+export const chrome = () => new THREE.MeshStandardMaterial({ color: '#b4b4be', metalness: 0.95, roughness: 0.22 });
 
-/** The M and the A of the mark, `height` tall, each standing on y = 0 around x = 0. */
-export function markLetters(height: number, depth: number, hatch = 0.34) {
-  const { shapes } = svgShapes(MARK_FACES, height, (p) => (p.y -= (p.x - 53.5) * 0.14));
-  const material = solid({ hatch, color: '#17171b' });
-  const split = (parts: THREE.Shape[]) => {
-    const group = new THREE.Group();
-    const box = new THREE.Box3();
-    for (const shape of parts) {
-      const m = mesh(extrude(shape, depth, Math.min(0.07, depth * 0.1)), material);
-      m.geometry.computeBoundingBox();
-      box.union(m.geometry.boundingBox!);
-      m.position.z = -depth / 2;
-      group.add(m);
-    }
-    for (const m of group.children) m.position.x = -(box.min.x + box.max.x) / 2;
-    return { group, width: box.max.x - box.min.x };
-  };
-  return { m: split(shapes.slice(0, 1)), a: split(shapes.slice(1)) };
-}
+/** Things that move by themselves stand still for whoever asked for less motion. */
+export const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const ring = (outer: number, inner: number) => {
-  const shape = new THREE.Shape().absarc(0, 0, outer, 0, Math.PI * 2, false);
-  shape.holes.push(new THREE.Path().absarc(0, 0, inner, 0, Math.PI * 2, true));
-  return shape;
-};
 export const disc = (r: number, depth: number, bevel = 0.07) =>
   extrude(new THREE.Shape().absarc(0, 0, r, 0, Math.PI * 2, false), depth, bevel, 72);
 
-/** A coin facing +z, its middle at the origin, with a raised rim. `inner` is how far out its face goes. */
-export function coin(r: number, depth: number, rim = 0.2, picture?: THREE.Texture, inner = r - rim) {
-  const metal = solid({ color: '#222228', metal: 0.8, rough: 0.32 });
-  const parts: THREE.Mesh[] = [mesh(disc(r, depth), metal), mesh(extrude(ring(r - 0.09, r - rim), 0.12, 0.03, 72), metal)];
-  parts[1].position.z = depth - 0.01;
-  if (picture) {
-    const face = new THREE.Mesh(
-      new THREE.CircleGeometry(inner, 72),
-      new THREE.MeshStandardMaterial({ map: picture, roughness: 0.6, metalness: 0 })
-    );
-    face.position.z = depth + 0.02;
-    parts.push(face);
-    if (inner < r - rim) {
-      const lip = mesh(extrude(ring(inner + 0.14, inner - 0.02), 0.1, 0.03, 72), metal);
-      lip.position.z = depth - 0.01;
-      parts.push(lip);
-    }
-  }
+/** The avatar on a thin round of metal facing +z, its middle at the origin. */
+export function portrait(r: number, picture: THREE.Texture, depth = 0.3) {
+  const back = mesh(disc(r, depth, 0.06), solid({ color: '#222228', metal: 0.8, rough: 0.32 }));
+  const face = new THREE.Mesh(
+    new THREE.CircleGeometry(r - 0.07, 96),
+    new THREE.MeshStandardMaterial({ map: picture, roughness: 0.6, metalness: 0 })
+  );
+  face.position.z = depth + 0.01;
   const group = new THREE.Group();
-  group.add(...parts);
-  return { group, parts };
+  group.add(back, face);
+  return { group, parts: [back, face] as THREE.Mesh[] };
 }
 
-export type Bar = { x: number; y?: number; z: number; h: number; level: number; turn?: number; out?: boolean };
+/** Solid lettering standing on y = 0, its middle at x = 0. */
+export function words(text: string, size: number, depth = size * 0.32, material: THREE.Material = ink()) {
+  const { geometry, width } = lettering(text, size, depth);
+  geometry.translate(-width / 2, 0, -depth / 2);
+  return { word: mesh(geometry, material), width };
+}
+
+/** A line of text with nothing behind it: upright, or lying on the ground. */
+export function line(text: string, size: number, { lying = false, color = COLORS.soft, align = 'center' as 'left' | 'center' | 'right' } = {}) {
+  const m = label(text, { size, color, align });
+  if (lying) m.rotation.x = -Math.PI / 2;
+  m.position.y = lying ? 0.03 : size * 0.6;
+  return m;
+}
+
+/** A round wire along a curve. */
+export const wire = (curve: THREE.Curve<THREE.Vector3>, r: number, material: THREE.Material, pieces = 96) =>
+  mesh(new THREE.TubeGeometry(curve, pieces, r, 12), material);
+export const rod = (from: THREE.Vector3, to: THREE.Vector3, r: number, material: THREE.Material) => wire(new THREE.LineCurve3(from, to), r, material, 1);
+/** A ring lying flat, or the piece of one from `from` on, `arc` long. */
+export const hoop = (r: number, thick: number, material: THREE.Material, from = 0, arc = Math.PI * 2) => {
+  const m = mesh(new THREE.TorusGeometry(r, thick, 14, Math.ceil(arc * 32), arc).rotateZ(from), material);
+  m.rotation.x = Math.PI / 2;
+  return m;
+};
+
+export type Bar = { x: number; y?: number; z: number; h: number; level: number; turn?: number; out?: boolean; along?: THREE.Vector3 };
 
 /** Many bars in one mesh. They cast shadows on the ground but not on each other, which would cut them into black pieces. */
 export function bars(list: Bar[], w: number, d: number) {
@@ -77,8 +72,9 @@ export function bars(list: Bar[], w: number, d: number) {
   const at = new THREE.Vector3();
   const size = new THREE.Vector3();
   list.forEach((b, i) => {
-    // `out`: it comes out of a wall towards +z instead of up from the ground.
-    q.setFromEuler(e.set(b.out ? Math.PI / 2 : 0, 0, 0));
+    // `out`: it comes out of a wall towards +z instead of up from the ground. `along`: any way at all.
+    if (b.along) q.setFromRotationMatrix(m.makeBasis(SIDE.crossVectors(UP, b.along).lengthSq() < 1e-6 ? SIDE.set(0, 0, 1) : SIDE.normalize(), b.along, OVER.crossVectors(SIDE, b.along)));
+    else q.setFromEuler(e.set(b.out ? Math.PI / 2 : 0, 0, 0));
     if (b.turn) q.premultiply(TURN.setFromAxisAngle(UP, b.turn));
     all.setMatrixAt(i, m.compose(at.set(b.x, b.y ?? 0, b.z), q, size.set(1, Math.max(0.05, b.h), 1)));
     all.setColorAt(i, LEVELS[b.level]);
@@ -87,3 +83,5 @@ export function bars(list: Bar[], w: number, d: number) {
 }
 const UP = new THREE.Vector3(0, 1, 0);
 const TURN = new THREE.Quaternion();
+const SIDE = new THREE.Vector3();
+const OVER = new THREE.Vector3();
