@@ -31,6 +31,8 @@ export class Overlay {
   /** Where each section's dot sits in the list, in the order of the sections; none on phones. */
   dots: Dot[] = [];
   active = 0;
+  /** The section picked from the list. It stays the current one until the visitor scrolls on themselves. */
+  picked = -1;
   onActive: (index: number) => void = () => {};
 
   private g: CanvasRenderingContext2D;
@@ -165,12 +167,13 @@ export class Overlay {
     // Short last sections never climb to where the others light up, so near the end the mark goes down to them.
     // Likewise a short first one is where the page starts, whatever else is already in view.
     const start = scan.sections[0]?.y ?? 0;
-    const here = start + (scroll - ahead + path.current - start) * ramp(track.done, 0, 0.12);
+    const here = start + (scroll - ahead + path.current - start) * ramp(track.done, 0, 0.07);
     const mark = here + Math.max(0, scan.height - here) * ramp(track.done, 0.8, 1);
     let active = 0;
     scan.sections.forEach((section, i) => {
       if (section.y <= mark) active = i;
     });
+    if (scan.sections[this.picked]) active = this.picked;
     if (active !== this.active) {
       this.active = active;
       this.onActive(active);
@@ -181,17 +184,18 @@ export class Overlay {
       this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
     });
     const edge = -(scan.width / 2 + scan.gutter);
-    const wires = scan.sections.flatMap(({ target }, i) => {
+    const wires = scan.sections.flatMap(({ targets }, i) => targets.map((target) => ({ target, i }))).flatMap(({ target, i }) => {
       const dot = dots[i];
-      if (!target || !dot) return [];
+      const lit = this.strength[i];
+      if (!dot || lit < 0.01) return [];
       const s = target.y - scroll;
       if (s < path.top || s > path.bottom) return [];
       const p = path.project(target.x, s, target.h);
-      // It comes to the sheet's edge level with the heading and runs in along that line, which is empty.
-      const rim = path.project(edge, s, target.h);
-      const alpha = seen * ramp(p.y, -10, 50) * (1 - ramp(p.y, view.height * 0.8, view.height * 0.95)) * ramp(rim.x - dot.x, 16, 60);
+      // To something further in it first comes to the sheet's edge, then runs along the line, which is empty.
+      const rim = target.x - edge > 170 ? path.project(edge, s, target.h) : p;
+      const alpha = lit * seen * ramp(p.y, -10, 50) * (1 - ramp(p.y, view.height * 0.8, view.height * 0.95)) * ramp(rim.x - dot.x, 16, 60);
       if (alpha <= 0.01) return [];
-      return [{ dot, rim, p, alpha, lit: this.strength[i] }];
+      return [{ dot, rim, p, alpha, lit }];
     });
     for (const { dot, rim, alpha, lit } of wires) {
       if (alpha < 0.05) continue;
@@ -221,15 +225,19 @@ export class Overlay {
       g.lineWidth = 1;
       for (const { dot, rim, p, alpha, lit } of wires) {
         const { a, b } = bend(dot, rim);
-        g.strokeStyle = `rgba(${ink},${(0.16 + 0.59 * lit) * alpha})`;
+        g.strokeStyle = `rgba(${ink},${0.55 * alpha})`;
+        // It draws itself out from the list as its section arrives.
+        const length = Math.hypot(p.x - dot.x, p.y - dot.y) * 1.3;
+        g.setLineDash(lit > 0.985 ? [] : [length * lit, length * 2]);
         g.beginPath();
         g.moveTo(dot.x, dot.y);
         g.bezierCurveTo(a.x, a.y, b.x, b.y, rim.x, rim.y);
         g.lineTo(p.x, p.y);
         g.stroke();
-        g.fillStyle = `rgba(${ink},${(0.35 + 0.65 * lit) * alpha})`;
+        g.setLineDash([]);
+        g.fillStyle = `rgba(${ink},${alpha})`;
         g.beginPath();
-        g.arc(p.x, p.y, 1.8 + 0.7 * lit, 0, 6.2832);
+        g.arc(p.x, p.y, 2.2 * lit, 0, 6.2832);
         g.fill();
       }
       g.restore();

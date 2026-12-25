@@ -58,7 +58,8 @@ export type Solid = Box & {
 /** Words and see-through pictures: they stand up as their own outline rather than as a box. */
 export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
 export type Link = Box & { element: HTMLElement; field: boolean };
-export type Section = Box & { name: string; /** Where its line from the list ends: the left of its heading. */ target: { x: number; y: number; h: number } | null };
+export type Target = { x: number; y: number; h: number };
+export type Section = Box & { name: string; /** Where its lines from the list end: one for each of its items. */ targets: Target[] };
 export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
 export type Rgb = [number, number, number];
 
@@ -1208,29 +1209,97 @@ class Reader {
     const tops = new Map(this.cuts.map((cut) => [cut.op, cut.lift]));
     const within = (op: Op, box: Box) => op.x + op.w > box.x - 2 && op.x < box.x + box.w + 2 && op.y + op.h / 2 > box.y && op.y + op.h / 2 < box.y + box.h;
     const first = (from: Op[]) => from.reduce<Op | null>((best, op) => (!best || op.y + op.h / 2 < best.y || (op.x < best.x && op.y < best.y + best.h / 2) ? op : best), null);
-    /** One line for each section, to its own heading and nothing else. */
-    const target = (at: Element | undefined, top: number, end: number) => {
+    // What a line can end at: a word, a raised piece, or a small mark such as a bullet or a logo.
+    const marks = [
+      ...words.map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: tops.get(op) ?? 0, solid: false })),
+      ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && op.w > 3 && op.h > 3 && op.w < 48 && op.h < 48).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
+      ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true }))
+    ];
+    type Mark = (typeof marks)[number];
+    /** The left of a mark, or of whatever stands before it on its line, so the line runs over nothing. */
+    const reach = (mark: Mark): Target => {
+      const y = mark.y + Math.min(mark.h / 2, 150);
+      let stop = mark;
+      for (const m of marks) if (m.x < stop.x - 1 && m.y + 2 < y && m.y + m.h - 2 > y) stop = m;
+      return { x: stop.x - (stop.solid ? 0 : 10) - width / 2, y, h: stop.top / (stop.solid ? 1 : 2) };
+    };
+    const leftmost = (from: Mark[]) => from.reduce<Mark | null>((best, m) => (!best || m.x < best.x ? m : best), null);
+    const inBox = (m: Box, box: Box) => m.x + m.w / 2 > box.x - 4 && m.x + m.w / 2 < box.x + box.w + 4 && m.y + m.h / 2 > box.y && m.y + m.h / 2 < box.y + box.h;
+    /** An item is pointed at by the raised piece at its left, or else where its first line starts. */
+    const item = (box: Box): Target | null => {
+      const inside = marks.filter((m) => inBox(m, box));
+      const first = inside.reduce<Mark | null>((best, m) => (!best || m.y + m.h / 2 < best.y ? m : best), null);
+      if (!first) return null;
+      const row = leftmost(inside.filter((m) => m.y < first.y + first.h && m.y + m.h > first.y))!;
+      const piece = leftmost(inside.filter((m) => m.solid));
+      return reach(piece && piece.x < row.x - 6 ? piece : row);
+    };
+    const boxOf = (element: Element) => this.boxOf(element.getBoundingClientRect());
+    /** The lists of a stretch of the page: children of one kind, one under the other. In a grid, the first of each row. */
+    const lists = (within: Element, top: number, end: number): Box[][] => {
+      const kinds = new Map<string, Box[]>();
+      for (const child of within.children) {
+        if (child.matches('nav,footer,dialog,aside,p,br,script,style,svg') || !child.getClientRects().length) continue;
+        const box = boxOf(child);
+        if (box.h < 12 || box.w < 60 || box.y < top || box.y + box.h > end + 30 || !marks.some((m) => inBox(m, box))) continue;
+        const kind = `${child.tagName} ${within.matches('ul,ol,dl') ? '' : child.getAttribute('class') ?? ''}`;
+        kinds.set(kind, [...(kinds.get(kind) ?? []), box]);
+      }
+      const found: Box[][] = [];
+      for (const boxes of kinds.values()) {
+        const rows: Box[] = [];
+        for (const box of boxes.sort((a, b) => a.y - b.y || a.x - b.x)) {
+          const row = rows[rows.length - 1];
+          if (row && box.y < row.y + row.h - 4) {
+            if (box.x < row.x) rows[rows.length - 1] = box;
+          } else rows.push(box);
+        }
+        // Items of a list start at one edge; labels strewn over a chart don't.
+        if (rows.length > 1 && Math.max(...rows.map((r) => r.x)) - Math.min(...rows.map((r) => r.x)) < 40) found.push(rows);
+      }
+      if (found.length) return found;
+      return [...within.children].flatMap((child) => {
+        if (child.matches('nav,footer,dialog,aside,svg')) return [];
+        // One that leaves no trace in the layout has no box of its own, only children.
+        if (!child.getClientRects().length) return realm.win.getComputedStyle(child).display === 'contents' ? lists(child, top, end) : [];
+        const box = boxOf(child);
+        return box.y + box.h < top || box.y > end ? [] : lists(child, top, end);
+      });
+    };
+    const targets = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
       const own = at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
       const inside = heads.filter((h) => topOf(h) > top - 30 && topOf(h) < end).sort((a, b) => topOf(a) - topOf(b));
       const tries = own ? [own] : [inside.find((h) => h.matches('h1')), ...inside].filter((h) => h !== undefined);
       let word: Op | null = null;
-      for (const h of tries) if ((word ??= first(words.filter((op) => within(op, this.boxOf(h.getBoundingClientRect())))))) break;
-      word ??= first(words.filter((op) => op.y >= top && op.y < end));
-      if (!word) return null;
-      const middle = word.y + word.h / 2;
-      // Where something stands before the heading, a portrait say, the line ends at that instead of running over it.
-      let stop = { x: word.x, y: middle, h: tops.get(word) ?? 0 };
-      for (const op of words) if (op.x < stop.x - 1 && op.y + 3 < middle && op.y + op.h - 3 > middle) stop = { x: op.x, y: middle, h: tops.get(op) ?? 0 };
-      for (const s of this.solids) {
-        if (s.on || s.x >= stop.x - 1 || s.y > middle || s.y + s.h < middle) continue;
-        stop = { x: s.x, y: s.x + s.w > word.x ? middle : s.y + s.h / 2, h: s.top };
+      let head: Element | null = null;
+      for (const h of tries) {
+        word = first(words.filter((op) => within(op, boxOf(h))));
+        if (word) {
+          head = h;
+          break;
+        }
       }
-      return { x: stop.x - 10 - width / 2, y: stop.y, h: stop.h / 2 };
+      // The opening of a page is about the name it starts with.
+      if (opening && word && head?.matches('h1')) return [reach({ ...word, top: tops.get(word) ?? 0, solid: false })];
+      const from = word ? word.y + word.h : top;
+      const all = lists(scope, from - 2, end);
+      const body = Math.max(1, Math.max(...marks.filter((m) => m.y >= from - 2 && m.y + m.h <= end).map((m) => m.y + m.h), from) - from);
+      const span = (rows: Box[]) => rows[rows.length - 1].y + rows[rows.length - 1].h - rows[0].y;
+      // Something further in than the rest, such as the labels on a chart, isn't what the section lists.
+      const left = Math.min(...marks.filter((m) => m.y >= from - 2 && m.y + m.h <= end).map((m) => m.x));
+      const main = all.filter((rows) => span(rows) > body * 0.2).flat().flatMap((box) => item(box) ?? []).filter((t) => t.x + width / 2 < left + width * 0.2);
+      if (!main.length) {
+        // A section that is one picture or chart.
+        const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
+        if (picture) return [{ x: picture.x - 4 - width / 2, y: picture.y + picture.h / 2, h: 0 }];
+      }
+      const items = main.length ? main : [item({ x: 0, y: from - 2, w: width, h: end - from })].filter((t) => t !== null);
+      return items.sort((a, b) => a.y - b.y).filter((t, i, every) => i === 0 || t.y - every[i - 1].y > 8);
     };
     return found.map(({ name, y, at }, i) => {
       const top = i === 0 ? from : Math.max(from, y);
       const end = found[i + 1]?.y ?? height;
-      return { name, x: 0, y: top, w: width, h: end - top, target: target(at, top, end) };
+      return { name, x: 0, y: top, w: width, h: end - top, targets: targets(at, top, end, this.source.first && i === 0) };
     });
   }
 

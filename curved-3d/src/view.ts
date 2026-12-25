@@ -162,6 +162,7 @@ export class View {
   }
 
   goTo(index: number) {
+    this.overlay.picked = index;
     const top = index === 0 ? 0 : this.stage.scrollFor(index);
     this.track.scrollTo({ top, behavior: this.reduced ? 'instant' : 'smooth' });
   }
@@ -205,6 +206,16 @@ export class View {
       const top = Math.min(track.scrollTop, scroller.most);
       if (Math.abs(scroller.top - top) > 2) track.scrollTo({ top: scroller.top, behavior: 'instant' });
     }, { signal, passive: true });
+
+    const free = () => {
+      overlay.picked = -1;
+    };
+    for (const type of ['wheel', 'touchmove'] as const) root.addEventListener(type, free, { signal, passive: true });
+    // Dragging the scroll bar, or moving on with the keyboard.
+    track.addEventListener('pointerdown', free, { signal });
+    window.addEventListener('keydown', (event) => {
+      if (/^(Arrow|Page|Home|End)/.test(event.key) || (event.key === ' ' && !(this.root.getRootNode() as ShadowRoot).activeElement?.matches('button'))) free();
+    }, { signal, capture: true });
 
     const pointOf = (event: MouseEvent) => ({ x: event.clientX, y: event.clientY });
     const onControls = (event: Event) => (event.composedPath()[0] as Element).closest?.('button') != null;
