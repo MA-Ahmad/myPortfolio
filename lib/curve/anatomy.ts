@@ -2,11 +2,11 @@ import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from 'three';
 import type { Lines } from './build';
 import type { Scan } from './scan';
 import { GITHUB_MARK } from './github-mark';
-import { type Label, Pen, floor, layers, mark, seeds } from './scenery';
+import { type Label, Pen, blossom, drum, floor, layers, mark, pixels, seeds, tower } from './scenery';
 
 /**
- * The other set of things beside the sheet (`?shapes=anatomy`): four plain solid objects, and three of
- * the hairline sculptures from `scenery.ts` between them. Solid parts in near-black, thin lit edges and
+ * The other set of things beside the sheet (`?shapes=anatomy`): three plain solid objects, and the
+ * line drawings and sculptures from `scenery.ts` that were kept, between them. Solid parts in near-black, thin lit edges and
  * one bright part. Built as real geometry, since they are seen from every side of the bend. Measures
  * are page pixels; x across, y towards the viewer, h off the floor.
  */
@@ -341,21 +341,9 @@ function ball(b: Bench) {
   b.still();
 }
 
-/** Pixel progress: a row of bars, 64% of them up. */
-function progress(b: Bench) {
-  b.plate(196, 74);
-  const count = 14;
-  for (let i = 0; i < count; i++) {
-    const x = (i - (count - 1) / 2) * 12.4;
-    const up = i < 9;
-    b.slab(x, 0, 9, 46, TOP, up ? TOP + 12 + i * 4 : TOP + 3, i === 8 ? 'lit' : up ? 'hi' : 'lo', 2, up ? 1 : 0);
-  }
-  b.label('64%', [(8 - (count - 1) / 2) * 12.4, 0, TOP + 72]);
-}
-
 type Spot = { x: number; y: number; side: -1 | 1; delay: number };
 
-/** Stands each of them at its section: few enough that each has room, no two alike. */
+/** Stands each of them at its section, with room round it. */
 export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize: boolean): Label[] {
   const edge = scan.width / 2 + scan.gutter;
   const out = edge + (phoneSize ? 74 : 190);
@@ -380,8 +368,18 @@ export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize
   at('github', 0.95, 1, solid(github, 0.22));
   at('product', 0.5, -1, drawn(mark));
   at('blocks', 0.27, -1, solid(ball), 34);
-  at('blocks', 0.69, 1, solid(progress), 14);
-  at('stack', 0.42, -1, drawn(layers));
-  at('education', 0.82, 1, drawn(seeds));
-  return bench.labels;
+  at('blocks', 0.76, 1, drawn(pixels), 14);
+  at('blocks', 0.83, -1, drawn(blossom));
+  at('stack', 0.64, -1, drawn(layers));
+  at('stack', 0.24, 1, drawn((p) => {
+    drum(p, -30, 0);
+    drum(p, 44, -26);
+  }));
+  scan.jobs.forEach((job, i) => {
+    // One either side in turn, so no two stand in each other's way.
+    const side = i % 2 ? -1 : 1;
+    drawn((p) => tower(p, Number(job.years), i + side))({ x: side * (out + (i || phoneSize ? 0 : 56)), y: job.y - (i ? 0 : 60), side, delay: 0.15 });
+  });
+  at('education', 1, 1, drawn(seeds));
+  return [...bench.labels, ...pen.labels];
 }

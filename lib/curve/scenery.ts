@@ -223,7 +223,7 @@ function football(pen: Pen) {
   pen.circle(0, 0, 0, 40, 28, 0.25);
 }
 
-function blossom(pen: Pen) {
+export function blossom(pen: Pen) {
   const at = (r: number, n: number, size: number) => {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.28318 + 0.3;
@@ -274,7 +274,7 @@ function flame(pen: Pen) {
 }
 
 /** A bar of pixels, two thirds of the way along. */
-function pixels(pen: Pen) {
+export function pixels(pen: Pen) {
   for (let i = 0; i < 12; i++) {
     for (let row = 0; row < 3; row++) {
       const x = -82 + i * 15;
@@ -303,7 +303,7 @@ export function layers(pen: Pen) {
   }
 }
 
-function drum(pen: Pen, x: number, y: number) {
+export function drum(pen: Pen, x: number, y: number) {
   for (let i = 0; i < 4; i++) pen.circle(x, y, i * 24, 30, 32, i === 3 ? 0.75 : 0.45);
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * 6.28318;
@@ -311,7 +311,7 @@ function drum(pen: Pen, x: number, y: number) {
   }
 }
 
-function tower(pen: Pen, years: number, seed: number) {
+export function tower(pen: Pen, years: number, seed: number) {
   const tall = 34 + years * 36;
   const w = 62;
   const d = 48;

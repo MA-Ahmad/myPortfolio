@@ -49,7 +49,7 @@ export const COMMON = /* glsl */ `
   }
 `;
 
-/** Things beside the sheet, which turn or ride, and lie down where there is no room for them (`things.ts`). */
+/** Things beside the sheet, which turn or ride, and fade out where there is no room for them (`things.ts`). */
 const BESIDE = /* glsl */ `
   uniform float uTime;
   uniform float uThings[${THINGS}];
@@ -209,7 +209,7 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
   out float vFloor;
   void main() {
     float there = thereOf(seed.z);
-    float up = (seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y)) * mix(0.35, 1.0, there);
+    float up = (seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y));
     float over = hovered(seed.z);
     float h = (position.z + ride(spin)) * up + min(position.z, 1.0) * over * HOVER + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
@@ -222,7 +222,7 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
     }
     gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uSkew.x * (p.x - uSkew.y) * uOpen - uScroll, h), 1.0);
     vFloor = step(seed.x, -9000.0);
-    vAlpha *= smoothstep(0.0, 0.7, there);
+    vAlpha *= there;
     gl_Position.z -= 0.00004 * gl_Position.w;
   }
 `;
@@ -313,7 +313,7 @@ export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
   out float vShown;
   void main() {
     float there = thereOf(seed.z);
-    float up = rise(seed.x, seed.y) * mix(0.35, 1.0, there);
+    float up = rise(seed.x, seed.y);
     vec2 p = position.xy;
     vec3 n = normal;
     if (spin.w != 0.0 && spin.w < 500000.0) {
@@ -329,7 +329,7 @@ export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
     vNormal = mat3(modelViewMatrix) * vec3(n.x, -cos(lean) * n.y + sin(lean) * n.z, sin(lean) * n.y + cos(lean) * n.z);
     vToward = -seen.xyz;
     vLook = look;
-    vShown = smoothstep(0.0, 0.35, up) * smoothstep(0.0, 0.7, there);
+    vShown = smoothstep(0.0, 0.35, up) * there;
     gl_Position = projectionMatrix * seen;
   }
 `;

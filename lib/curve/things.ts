@@ -2,8 +2,8 @@ import type { Path, View } from './path';
 
 /**
  * When the things beside the sheet are there and when they are not. Each one is a box on the floor;
- * while its place on the screen is taken (by the section list, or the button above it) it lies flat
- * and unlit, and it stands up as a whole once it has room.
+ * while its place on the screen is taken (by the section list, or the button above it) it is gone,
+ * and it comes back slowly, as a whole, the further it gets from there.
  */
 
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -16,11 +16,15 @@ export const THINGS = 32;
 /** What a vertex carries in `seed.z` for the thing it belongs to; anything above this belongs to none. */
 export const thingId = (index: number) => -10 - index;
 
-/** The room it needs before it starts to come up, and by which it is up in full, in screen pixels. */
-const CLEAR = 10;
-const FULL = 46;
+/** The room it needs before it starts to show, in screen pixels. */
+const CLEAR = 8;
+/** How much further it goes until it shows in full: from the list, as a share of the screen's height, and from the small button. */
+const SLOWLY = 0.15;
+const QUICKLY = 34;
+/** Over this much of the screen's height it goes out again at the top. */
+const LEAVING = 0.17;
 /** It takes this long to follow, so a jump down the page doesn't make it blink. */
-const FOLLOW_MS = 110;
+const FOLLOW_MS = 220;
 
 /** Finds the box round everything drawn for each thing, wherever its turning and riding take it. */
 export function measure(...lists: Vertices[]): Bounds[] {
@@ -97,16 +101,20 @@ export class Things {
         }
       }
     }
-    const room = Math.min(...this.taken.map((rect) => gap(box, rect)), Infinity);
     // Nor does it stand half off the side of the screen.
     const side = Math.min(box.x0, view.width - box.x1);
-    const free = smooth(CLEAR, FULL, room) * (view.width >= 1024 ? smooth(-30, 4, side) : smooth(-2, 10, side));
+    let free = smooth(0, view.height * LEAVING, box.y1);
+    for (const rect of this.taken) {
+      const far = rect.y1 - rect.y0 > 100 ? view.height * SLOWLY : QUICKLY;
+      free = Math.min(free, smooth(CLEAR, CLEAR + far, gap(box, rect)));
+    }
+    free *= view.width >= 1024 ? smooth(-30, 4, side) : smooth(-2, 10, side);
     return { box, free };
   }
 
   /**
    * Follows each along the bent sheet for where it is free. Passing the corner of the button it could
-   * come up, lie down and come up again; it gets the longest of those stretches only.
+   * show, go and show again; it gets the longest of those stretches only.
    */
   private plan(path: Path, view: View, open: number) {
     const { yaw, pitch } = path;
