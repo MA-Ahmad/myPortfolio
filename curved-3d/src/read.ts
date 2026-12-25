@@ -1,4 +1,6 @@
+import { keep } from './kept';
 import { MOVERS, type Mover, slideOf, sliding } from './movers';
+import { written } from './written';
 import { isPatch, prune } from './patches';
 import { type Kind, Pieces } from './pieces';
 import type { Pictures } from './paint';
@@ -210,6 +212,8 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
     links.push(...part.links);
     for (const item of [...part.solids, ...part.cuts, ...part.notes]) if (item.link >= 0) item.link += by;
   }
+  const drawn = { ops: all('ops'), solids: all('solids'), cuts: all('cuts') };
+  keep(drawn);
   let sections = all('sections');
   while (sections.length > 16) sections = sections.filter((_, i) => i % 3 !== 2);
   return {
@@ -220,9 +224,7 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
     parts: parts.map(({ from, to, background, doc, shift }) => ({ from, to, background, doc, shift })),
     background: parts[0].background,
     ground: parts[0].ground,
-    ops: all('ops'),
-    solids: all('solids'),
-    cuts: all('cuts'),
+    ...drawn,
     links,
     sections,
     notes: all('notes'),
@@ -459,6 +461,7 @@ class Reader {
       link: -1, solid: null, title: 0, behind: this.background, deco: null, ink: null
     };
     this.walk(this.scope, state);
+    if (this.scroller.inner && this.scope === this.scroller.root && this.source.first) this.around(state);
     this.raw = this.page.flat([]);
     this.reach = this.across();
     // A wrapper that fills the page is its ground, whatever colour lies under it.
@@ -468,6 +471,18 @@ class Reader {
       this.background = over(op.paint, this.background);
     }
     return this.raw.length > 0;
+  }
+
+  /** On a page that scrolls in a box of its own, the bars at the top of the window lie outside that box. */
+  private around(state: State) {
+    const y = this.offset.y;
+    this.offset.y = 0;
+    for (let at: Element = this.scope; at.parentElement && at !== realm.doc.body; at = at.parentElement)
+      for (const beside of at.parentElement.children) {
+        const box = beside.getBoundingClientRect();
+        if (beside !== at && box.top < 60 && box.height > 8 && box.height < 180 && box.width > 200) this.walk(beside, state);
+      }
+    this.offset.y = y;
   }
 
   private banner: Op[] = [];
@@ -499,8 +514,10 @@ class Reader {
     const [first, end] = [this.reach.from + this.anchor() - this.left, this.reach.to + this.anchor() - this.left];
     const small = this.raw.filter((op) => scroller.width >= 768 && op.kind !== 'fill' && op.w < 220 && op.h < 220 && (op.x + op.w <= first + 1 || op.x >= end - 1));
     const aside = new Set(small.filter((op) => op.x < -2 || op.x + op.w > width + 2));
-    // And with it the rest of the same note.
+    // And with it the rest of the same note, unless most of that is on the sheet.
+    const cut = [...aside];
     for (const op of aside) for (const other of small) if (Math.max(op.x - other.x - other.w, other.x - op.x - op.w) < 30 && Math.max(op.y - other.y - other.h, other.y - op.y - op.h) < 24) aside.add(other);
+    if (aside.size > cut.length * 2) for (const op of [...aside]) if (!cut.includes(op)) aside.delete(op);
     const ops = this.raw.filter((op) => op.x < width && op.x + op.w > 0 && op.y < to && op.y + op.h > from && !aside.has(op));
     this.cuts = this.cuts.filter((cut) => !aside.has(cut.op));
     // Nothing on one page runs over onto the next.
@@ -548,6 +565,7 @@ class Reader {
    */
   private across() {
     const view = this.scroller.width;
+    if (this.scroller.most < 4 && this.onScreen) return { from: 0, to: view };
     const spans: { from: number; to: number; y: number; much: number; text: boolean }[] = [];
     for (const op of this.raw) {
       if (op.alpha < 0.25 || op.w > view * 0.9 || op.y + op.h <= 0) continue;
@@ -555,7 +573,7 @@ class Reader {
       let [from, to] = [op.x, op.x + op.w];
       for (const c of op.clips) [from, to] = [Math.max(from, c.x), Math.min(to, c.x + c.w)];
       if (to - from < 2) continue;
-      const much = op.kind === 'ring' ? 0 : Math.min(op.h, 400) * (to - from);
+      const much = op.kind === 'ring' || op.clips.some((c) => this.frames.has(c)) ? 0 : Math.min(op.h, 400) * (to - from);
       spans.push({ from, to, y: op.y, much, text: op.kind === 'text' });
     }
     if (!spans.length) return { from: 0, to: view };
@@ -590,9 +608,26 @@ class Reader {
       if (span.from < from && span.from > low - near(span.y)) from = span.from;
       if (span.to > to && span.to < high + near(span.y)) to = span.to;
     }
+    // A panel beside the rest, such as a menu down the side on a surface of its own, belongs to the page however little it says.
+    for (const op of this.raw) {
+      if (op.kind !== 'fill' || op.alpha < 0.5 || op.w < 160 || op.h < 160 || op.w > view * 0.5 || (op.x >= from && op.x + op.w <= to) || op.paint.includes('gradient(')) continue;
+      if (over(op.paint, this.background) === over(this.background, this.background)) continue;
+      const says = spans.filter((span) => span.text && span.from >= op.x && span.to <= op.x + op.w && span.y >= op.y && span.y <= op.y + op.h).length;
+      if (says > 3) [from, to] = [Math.min(from, op.x), Math.max(to, op.x + op.w)];
+    }
     const left = this.anchor();
     return { from: Math.max(0, from) - left, to: Math.min(view, to) - left };
   }
+
+  /** Whether the page is a single screen under one picture, like a desktop: all that is fixed to the window is part of it. */
+  private get onScreen(): boolean {
+    return (this.desk ??= [...this.scope.querySelectorAll('*')].slice(0, 60).some((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      if (width < this.scroller.width * 0.97 || height < this.scroller.view * 0.9) return false;
+      return element.matches('img,video') || /url\(/.test(realm.win.getComputedStyle(element).backgroundImage);
+    }));
+  }
+  private desk?: boolean;
 
   /** Where its part of the page starts, when only a part is taken. */
   anchor() {
@@ -718,7 +753,7 @@ class Reader {
     const placed = position !== 'static';
     const floating = position === 'absolute' || position === 'fixed';
 
-    if (position === 'fixed') {
+    if (position === 'fixed' && !(this.source.first && this.source.last && this.scroller.most < 4 && this.onScreen)) {
       // A bar fixed to the top belongs at the top of the page; anything else floats over it, and stays off.
       if (rect.top > 8 || rect.height > 180 || rect.width < 200 || style.visibility === 'hidden') return;
       if (!this.source.first) return;
@@ -803,7 +838,8 @@ class Reader {
       this.paintBox(into, style, size, radii, state, element);
     }
 
-    const clip = this.clipOf(style, size, radii, state.turn);
+    // What the page scrolls in is the window it is seen through, not a cut in the page.
+    const clip = element === this.scroller.root ? null : this.clipOf(style, size, radii, state.turn);
     if (clip) state.clips = [...state.clips, clip];
     if (placed || turn) state.held = state.clips;
 
@@ -847,6 +883,41 @@ class Reader {
       return box.width >= own.width * 0.9 && box.height >= own.height * 0.9;
     });
   }
+
+  /** What a frame of the site's own shows is part of the page. */
+  private framed(frame: HTMLIFrameElement, box: Box, r: Radii, state: State) {
+    let doc: Document | null = null;
+    try {
+      doc = frame.contentDocument;
+    } catch {}
+    if (!doc?.defaultView || !doc.body?.childElementCount || this.framing || box.w < 40 || box.h < 40) return false;
+    const [outer, was, count] = [realm.doc, this.slid, state.layer.flow.length];
+    const at = frame.getBoundingClientRect();
+    const [left, top] = [at.left + frame.clientLeft, at.top + frame.clientTop];
+    this.framing = true;
+    enter(doc);
+    this.slid = { x: was.x - left, y: was.y - top };
+    try {
+      const style = realm.win.getComputedStyle(doc.body);
+      const edge: Clip = { ...box, r, turn: null };
+      this.frames.add(edge);
+      const clips = [...state.clips, edge];
+      const within = { ...state, clips, held: clips, title: 0 };
+      for (const paint of [realm.win.getComputedStyle(doc.documentElement).backgroundColor, style.backgroundColor]) {
+        if (isClear(paint)) continue;
+        state.layer.flow.push({ ...this.common(box, state), kind: 'fill', paint, r });
+        within.behind = over(paint, within.behind);
+      }
+      this.inside(doc.body, style, within);
+    } finally {
+      this.slid = was;
+      this.framing = false;
+      enter(outer);
+    }
+    return state.layer.flow.length > count || state.layer.over.length > 0;
+  }
+  private framing = false;
+  private frames = new Set<Clip>();
 
   private inside(element: Element, style: CSSStyleDeclaration, state: State) {
     if (element.tagName === 'IFRAME') return;
@@ -935,6 +1006,9 @@ class Reader {
     // A pattern or a tint laid behind the page is no piece of it.
     if (!this.pieces.asked(element) && !element.childElementCount && !element.textContent?.trim() && !element.matches(PRESS) && !/^(IMG|VIDEO|CANVAS)$/.test(element.tagName) && (state.layer.z < 0 || /absolute|fixed/.test(style.position))) return;
     const [kind, lift] = found;
+    // Bare squares side by side are a pattern, not things.
+    const bare = (one: Element) => !one.childElementCount && !one.textContent?.trim() && !one.matches(PRESS);
+    if (kind === 'tile' && !this.pieces.asked(element) && bare(element) && [...(element.parentElement?.children ?? [])].filter(bare).length > 5) return;
     if (kind === 'image' && this.seeThrough(element, surface.filled)) return;
     // One as tall as the card it is on is the card's own face.
     if (kind === 'image' && state.solid && Math.abs(state.solid.y - box.y) < 3 && Math.abs(state.solid.h - box.h) < 5) return;
@@ -1084,7 +1158,8 @@ class Reader {
       const image = images[i];
       if (image === 'none') continue;
       const fit = { size: pick(style.backgroundSize, i), position: pick(style.backgroundPosition, i), repeat: pick(style.backgroundRepeat, i) };
-      let at = common;
+      const mix = pick(style.backgroundBlendMode, i);
+      const at = mix === 'normal' ? common : { ...common, blend: mix };
       // Pinned to the window: as good as covering it once, since the sheet has no window.
       if (pick(style.backgroundAttachment, i) === 'fixed' && fit.size === 'auto') fit.size = 'cover';
       const src = urlOf(image);
@@ -1150,6 +1225,7 @@ class Reader {
       return true;
     }
     if (is(element, 'IFRAME')) {
+      if (this.framed(element, inner(), r, state)) return true;
       into.push({ ...this.common(inner(), state), kind: 'fill', paint: 'rgba(127, 127, 127, 0.18)', r });
       this.remarks.push(`iframe ${element.src.slice(0, 80)}`);
       return true;
@@ -1532,14 +1608,16 @@ class Reader {
       }
     }
     found.sort((a, b) => a.y - b.y);
-    const words = [...this.raw, ...this.cuts.map((cut) => cut.op)].filter((op) => op.kind === 'text' && op.alpha > 0.2);
+    // Not one that is cut off where it is, such as what a list has scrolled away.
+    const uncut = (op: Op) => op.clips.every((c) => op.y + op.h / 2 > c.y && op.y + op.h / 2 < c.y + c.h && op.x + op.w > c.x && op.x < c.x + c.w);
+    const words = [...this.raw, ...this.cuts.map((cut) => cut.op)].filter((op) => op.kind === 'text' && op.alpha > 0.2 && uncut(op));
     const tops = new Map(this.cuts.map((cut) => [cut.op, cut.lift]));
     const within = (op: Op, box: Box) => op.x + op.w > box.x - 2 && op.x < box.x + box.w + 2 && op.y + op.h / 2 > box.y && op.y + op.h / 2 < box.y + box.h;
     const first = (from: Op[]) => from.reduce<Op | null>((best, op) => (!best || op.y + op.h / 2 < best.y || (op.x < best.x && op.y < best.y + best.h / 2) ? op : best), null);
     // What a line can end at: a word, a raised piece, or a small mark such as a bullet or a logo.
     const marks = [
       ...words.map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: tops.get(op) ?? 0, solid: false })),
-      ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && op.w > 3 && op.h > 3 && Math.max(op.w, op.h) < (op.kind === 'image' ? 240 : 48)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
+      ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && uncut(op) && op.w > 3 && op.h > 3 && Math.max(op.w, op.h) < (op.kind === 'image' ? 240 : 48)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
       ...this.cuts.filter((cut) => cut.op.kind === 'image' && !cut.on && (cut.op.w >= 48 || cut.op.h >= 48)).map(({ op, lift }) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: lift, solid: true })),
       ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true }))
     ];
@@ -1918,6 +1996,13 @@ function serialize(svg: SVGSVGElement, box: Box) {
     }
   };
   bring(copy);
+  // A drawing used as a picture may not fetch anything, so the pictures in it are written into it.
+  for (const image of copy.querySelectorAll('image')) {
+    const src = image.getAttribute('href') ?? image.getAttribute('xlink:href') ?? '';
+    if (!src || src.startsWith('data:')) continue;
+    const own = written(new URL(src, realm.doc.baseURI).href);
+    if (own) image.setAttribute('href', own);
+  }
   if (defs.childNodes.length) copy.prepend(defs);
   if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
   // Large enough to stay sharp near the bottom of the screen in browsers that rasterize it once.

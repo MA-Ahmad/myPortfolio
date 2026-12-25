@@ -40,7 +40,7 @@ async function run(site, size) {
     await context.close();
     return { id, failed: true, errors };
   }
-  await page.waitForTimeout(args.includes('--motion') ? 3200 : 900);
+  await page.waitForTimeout(args.includes('--motion') ? 3200 : (args.includes('--wait') ? 13000 : 2200));
   const total = await page.evaluate(() => { const t = document.querySelector('curved-3d').shadowRoot.querySelector('.track'); return t.scrollHeight - t.clientHeight; });
   const stops = site.stops ?? (size === 'phone' ? [0, 0.4, 1] : [0, 0.2, 0.45, 0.7, 1]);
   for (const [i, at] of stops.entries()) {

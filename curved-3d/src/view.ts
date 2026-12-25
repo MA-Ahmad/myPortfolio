@@ -117,8 +117,60 @@ export class View {
     this.root.dataset.phase = 'open';
     this.track.focus({ preventScroll: true });
     this.settings.onOpen?.();
+    this.waits.push(window.setTimeout(this.wake, this.reduced ? 100 : 1600));
     return true;
   }
+
+  /**
+   * More of the page is in sight on the sheet than in a window, and many pages leave a part empty until it
+   * comes into view. So the page underneath is taken past all of it once, a screen at a time, and put back.
+   */
+  private wake = async () => {
+    const { scroller } = this;
+    const start = performance.now();
+    const step = window.innerHeight * 0.85;
+    const from = scroller.top;
+    const end = Math.min(scroller.most, step * 14);
+    if (end < 40) return;
+    hush(2000);
+    const to = (top: number) => {
+      scroller.to(top);
+      this.put = scroller.top;
+    };
+    // What it does on the way, such as folding its menu up, is not for the sheet.
+    this.waking = true;
+    const much = (element: Element) => element.getElementsByTagName('*').length;
+    const shown = [...scroller.root.getElementsByTagName('*')].filter((element) => {
+      const { top, bottom, width, height } = element.getBoundingClientRect();
+      return bottom > 0 && top < window.innerHeight && width > 80 && height > 60 && much(element) > 3 && much(element) < 200;
+    });
+    // A page that takes away what is out of sight is gone past once more, and remembered on the way.
+    for (const slow of [false, true]) {
+      if (slow && shown.filter((element) => !element.isConnected || much(element) < 2).length < 2) break;
+      // This one takes its time, and fills the sheet as it goes.
+      this.waking = !slow;
+      for (let top = step; top < end + step; top += step) {
+        // Never while the visitor is on their way somewhere.
+        if (this.abort.signal.aborted || this.root.dataset.phase !== 'open' || this.stirred > start || performance.now() - start > (slow ? 9000 : 1500)) break;
+        to(Math.min(top, end));
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        if (!slow) continue;
+        await new Promise((done) => setTimeout(done, 320));
+        this.stage.glance();
+      }
+    }
+    if (this.abort.signal.aborted) return;
+    to(this.stirred > start ? Math.min(this.track.scrollTop, scroller.most) : from);
+    // What was taken away or hidden while it was out of sight needs a moment to come back.
+    for (const wait of [500, 1200])
+      this.waits.push(
+        window.setTimeout(() => {
+          this.waking = false;
+          this.again(false, true);
+        }, wait)
+      );
+  };
+  private waking = false;
 
   close = () => {
     if (!this.ready) return this.remove();
@@ -197,7 +249,7 @@ export class View {
    * what the visitor is waiting to see: the answer to a click, or a slide on its way.
    */
   private again = (force = false, soon = false) => {
-    if (!this.ready || this.root.dataset.phase !== 'open') return;
+    if (!this.ready || this.root.dataset.phase !== 'open' || (this.waking && !force)) return;
     const now = performance.now();
     const due = now + (soon ? Math.max(20, this.lastRead + Math.min(400, 80 + this.cost * 4) - now) : force ? 140 : 350 * 2 ** this.busy);
     // One that is on its way already comes no later for this.
@@ -230,6 +282,7 @@ export class View {
   /** After a press: at once, and again as whatever it set off comes to rest. */
   private answer() {
     hush(1500);
+    this.waking = false;
     this.busy = 0;
     this.again(false, true);
     for (const wait of [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
@@ -311,7 +364,7 @@ export class View {
       stage.point(-1);
     }, { signal });
     // The page would take these for presses beside what is open on it, and close that.
-    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick', 'dblclick', 'focusin', 'focusout'] as const) this.host.addEventListener(type, (event) => event.stopPropagation(), { signal, passive: true });
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick', 'dblclick', 'focusin', 'focusout'] as const) this.host.addEventListener(type, (event) => event.stopPropagation(), { signal, passive: true });
     for (const type of ['click', 'auxclick'] as const) {
       root.addEventListener(type, (event) => {
         if (onControls(event) || (type === 'auxclick' && event.button !== 1)) return;
@@ -349,6 +402,7 @@ export class View {
       const records = all.filter((r) => {
         if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
         if (this.host.contains(r.target) || nudged(r.target as Element)) return false;
+        if (patchOf(r.target as Element)) return true;
         if (noteSlide(r.target as Element)) this.again(false, true);
         return !slides(r.target as Element);
       }).filter((r) => {

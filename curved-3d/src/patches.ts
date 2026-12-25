@@ -83,7 +83,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean)
   }
   if (now - was.last > APART_MS) Object.assign(was, { bursts: was.bursts + 1, since: now });
   was.last = now;
-  if (was.bursts < 3 && !(now - was.since > 200 && flat(region))) return null;
+  if (was.bursts < 2 && !(now - was.since > 200 && flat(region))) return null;
   if (patches.size >= PATCHES) {
     const [oldest] = [...patches].sort((a, b) => a[1].last - b[1].last)[0];
     if (now - patches.get(oldest)!.last < STALE_MS / 2) return null;

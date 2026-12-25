@@ -4,7 +4,7 @@ const sites = await pick(process.argv.slice(2));
 // Each in a browser of its own: pages sharing one lose keys now and then.
 async function use(site) {
   const browser = await launch();
-  const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+  const page = await browser.newPage({ viewport: { width: 1100, height: 760 }, bypassCSP: true });
   const said = {};
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 160)));

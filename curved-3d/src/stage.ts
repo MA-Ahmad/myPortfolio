@@ -14,6 +14,7 @@ import type { Scroller } from './scroller';
 import type { Settings } from './settings';
 import { cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 import { type Label, buildShapes } from './shapes';
+import { arrivals } from './written';
 import { Strips } from './strips';
 import { type Rect, THINGS, Things, measure } from './things';
 
@@ -146,16 +147,20 @@ export class Stage {
     let scan = this.pages.read(this.scroller, pictures);
     if (!scan) return false;
     await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
+    const more = await arrivals(PATIENCE_MS);
     if (this.dead) return false;
     // Read once more now it is known which pictures have a shape of their own.
-    if (everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
+    if (more || everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
+    if (more) await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
+    if (this.dead) return false;
     this.build(scan);
     return true;
   }
 
   /** Reads the page again after it changed under us. True when there was something new. */
   async refresh(force = false) {
-    const scan = this.pages.read(this.scroller, this.pictures);
+    let scan = this.pages.read(this.scroller, this.pictures);
+    if (await arrivals(700)) scan = this.pages.read(this.scroller, this.pictures);
     if (!scan || this.dead) return false;
     if (!force && sign(scan) === this.signature) {
       // What a link belongs to may be another element by now.
@@ -166,6 +171,11 @@ export class Stage {
     if (this.dead) return false;
     this.build(scan);
     return true;
+  }
+
+  /** Reads the page only to remember what is on it now, before it is taken away again. */
+  glance() {
+    this.pages.read(this.scroller, this.pictures);
   }
 
   private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
@@ -191,16 +201,22 @@ export class Stage {
     this.density = Math.min(3, Math.max(1.5, this.renderer.getPixelRatio() * near), limit / wide);
 
     const cuts = cutTiles(scan);
-    // A piece the cut goes through can't stand up: it would need two pictures at once.
-    const whole = (y: number, h: number) => cuts.some((t) => y >= t.from - 1 && y + h <= t.to + 1);
+    // Where the pieces leave no gap to cut through, a picture reaches further, to hold all of its own.
+    const holds = ({ from, to }: { from: number; to: number }, y: number, h: number) => y + h / 2 >= from && y + h / 2 < to;
+    const reach = cuts.map((t) => {
+      const spans = [...scan.solids, ...scan.cuts.map((c) => c.op)].filter((s) => holds(t, s.y, s.h) && s.h < LIMIT);
+      return { top: Math.min(t.from, ...spans.map((s) => s.y - 3)), end: Math.max(t.to, ...spans.map((s) => s.y + s.h + 3)) };
+    });
+    const whole = (y: number, h: number) => cuts.some((t, i) => holds(t, y, h) && y >= reach[i].top && y + h <= reach[i].end);
     scan.solids = scan.solids.filter((s) => whole(s.y, s.h));
     const standing = new Set(scan.solids);
     scan.cuts = scan.cuts.filter((c) => whole(c.op.y, c.op.h) && (!c.on || standing.has(c.on)));
 
     const lines = new Lines();
     const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
-    for (const { from, to, background, doc } of cuts) {
-      const box: Box = { x: 0, y: from - EDGE, w: scan.width, h: to - from + EDGE * 2 };
+    for (const [i, { from, to, background, doc }] of cuts.entries()) {
+      const { top, end } = reach[i];
+      const box: Box = { x: 0, y: top - EDGE, w: scan.width, h: end - top + EDGE * 2 };
       const ops = scan.ops.filter((op) => reaches(op, box));
       const own = scan.cuts.filter((c) => c.op.y + c.op.h / 2 >= from && c.op.y + c.op.h / 2 < to);
       const ground = rgb(background, scan);
@@ -217,7 +233,7 @@ export class Stage {
         uTile: { value: new Vector3(box.w, box.y, box.h) }
       };
       const packed = own.length ? pack(own, Math.min(2000, limit / this.density)) : null;
-      const key = `${from} ${to} ${scan.width} ${this.density} ${background} ${told(ops)} ${own.length}`;
+      const key = `${from} ${to} ${box.y} ${box.h} ${scan.width} ${this.density} ${background} ${told(ops)} ${own.length}`;
       const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, was: null, stale: false };
       const kept = old.get(key);
       if (kept && !kept.stale) {
@@ -227,7 +243,7 @@ export class Stage {
         this.dress(tile);
       } else if (!this.reduced && this.open > 0.9 && !ops.some((op) => op.mover)) {
         // Changed where it is: the old picture gives way to the new one.
-        const last = before.tiles.find((t) => t.map && !t.was && t.from === from && t.to === to && t.w === box.w && !t.ops.some((op) => op.mover));
+        const last = before.tiles.find((t) => t.map && !t.was && t.from === from && t.to === to && t.w === box.w && t.y === box.y && t.h === box.h && !t.ops.some((op) => op.mover));
         if (last) {
           [tile.was, last.map] = [last.map, null];
           uniforms.uWas.value = tile.was;
@@ -323,11 +339,19 @@ export class Stage {
   /** The colour of the page along one row, to carry it on past its end. */
   private edgeColor(scan: Scan, y: number): Rgb {
     const canvas = document.createElement('canvas');
-    const at = Math.max(0, y);
-    paint(canvas, { x: 0, y: at, w: scan.width, h: 1 }, 24 / scan.width, scan.ops.filter((op) => op.kind === 'fill' && op.w > scan.width * 0.9 && reaches(op, { x: 0, y: at, w: scan.width, h: 1 })), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
+    // One row of its picture, as tall as a pixel of that is wide.
+    const h = scan.width / 24;
+    // Not the very last of it, where a fill ends partway through a pixel.
+    const at = y > 0 ? Math.max(0, y + 1 - h * 1.5) : 0;
+    paint(canvas, { x: 0, y: at, w: scan.width, h }, 24 / scan.width, scan.ops.filter((op) => (op.kind === 'fill' || (op.kind === 'image' && op.alpha > 0.5)) && !op.mover && op.w > scan.width * 0.9 && op.y <= at + 1 && op.y + op.h >= at + h - 1), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
     if (!canvas.width || !canvas.height) return scan.ground;
-    const { data } = canvas.getContext('2d')!.getImageData(0, 0, 1, 1);
-    return [data[0] / 255, data[1] / 255, data[2] / 255];
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, 1);
+    const mean = (from: number) => data.reduce((sum, v, i) => (i % 4 === from ? sum + v : sum), 0) / canvas.width / 255;
+    const color: Rgb = [mean(0), mean(1), mean(2)];
+    // A picture of many colours runs out into the dark of them, not into the grey they make together.
+    const light = Math.max(...color);
+    const k = light > 0.12 && light < 0.62 && scan.ops.some((op) => op.kind === 'image' && op.w > scan.width * 0.9 && op.y <= at + 1 && op.y + op.h >= at + h - 1) ? 0.2 : 1;
+    return color.map((v) => v * k) as unknown as Rgb;
   }
 
   private dress(tile: Tile) {
@@ -377,7 +401,8 @@ export class Stage {
     this.strip(tile);
     tile.stale = false;
     this.cost.tiles++;
-    const { density, pictures } = this;
+    const { pictures } = this;
+    const density = Math.min(this.density, Math.min(this.renderer.capabilities.maxTextureSize, 4096) / tile.h);
     // Letters are drawn with the fonts of the document they come from.
     const sheet = tile.doc.createElement('canvas');
     paint(sheet, tile, density, tile.ops, tile.background, pictures);
@@ -666,13 +691,14 @@ function rgb(color: string, scan: Scan): Rgb {
 }
 
 const EDGE = 24;
+const LIMIT = 1100;
 
 /**
  * Cuts the page into pictures a graphics card will take. Each cut falls between the pieces that
  * stand up, so no piece is split across two, and each picture reaches a little past its cuts.
  */
 function cutTiles(scan: Scan) {
-  const [LEAST, MOST, LIMIT] = [260, 620, 1100];
+  const [LEAST, MOST] = [260, 620];
   const spans = [...scan.solids.map((s) => [s.y - 3, s.y + s.h + 3]), ...scan.cuts.map((c) => [c.op.y - 3, c.op.y + c.op.h + 3])].sort((a, b) => a[0] - b[0]);
   // Run together where they overlap, so that what is left between them is free.
   const taken: number[][] = [];

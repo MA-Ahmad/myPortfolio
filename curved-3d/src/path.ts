@@ -181,7 +181,7 @@ export class Path {
 export function shapeFor(view: View, sheet: number): Shape {
   const wide = view.width >= 768;
   // A sheet nearly as wide as the screen is drawn smaller than life, so that there is a room to see it in.
-  const near = wide ? Math.min(1.75, Math.max(0.74, (view.width * 0.86) / sheet)) : 1.12;
+  const near = wide ? Math.min(2.2, Math.max(0.74, (view.width * 0.86) / sheet)) : 1.12;
   return {
     lean: (wide ? 67 : 60) * (Math.PI / 180),
     near,

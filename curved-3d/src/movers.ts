@@ -49,7 +49,7 @@ export function slideOf(element: Element): { x: number; y: number } | null {
 
 /** Elements a script moves a little every frame, found by watching them (`watchSlides`). */
 const driven = new Map<Element, number>();
-const seen = new WeakMap<Element, { at: string; look: string; since: number; times: number }>();
+const seen = new WeakMap<Element, { at: string; look: string; since: number; times: number; looked: number }>();
 const REST_MS = 500;
 
 /** Takes note of an element whose style was just written. True when it is found to be sliding. */
@@ -63,11 +63,12 @@ export function noteSlide(element: Element) {
   if (known?.at === at && known.look === look) return false;
   if (!known || now - known.since > REST_MS || known.look !== look) {
     driven.delete(element);
-    seen.set(element, { at, look, since: now, times: 1 });
+    seen.set(element, { at, look, since: now, times: 1, looked: known && known.look !== look ? now : (known?.looked ?? 0) });
     return false;
   }
   Object.assign(known, { at, since: now, times: known.times + 1 });
-  if (known.times < 4) return false;
+  // The last of a word that fades in is all movement, and still no slide.
+  if (known.times < 4 || now - known.looked < 600) return false;
   const fresh = !driven.has(element);
   driven.set(element, now);
   return fresh;

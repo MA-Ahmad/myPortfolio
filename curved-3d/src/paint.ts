@@ -28,6 +28,32 @@ async function afresh(src: string) {
   }
 }
 
+/**
+ * A moving GIF drawn on a canvas is always its first frame, which is often still empty. Where the browser
+ * can take it apart, one from further on is kept instead.
+ */
+async function midway(src: string) {
+  type Decoder = { tracks: { ready: Promise<void>; selectedTrack: { frameCount: number } | null }; completed: Promise<void>; decode(o: { frameIndex: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } & CanvasImageSource }>; close(): void };
+  const { ImageDecoder } = window as unknown as { ImageDecoder?: new (o: { data: ArrayBuffer; type: string }) => Decoder };
+  if (!ImageDecoder) return null;
+  try {
+    const answer = await fetch(src, { mode: 'cors', credentials: 'omit' });
+    if (!answer.ok) return null;
+    const decoder = new ImageDecoder({ data: await answer.arrayBuffer(), type: answer.headers.get('content-type')?.split(';')[0] ?? 'image/gif' });
+    await Promise.all([decoder.tracks.ready, decoder.completed]);
+    const count = decoder.tracks.selectedTrack?.frameCount ?? 1;
+    const { image } = await decoder.decode({ frameIndex: Math.floor((count - 1) * 0.6) });
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.displayWidth, height: image.displayHeight });
+    canvas.getContext('2d')!.drawImage(image, 0, 0);
+    image.close();
+    decoder.close();
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done));
+    return blob && (await loaded(URL.createObjectURL(blob), false));
+  } catch {
+    return null;
+  }
+}
+
 /** Every picture the display list needs, loaded once and kept. */
 export class Pictures {
   /** Addresses of pictures that couldn't be used, for whoever sets the site up. */
@@ -63,7 +89,7 @@ export class Pictures {
   private async fetch(src: string) {
     // Pictures from elsewhere would lock the canvas; without permission they are left out.
     const away = /^https?:/.test(src) && new URL(src).origin !== location.origin;
-    const image = (await loaded(src, away)) ?? (away ? await afresh(src) : null);
+    const image = (/\.gif($|[?#&])/i.test(src) ? await midway(src) : null) ?? (await loaded(src, away)) ?? (away ? await afresh(src) : null);
     this.found.set(src, image);
     if (!image) this.blocked.add(src.slice(0, 160));
   }
