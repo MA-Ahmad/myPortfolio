@@ -1,23 +1,17 @@
 /** Uses the view as a visitor would: opens it with its motion, scrolls, points, clicks, resizes, goes back. */
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-const { chromium } = createRequire(import.meta.url)('playwright');
-const here = dirname(fileURLToPath(import.meta.url));
-const names = process.argv.slice(2);
-const sites = JSON.parse(readFileSync(join(here, 'sites.json'), 'utf8')).filter((s) => !names.length || names.includes(s.name));
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const kit = (file) => readFileSync(join(here, '..', 'dist', file), 'utf8');
+import { launch, pick, wire } from './shared.mjs';
+const sites = await pick(process.argv.slice(2));
+// Each in a browser of its own: pages sharing one lose keys now and then.
 async function use(site) {
+  const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 } });
   const said = {};
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 160)));
-  await page.route('**/__curved/*', (route) => route.fulfill({ contentType: 'text/javascript', body: kit(route.request().url().split('/').pop()) }));
+  await wire(page);
   await page.goto(site.url, { waitUntil: 'load' });
   await page.waitForTimeout(1500);
-  await page.addScriptTag({ type: 'module', content: `import { curved3d } from '/__curved/curved-3d.js'; window.view = curved3d(${JSON.stringify(site.settings)});` });
+  await page.addScriptTag({ type: 'module', content: `import { curved3d } from '/__curved/curved-3d.js'; window.view = curved3d(${JSON.stringify(site.settings ?? {})});` });
   await page.waitForFunction(() => window.view);
   errors.length = 0;
   await page.evaluate(() => {
@@ -37,7 +31,8 @@ async function use(site) {
   await page.waitForTimeout(2500);
   said.keys = await track();
   // Points across the sheet until something answers, then clicks it.
-  for (let y = 200; y < 700 && !said.hot; y += 22) for (let x = 330; x < 800 && !said.hot; x += 60) {
+  const until = Date.now() + 9000;
+  for (let y = 200; y < 700 && !said.hot; y += 22) for (let x = 330; x < 800 && !said.hot && Date.now() < until; x += 60) {
     await page.mouse.move(x, y);
     await page.waitForTimeout(45);
     if (await page.evaluate(() => document.querySelector('curved-3d').shadowRoot.querySelector('.root').hasAttribute('data-hot'))) said.hot = [x, y];
@@ -58,8 +53,8 @@ async function use(site) {
   said.same = await page.evaluate(() => window.styles === document.documentElement.getAttribute('style') + document.body.getAttribute('style') + document.documentElement.className);
   // And once more, to see nothing is left over.
   said.again = await page.evaluate(() => window.view.open());
-  await page.close();
+  await browser.close();
   console.log(site.name, JSON.stringify({ ...said, errors }));
 }
 await Promise.all(sites.map((site) => use(site).catch((e) => console.log(site.name, 'FAILED', e.message.slice(0, 300)))));
-await browser.close();
+process.exit();

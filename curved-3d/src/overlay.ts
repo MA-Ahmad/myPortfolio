@@ -195,7 +195,7 @@ export class Overlay {
       const rim = target.x - edge > 170 ? path.project(edge, s, target.h) : p;
       const alpha = lit * seen * ramp(p.y, -10, 50) * (1 - ramp(p.y, view.height * 0.8, view.height * 0.95)) * ramp(rim.x - dot.x, 16, 60);
       if (alpha <= 0.01) return [];
-      return [{ dot, rim, p, alpha, lit }];
+      return [{ dot, rim, p, alpha, lit, pale: target.pale }];
     });
     for (const { dot, rim, alpha, lit } of wires) {
       if (alpha < 0.05) continue;
@@ -203,8 +203,8 @@ export class Overlay {
       this.passed.push(...points);
       if (lit > 0.4) things.wire.push(...points);
     }
-    const inks: { ink: string; area?: Path2D }[] = [{ ink: '255,255,255' }];
-    if (isPale(scan.ground)) {
+    const inks: { ink: string; area?: Path2D; pale?: boolean }[] = [{ ink: '255,255,255' }];
+    if (wires.some((wire) => wire.pale)) {
       // White wires would vanish on a light sheet, so they turn dark where they run over it.
       const on = new Path2D();
       const [from, to] = [path.top, path.bottom];
@@ -217,13 +217,14 @@ export class Overlay {
       const off = new Path2D(on);
       off.rect(-view.width, -view.height * 4, view.width * 4, view.height * 12);
       inks[0].area = off;
-      inks.push({ ink: '20,20,24', area: on });
+      inks.push({ ink: '20,20,24', area: on, pale: true }, { ink: '255,255,255', area: on, pale: false });
     }
-    for (const { ink, area } of inks) {
+    for (const { ink, area, pale } of inks) {
       g.save();
       if (area) g.clip(area, 'evenodd');
       g.lineWidth = 1;
-      for (const { dot, rim, p, alpha, lit } of wires) {
+      for (const { dot, rim, p, alpha, lit, pale: light } of wires) {
+        if (pale !== undefined && pale !== light) continue;
         const { a, b } = bend(dot, rim);
         g.strokeStyle = `rgba(${ink},${0.55 * alpha})`;
         // It draws itself out from the list as its section arrives.

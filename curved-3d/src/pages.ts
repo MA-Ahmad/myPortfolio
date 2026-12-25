@@ -3,6 +3,14 @@ import { type Source, readPages } from './read';
 import { Scroller } from './scroller';
 import type { Settings } from './settings';
 
+/** Loads the pictures a page keeps for later, whose room on it is only known once they are there. */
+export async function fetchLate(doc: Document, patience: number) {
+  const late = [...doc.images].filter((image) => image.loading === 'lazy' && !image.naturalWidth && !(image.getAttribute('width') && image.getAttribute('height')) && image.getClientRects().length);
+  if (!late.length) return;
+  for (const image of late) image.loading = 'eager';
+  await Promise.race([Promise.all(late.map((image) => image.decode().catch(() => {}))), pause(patience)]);
+}
+
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** How much of a page is out of sight inside parts that scroll by themselves. */
@@ -57,7 +65,7 @@ export class Pages {
           return null;
         }
         await Promise.race([doc.fonts.ready, pause(1500)]);
-        await pause(350);
+        await Promise.all([pause(350), fetchLate(doc, 2500)]);
         if (open) {
           const button = doc.querySelector<HTMLElement>(open);
           if (button) button.click();

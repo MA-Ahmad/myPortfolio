@@ -16,13 +16,15 @@ export type Turn = readonly [number, number, number, number];
 export type Radii = readonly [number, number, number, number];
 export type Clip = Box & { r: Radii; turn: Turn | null; path?: string };
 export type Fit = { size: string; position: string; repeat: string };
-type Common = Box & { clips: readonly Clip[]; alpha: number; turn: Turn | null; filter: string; blend: string };
+/** What a CSS mask lets through: a picture or a gradient, or all but a hole in the middle. */
+export type Mask = Box & { r: Radii; turn: Turn | null; src?: string; paint?: Paint; fit: Fit; hole?: { t: number; r: number; b: number; l: number } };
+type Common = Box & { clips: readonly Clip[]; masks?: readonly Mask[]; alpha: number; turn: Turn | null; filter: string; blend: string };
 type Side = { width: number; color: string; style: string };
 /** A CSS gradient, or a plain colour. */
 export type Paint = string;
 
 export type Op =
-  | (Common & { kind: 'fill'; paint: Paint; r: Radii; fit?: Fit; mask?: { src: string; fit: Fit } })
+  | (Common & { kind: 'fill'; paint: Paint; r: Radii; fit?: Fit })
   | (Common & { kind: 'shadow'; color: string; r: Radii; dx: number; dy: number; blur: number; spread: number; inset: boolean })
   | (Common & { kind: 'ring'; color: string; r: Radii; width: number })
   | (Common & { kind: 'sides'; sides: [Side, Side, Side, Side] })
@@ -34,9 +36,12 @@ export type Op =
       paint: Paint;
       /** The box a gradient runs over, when the text is filled with one. */
       over: Box | null;
+      /** An outline round the letters. */
+      stroke?: { color: string; width: number };
       spacing: string;
       baseline: number;
-      lines: { y: number; h: number }[];
+      /** Lines under or through it, on to the next word where there is one. */
+      lines: { y: number; h: number; w?: number; color: string }[];
       rtl: boolean;
     });
 
@@ -58,7 +63,8 @@ export type Solid = Box & {
 /** Words and see-through pictures: they stand up as their own outline rather than as a box. */
 export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
 export type Link = Box & { element: HTMLElement; field: boolean };
-export type Target = { x: number; y: number; h: number };
+/** Where a line ends, and whether what it runs over there is light. */
+export type Target = { x: number; y: number; h: number; pale: boolean };
 export type Section = Box & { name: string; /** Where its lines from the list end: one for each of its items. */ targets: Target[] };
 export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
 export type Rgb = [number, number, number];
@@ -90,7 +96,8 @@ const NONE = 'script,style,template,noscript,link,meta,title,head,object,embed,[
 const FIELD = 'input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]),textarea,select,[contenteditable=""],[contenteditable=true]';
 const PRESS = 'a[href],button,summary,[role=button],[role=link],[role=tab],[onclick],input,textarea,select,label';
 
-export const isClear = (color: string) => !color || color === 'transparent' || /[,/]\s*0(\.0+)?%?\s*\)$/.test(color);
+/** Whether a colour has no strength at all. The last of three plain numbers is its blue, not its strength. */
+export const isClear = (color: string) => !color || color === 'transparent' || /(?:\/|^\w+\((?:[^,]+,){3})\s*0(\.0+)?%?\s*\)$/.test(color);
 
 /** Splits a CSS list on its top-level commas. */
 export function splitList(value: string): string[] {
@@ -200,7 +207,7 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
     for (const item of [...part.solids, ...part.cuts, ...part.notes]) if (item.link >= 0) item.link += by;
   }
   let sections = all('sections');
-  while (sections.length > 11) sections = sections.filter((_, i) => i % 3 !== 2);
+  while (sections.length > 16) sections = sections.filter((_, i) => i % 3 !== 2);
   return {
     left: left + readers[0].anchor(),
     width,
@@ -230,10 +237,12 @@ type Page = Omit<Scan, 'left' | 'width' | 'height' | 'gutter' | 'parts'> & { fro
 
 /** Puts sticky pieces back where they belong in the page, for as long as it takes to read it. */
 function unstick(scroller: Scroller) {
-  if (scroller.top < 1) return () => {};
+  const atTop = scroller.top < 1;
   const back: (() => void)[] = [];
   for (const element of scroller.root.querySelectorAll<HTMLElement>('*')) {
-    if (realm.win.getComputedStyle(element).position !== 'sticky') continue;
+    const style = realm.win.getComputedStyle(element);
+    // At the very top only what sticks to the bottom of the window is out of its place.
+    if (style.position !== 'sticky' || (atTop && style.bottom === 'auto')) continue;
     const was = element.getAttribute('style');
     element.style.setProperty('position', 'relative', 'important');
     element.style.setProperty('inset', 'auto', 'important');
@@ -264,6 +273,7 @@ type State = {
   clips: readonly Clip[];
   /** Clips that hold for positioned descendants too: those of the nearest positioned ancestor. */
   held: readonly Clip[];
+  masks?: readonly Mask[];
   alpha: number;
   turn: Turn | null;
   filter: string;
@@ -274,6 +284,8 @@ type State = {
   solid: Solid | null;
   title: number;
   behind: string;
+  /** Whose underline runs under the text inside. */
+  deco: CSSStyleDeclaration | null;
   /** A gradient the text inside is cut from. */
   ink: { paint: Paint; box: Box } | null;
 };
@@ -323,11 +335,17 @@ class Reader {
     this.background = this.ground(this.scope);
     const state: State = {
       clips: [], held: [], alpha: 1, turn: null, filter: '', blend: '', context: this.page, layer: this.page,
-      link: -1, solid: null, title: 0, behind: this.background, ink: null
+      link: -1, solid: null, title: 0, behind: this.background, deco: null, ink: null
     };
     this.walk(this.scope, state);
     this.raw = this.page.flat([]);
     this.reach = this.across();
+    // A wrapper that fills the page is its ground, whatever colour lies under it.
+    const { width, height } = this.scroller;
+    for (const op of this.raw) {
+      if (op.kind !== 'fill' || op.paint.includes('gradient(') || op.masks || op.alpha < 1 || op.turn || op.w < width * 0.97 || op.h < height * 0.92 || op.clips.some((c) => c.h < height * 0.92)) continue;
+      this.background = over(op.paint, this.background);
+    }
     return this.raw.length > 0;
   }
 
@@ -421,6 +439,13 @@ class Reader {
         if (span.from < from && span.to > from + 20) from = span.from;
         if (span.to > to && span.from < to - 20) to = span.to;
       }
+    // What stands just outside, such as a logo at the start of the menu, is taken in rather than cut off.
+    const near = view * 0.06;
+    const [low, high] = [from, to];
+    for (const span of spans) {
+      if (span.from < from && span.from > low - near) from = span.from;
+      if (span.to > to && span.to < high + near) to = span.to;
+    }
     const left = this.anchor();
     return { from: Math.max(0, from) - left, to: Math.min(view, to) - left };
   }
@@ -451,6 +476,7 @@ class Reader {
     for (const op of ops) {
       once(op);
       op.clips.forEach(once);
+      op.masks?.forEach(once);
       if (op.kind === 'text') {
         once(op.over);
         op.baseline = line(op.baseline);
@@ -469,7 +495,7 @@ class Reader {
   private fold(from: number, to: number) {
     const titles = new Set<Op>(this.cuts.map((cut) => cut.op));
     const taken = this.raw
-      .filter((op) => op.alpha > 0.1 && op.y < to && op.y + op.h > from && (op.kind === 'text' || op.h < this.scroller.view * 0.5))
+      .filter((op) => op.alpha > 0.1 && op.y < to && op.y + op.h > from && (op.kind === 'text' || op.h < this.scroller.view * 0.5 || (op.kind === 'image' && op.w < this.scroller.width * 0.9)))
       .map((op) => ({ top: op.y, bottom: op.y + op.h, title: titles.has(op) }))
       .sort((a, b) => a.top - b.top);
     const cuts: { at: number; by: number }[] = [];
@@ -557,6 +583,8 @@ class Reader {
   /** The menu and footer every page of a site repeats, which one sheet needs only once. */
   private furniture(element: Element) {
     const { first, last } = this.source;
+    // One with the page's title in it is its opening rather than the site's menu.
+    if (element.tagName === 'HEADER' && element.querySelector('h1') && element.getBoundingClientRect().height > 140) return false;
     if (!first && /^(HEADER|NAV)$/.test(element.tagName) && !element.closest('main,article')) return true;
     if (last || element.tagName !== 'FOOTER' || element.closest('article,blockquote')) return false;
     // Inside the main part a footer is the page's only when it comes at its end.
@@ -569,7 +597,8 @@ class Reader {
 
   private place(element: Element, style: CSSStyleDeclaration, box: Box, state: State, from: State, placed: boolean, floating: boolean) {
     let opacity = parseFloat(style.opacity);
-    if (opacity < 0.98 && this.arriving(element, style, opacity, floating)) opacity = 1;
+    const arriving = opacity < 0.98 && this.arriving(element, style, opacity, floating);
+    if (arriving) opacity = 1;
     if (opacity < 0.02) return;
     // Hidden from sight for screen readers only.
     if (floating && box.w <= 1 && box.h <= 1) return;
@@ -578,7 +607,9 @@ class Reader {
 
     const turn = turnOf(style);
     if (turn) state.turn = state.turn ? times(state.turn, turn) : turn;
-    if (style.filter !== 'none') state.filter = `${state.filter} ${style.filter}`.trim();
+    // What is still on its way in is out of focus only until it gets there.
+    const filter = arriving ? style.filter.replace(/blur\([^)]*\)/g, '').trim() || 'none' : style.filter;
+    if (filter !== 'none') state.filter = `${state.filter} ${filter}`.trim();
     if (style.mixBlendMode !== 'normal') state.blend = style.mixBlendMode;
     if (floating) state.clips = state.held;
 
@@ -594,11 +625,17 @@ class Reader {
       if (stacks) state.context = layer;
     }
 
+    if (style.textDecorationLine !== 'none' && style.textDecorationLine) state.deco = style;
+    else if (floating || /^inline-/.test(style.display) || style.float !== 'none') state.deco = null;
+
     const size = state.turn ? this.sizeOf(element, style, box, state.turn) : box;
     const visible = style.visibility === 'visible';
     const radii = radiiOf(style, size);
     const link = this.linkOf(element, style, box, visible);
     if (link >= 0) state.link = link;
+
+    const masks = arriving || size.w <= 0 || size.h <= 0 ? [] : this.masksOf(style, size, radii, state.turn);
+    if (masks.length) state.masks = [...(state.masks ?? []), ...masks];
 
     const surface = this.surface(style, state.behind);
     if (visible && box.w > 2 && box.h > 2 && !state.turn) this.raise(element, style, box, radii, state, surface);
@@ -609,7 +646,8 @@ class Reader {
 
     // The box of the root is the page itself, painted as its ground.
     if (visible && size.w > 0 && size.h > 0 && element !== realm.doc.documentElement) {
-      const into = state.layer.own.length || !(placed || stacks) ? state.layer.flow : state.layer.own;
+      const body = element === realm.doc.body && !stacks;
+      const into = body ? this.page.own : state.layer.own.length || !(placed || stacks) ? state.layer.flow : state.layer.own;
       this.paintBox(into, style, size, radii, state, element);
     }
 
@@ -627,6 +665,8 @@ class Reader {
     if (is(element, 'IMG') || is(element, 'PICTURE')) return true;
     if (opacity >= 0.9 || element.closest('[inert],[aria-hidden=true]')) return false;
     const inline = (element as HTMLElement).style?.opacity;
+    // Laid over a picture it says more about it, and waits for the pointer rather than for its turn.
+    if (floating && this.covers(element)) return false;
     if (inline) return style.pointerEvents !== 'none' || !floating;
     if (floating) return false;
     // Something else is drawn in its place, and it only shows when pointed at.
@@ -634,6 +674,15 @@ class Reader {
     // In the flow of the page and taking up room, so it is meant to be seen there.
     const moving = style.transform !== 'none' || style.translate !== 'none' || style.animationName !== 'none' || /opacity|all/.test(style.transitionProperty) && style.transitionDuration !== '0s';
     return opacity < 0.05 && moving;
+  }
+
+  private covers(element: Element) {
+    const own = element.getBoundingClientRect();
+    return [...(element.parentElement?.querySelectorAll('img,video,picture') ?? [])].some((picture) => {
+      if (element.contains(picture)) return false;
+      const box = picture.getBoundingClientRect();
+      return box.width > 40 && own.left < box.left + 8 && own.right > box.right - 8 && own.bottom > box.bottom - 8 && own.top < box.bottom;
+    });
   }
 
   private doubled(element: Element) {
@@ -649,11 +698,14 @@ class Reader {
 
   private inside(element: Element, style: CSSStyleDeclaration, state: State) {
     if (element.tagName === 'IFRAME') return;
+    // Folded away: only its summary shows.
+    const shut = element.tagName === 'DETAILS' && !(element as HTMLDetailsElement).open;
     const host = element.shadowRoot;
     this.pseudo(element, '::before', style, state);
     if (style.display === 'list-item') this.marker(element as HTMLElement, style, state);
     const children = is(element, 'SLOT') && element.assignedNodes().length ? element.assignedNodes({ flatten: true }) : (host ?? element).childNodes;
     for (const child of children) {
+      if (shut && (child as Element).tagName !== 'SUMMARY') continue;
       if (child.nodeType === 3) {
         if (style.visibility === 'visible') this.text(child as Text, element, style, state);
       } else if (child.nodeType === 1) this.walk(child as Element, state);
@@ -662,7 +714,7 @@ class Reader {
   }
 
   private common(box: Box, state: State): Common {
-    return { x: box.x, y: box.y, w: box.w, h: box.h, clips: state.clips, alpha: state.alpha, turn: state.turn, filter: state.filter, blend: state.blend };
+    return { x: box.x, y: box.y, w: box.w, h: box.h, clips: state.clips, masks: state.masks, alpha: state.alpha, turn: state.turn, filter: state.filter, blend: state.blend };
   }
 
   /** A turned element's own size, about the middle of the box it covers on screen. */
@@ -711,14 +763,41 @@ class Reader {
     if (title) state.title = title;
     if (surface.filled && box.w <= 22 && box.h <= 22 && box.w >= 5 && Math.abs(box.w - box.h) < 3 && this.inGrid(element)) return this.cell(element, box, style.backgroundColor, state.alpha, state);
     const found = this.pieces.kind(element, style, box, surface, state.solid);
-    if (!found) return;
+    if (!found || !this.whole(box, state) || /blur/.test(state.filter)) return;
+    // A pattern or a tint laid behind the page is no piece of it.
+    if (!this.pieces.asked(element) && !element.childElementCount && !element.textContent?.trim() && !element.matches(PRESS) && !/^(IMG|VIDEO|CANVAS)$/.test(element.tagName) && (state.layer.z < 0 || /absolute|fixed/.test(style.position))) return;
     const [kind, lift] = found;
     if (kind === 'image' && this.seeThrough(element, surface.filled)) return;
+    if (kind === 'card' && !surface.shadow && !this.pieces.asked(element) && this.ruled(element, style)) return;
     const r = Math.min(Math.max(...radii), box.w / 2, box.h / 2);
     const solid: Solid = { ...box, r, lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind, link: state.link, on: state.solid, element };
     this.solids.push(solid);
     this.solidOf.set(element, solid);
     state.solid = solid;
+  }
+
+  /** Whether a box is one cell of a table: the colour of the page itself, with only a line between it and the next. */
+  private ruled(element: Element, style: CSSStyleDeclaration) {
+    if (isClear(style.backgroundColor) || parseFloat(style.borderTopLeftRadius) > 2) return false;
+    if (toRgb(style.backgroundColor, '#fff').some((v, i) => Math.abs(v - toRgb(this.background, '#fff')[i]) > 0.01)) return false;
+    const own = element.getBoundingClientRect();
+    return [element.previousElementSibling, element.nextElementSibling].some((other) => {
+      const box = other?.getBoundingClientRect();
+      if (!box?.width) return false;
+      const gap = Math.max(box.left - own.right, own.left - box.right, box.top - own.bottom, own.top - box.bottom);
+      return gap > -1.5 && gap < 2.5;
+    });
+  }
+
+  /** Whether nearly all of a box shows: what is cut off by the part it scrolls in can't stand up out of it. */
+  private whole(box: Box, state: State) {
+    if (state.masks) return false;
+    let [x, y, r, b] = [box.x, box.y, box.x + box.w, box.y + box.h];
+    for (const c of state.clips) {
+      if (c.turn) continue;
+      [x, y, r, b] = [Math.max(x, c.x), Math.max(y, c.y), Math.min(r, c.x + c.w), Math.min(b, c.y + c.h)];
+    }
+    return Math.max(0, r - x) * Math.max(0, b - y) > box.w * box.h * 0.9;
   }
 
   /** Whether an element is one of many alike, a few rows and columns of them. */
@@ -765,15 +844,14 @@ class Reader {
     };
     shadows.forEach((one) => shadow(one, false));
 
-    const mask = this.maskOf(style);
     const text = style.backgroundClip.includes('text') || (style as { webkitBackgroundClip?: string }).webkitBackgroundClip === 'text';
     if (text) {
       const image = splitList(style.backgroundImage)[0];
       if (image.includes('gradient(')) state.ink = { paint: image, box: { ...box } };
       else if (!isClear(style.backgroundColor)) state.ink = { paint: style.backgroundColor, box: { ...box } };
     } else {
-      if (!isClear(style.backgroundColor)) into.push({ ...common, kind: 'fill', paint: style.backgroundColor, r, mask });
-      if (style.backgroundImage !== 'none') this.backgrounds(into, style, box, r, common, mask, element);
+      if (!isClear(style.backgroundColor)) into.push({ ...common, kind: 'fill', paint: style.backgroundColor, r });
+      if (style.backgroundImage !== 'none') this.backgrounds(into, style, box, r, common, element);
     }
     shadows.forEach((one) => shadow(one, true));
     this.borders(into, style, common, r);
@@ -784,11 +862,27 @@ class Reader {
     }
   }
 
-  private maskOf(style: CSSStyleDeclaration): { src: string; fit: Fit } | undefined {
-    const own = style as CSSStyleDeclaration & { webkitMaskImage?: string };
-    const image = splitList(style.maskImage || own.webkitMaskImage || 'none')[0];
-    const src = urlOf(image);
-    return src ? { src: this.address(src), fit: { size: style.maskSize || 'auto', position: style.maskPosition || '0% 0%', repeat: style.maskRepeat || 'repeat' } } : undefined;
+  /** What masks an element and all inside it. Where one mask takes away from another only a frame is left. */
+  private masksOf(style: CSSStyleDeclaration, box: Box, r: Radii, turn: Turn | null): Mask[] {
+    const own = style as unknown as Record<string, string>;
+    const images = splitList(style.maskImage || own.webkitMaskImage || 'none').filter((image) => image !== 'none');
+    if (!images.length) return [];
+    const at = { ...box, r, turn };
+    const pick = (value: string, i: number) => {
+      const list = splitList(value);
+      return list[i % list.length];
+    };
+    const how = `${style.maskComposite} ${own.webkitMaskComposite}`;
+    if (images.length > 1 && /exclude|subtract|xor/.test(how)) {
+      const pad = (side: string) => (/content/.test(`${style.maskClip} ${style.maskOrigin}`) ? parseFloat(own[`padding${side}`]) || 0 : 0) + (parseFloat(own[`border${side}Width`]) || 0);
+      return [{ ...at, fit: { size: 'auto', position: '0% 0%', repeat: 'repeat' }, hole: { t: pad('Top'), r: pad('Right'), b: pad('Bottom'), l: pad('Left') } }];
+    }
+    const masks = images.flatMap((image, i): Mask[] => {
+      const fit = { size: pick(style.maskSize || 'auto', i), position: pick(style.maskPosition || '0% 0%', i), repeat: pick(style.maskRepeat || 'repeat', i) };
+      const src = urlOf(image);
+      return src ? [{ ...at, src: this.address(src), fit }] : image.includes('gradient(') ? [{ ...at, paint: image, fit }] : [];
+    });
+    return /intersect|source-in/.test(how) ? masks : masks.slice(0, 1);
   }
 
   private address(src: string) {
@@ -800,7 +894,7 @@ class Reader {
     }
   }
 
-  private backgrounds(into: Op[], style: CSSStyleDeclaration, box: Box, r: Radii, common: Common, mask: ReturnType<Reader['maskOf']>, element: Element | null) {
+  private backgrounds(into: Op[], style: CSSStyleDeclaration, box: Box, r: Radii, common: Common, element: Element | null) {
     const images = splitList(style.backgroundImage);
     const pick = (value: string, i: number) => {
       const list = splitList(value);
@@ -815,7 +909,7 @@ class Reader {
       if (pick(style.backgroundAttachment, i) === 'fixed' && fit.size === 'auto') fit.size = 'cover';
       const src = urlOf(image);
       if (src) into.push({ ...at, kind: 'image', src: this.address(src), fit, r });
-      else if (image.includes('gradient(')) into.push({ ...at, kind: 'fill', paint: image, r, fit, mask });
+      else if (image.includes('gradient(')) into.push({ ...at, kind: 'fill', paint: image, r, fit });
       else if (element && !this.remarks.includes(`background ${image.slice(0, 24)}`)) this.remarks.push(`background ${image.slice(0, 24)}`);
     }
   }
@@ -910,7 +1004,7 @@ class Reader {
   }
 
   private cut(op: Op, lift: number, state: State) {
-    if (op.w * op.h > 600_000 || op.w < 2 || op.h < 2) return;
+    if (op.w * op.h > 600_000 || op.w < 2 || op.h < 2 || !this.whole(op, state) || /blur/.test(state.filter)) return;
     this.cuts.push({ op, lift, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
   }
 
@@ -931,14 +1025,16 @@ class Reader {
     const value = is(element, 'SELECT') ? (element.selectedOptions[0]?.text ?? '') : element.value;
     const hint = !value && !(is(element, 'SELECT'));
     const secret = is(element, 'INPUT') && element.type === 'password';
-    const shown = hint ? element.placeholder : secret ? '•'.repeat(value.length) : value;
-    if (!shown) return;
+    const said = hint ? element.placeholder : secret ? '•'.repeat(value.length) : value;
+    if (!said) return;
+    const shown = cased(said, hint ? realm.win.getComputedStyle(element, '::placeholder').textTransform : style.textTransform);
+    const spacing = hint ? realm.win.getComputedStyle(element, '::placeholder').letterSpacing : style.letterSpacing;
     const color = hint ? realm.win.getComputedStyle(element, '::placeholder').color : style.color;
     const alpha = hint ? parseFloat(realm.win.getComputedStyle(element, '::placeholder').opacity) || 1 : 1;
     const font = fontOf(style);
     const m = fontMetrics(font);
     const pressed = is(element, 'INPUT') && /^(button|submit|reset)$/.test(element.type);
-    const wide = widthOf(shown, font);
+    const wide = widthOf(shown, font, spacing);
     const line = parseFloat(style.lineHeight) || m.ascent + m.descent;
     const middle = is(element, 'TEXTAREA') ? box.y + line / 2 : box.y + box.h / 2;
     const x = pressed || style.textAlign === 'center' ? box.x + (box.w - wide) / 2 : box.x;
@@ -947,7 +1043,7 @@ class Reader {
       ...this.common({ x, y: middle - line / 2, w: wide, h: line }, state),
       alpha: state.alpha * alpha,
       clips: [...state.clips, clip],
-      kind: 'text', text: shown, font, paint: color, over: null, spacing: '0px',
+      kind: 'text', text: shown, font, paint: color, over: null, spacing: spacing === 'normal' ? '0px' : spacing,
       baseline: middle + (m.ascent - m.descent) / 2, lines: [], rtl: style.direction === 'rtl'
     });
   }
@@ -956,10 +1052,13 @@ class Reader {
   private marker(element: HTMLElement, style: CSSStyleDeclaration, state: State) {
     const type = style.listStyleType;
     if (type === 'none' || style.visibility !== 'visible') return;
+    const arrow = /^disclosure-(open|closed)$/.exec(type)?.[1];
     const range = realm.doc.createRange();
     range.selectNodeContents(element);
     const first = range.getClientRects()[0];
     if (!first) return;
+    // In the line itself, in front of its first word.
+    const within = style.listStylePosition === 'inside';
     const own = realm.win.getComputedStyle(element, '::marker');
     const font = fontOf(own.fontSize ? own : style);
     const m = fontMetrics(font);
@@ -968,15 +1067,19 @@ class Reader {
     const start = (element.parentElement as HTMLOListElement | null)?.start ?? 1;
     const n = (element as HTMLLIElement).value || start + at;
     const letter = String.fromCharCode(97 + ((n - 1) % 26));
-    const text = ({ disc: '•', circle: '◦', square: '▪', 'lower-alpha': `${letter}.`, 'upper-alpha': `${letter.toUpperCase()}.` } as Record<string, string>)[type] ?? (/^["']/.test(type) ? type.slice(1, -1) : `${n}.`);
+    const text = arrow ? (arrow === 'open' ? '▾' : '▸') : ({ disc: '•', circle: '◦', square: '▪', 'lower-alpha': `${letter}.`, 'upper-alpha': `${letter.toUpperCase()}.` } as Record<string, string>)[type] ?? (/^["']/.test(type) ? type.slice(1, -1) : `${n}.`);
     const size = parseFloat(style.fontSize);
     const dot = text === '•' || text === '◦' || text === '▪';
     const line = parseFloat(style.lineHeight) || (m.ascent + m.descent);
     const w = dot ? size * 0.36 : widthOf(text, font);
     const y = this.boxOf(first).y;
-    const x = box.x - w - (dot ? size * 0.5 : size * 0.3);
+    const x = within ? this.boxOf(first).x - w - size * (arrow ? 0.12 : 0.3) : box.x - w - size * 0.3;
     if (dot) {
-      const [cx, cy, r] = [x + w / 2, y + Math.min(line, first.height) / 2 + size * 0.06, size * 0.17];
+      // Where browsers put it: a third of the letters' height across, on their middle.
+      const third = (m.ascent * 2) / 3;
+      const r = (third + 1) / 4;
+      const start = within ? this.boxOf(first).x - r * 2 - 8 : box.x - third - 8;
+      const [cx, cy] = [start + r, y + (first.height - m.ascent - m.descent) / 2 + (m.ascent - third) * 1.5 + r];
       state.layer.flow.push({ ...this.common({ x: cx - r, y: cy - r, w: r * 2, h: r * 2 }, state), kind: 'fill', paint: own.color || style.color, r: text === '▪' ? FLAT : [r, r, r, r] });
       return;
     }
@@ -1035,7 +1138,8 @@ class Reader {
       const beside = near && this.boxOf(near);
       const [ml, mr, mt, mb] = [px(style.marginLeft), px(style.marginRight), px(style.marginTop), px(style.marginBottom)];
       if (inline && !(flex && host.flexDirection.startsWith('column'))) {
-        if (beside) x = which === '::before' ? beside.x - w - mr : beside.x + beside.w + ml;
+        const gap = flex ? px(host.columnGap) : 0;
+        if (beside) x = which === '::before' ? beside.x - w - mr - gap : beside.x + beside.w + ml + gap;
         else x = host.textAlign === 'center' || (flex && host.justifyContent === 'center') ? edge.x + (end.x - edge.x - w) / 2 : edge.x + ml;
         const middle = beside && !flex ? beside.y + beside.h / 2 : (edge.y + end.y) / 2;
         y = middle - h / 2 + (mt - mb) / 2;
@@ -1063,6 +1167,8 @@ class Reader {
     if (layer) (layer.z < 0 ? from.context.under : from.context.over).push(layer);
     if (placed) state.clips = blockOf(element) === element ? from.clips : from.held;
     const into = layer ? layer.flow : from.layer.flow;
+    const masks = this.masksOf(style, box, radiiOf(style, box), state.turn);
+    if (masks.length) state.masks = [...(state.masks ?? []), ...masks];
     this.paintBox(into, style, box, radiiOf(style, box), state, null);
     if (picture) into.push({ ...this.common(box, state), kind: 'image', src: this.address(picture), fit: { size: '100% 100%', position: '0 0', repeat: 'no-repeat' }, r: FLAT });
     if (!words.trim()) return;
@@ -1087,13 +1193,16 @@ class Reader {
     const spacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
     const ink = state.ink && isClear(inkOf(style)) ? state.ink : null;
     const paint = ink?.paint ?? inkOf(style);
-    if (isClear(paint)) return;
+    const { webkitTextStrokeWidth: width, webkitTextStrokeColor: tint } = style as unknown as Record<string, string>;
+    const stroke = parseFloat(width) > 0 && !isClear(tint) ? { color: tint, width: parseFloat(width) } : undefined;
+    if (isClear(paint) && !stroke) return;
     const size = parseFloat(style.fontSize);
     const rtl = style.direction === 'rtl';
     // An ellipsis stands in for whatever doesn't fit.
     const cutOff = style.textOverflow === 'ellipsis' && style.overflowX !== 'visible' && parent.scrollWidth > parent.clientWidth + 1;
     const limit = cutOff ? this.boxOf(parent.getBoundingClientRect()).x + parent.clientWidth - (parseFloat(style.paddingRight) || 0) : Infinity;
 
+    let before: Extract<Op, { kind: 'text' }> | null = null;
     const push = (text: string, rect: DOMRect) => {
       const seen = this.boxOf(rect);
       let box = seen;
@@ -1109,12 +1218,15 @@ class Reader {
         text += '…';
         box = { ...box, w: widthOf(text, font, spacing) };
       }
-      const op: Op = {
+      const op: Extract<Op, { kind: 'text' }> = {
         ...this.common(box, state), kind: 'text', text: cased(text, style.textTransform), font, paint,
-        over: ink?.box ?? null, spacing, baseline, lines: linesOf(style, baseline, size), rtl
+        over: ink?.box ?? null, stroke, spacing, baseline, lines: linesOf(state.deco ?? style, baseline, size), rtl
       };
+      // An underline runs on under the space between two words.
+      if (before?.lines.length && op.lines.length && Math.abs(before.baseline - baseline) < 1 && box.x > before.x) for (const line of before.lines) line.w = box.x - before.x;
+      before = op;
       state.layer.flow.push(op);
-      if (state.title && !state.turn && state.alpha > 0.4) this.cut(op, state.title, state);
+      if (state.title && !state.turn && !isClear(paint) && state.alpha > 0.4) this.cut(op, state.title, state);
       return box.x + box.w < limit;
     };
 
@@ -1154,6 +1266,8 @@ class Reader {
     let found: { name: string; y: number; at?: Element }[] = [];
     const topOf = (element: Element) => this.boxOf(element.getBoundingClientRect()).y;
     const neat = (text: string) => {
+      // A number says nothing on its own.
+      if (!/\p{L}/u.test(text)) return '';
       const line = text.replace(/[\u200b#¶]/g, '').replace(/\s+/g, ' ').trim();
       if (line.length <= 18) return line;
       const cut = line.slice(0, 18);
@@ -1166,10 +1280,12 @@ class Reader {
         return element ? [{ name, y: topOf(element), at: element }] : [];
       });
     }
-    const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
+    const seenHead = (h: Element) => {
       const own = realm.win.getComputedStyle(h);
       return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
-    });
+    };
+    const heads = [...scope.querySelectorAll('h1,h2')].filter(seenHead);
+    const heads3 = [...scope.querySelectorAll('h3,h4,h5,h6')].filter(seenHead);
     if (!settings.sections) {
       // The site's own menu knows its sections best.
       const seen = new Set<Element>();
@@ -1178,7 +1294,10 @@ class Reader {
         const target = realm.doc.getElementById(decodeURIComponent(link.hash.slice(1)));
         if (!target || seen.has(target) || !scope.contains(target) || !target.getClientRects().length) continue;
         seen.add(target);
-        const name = neat(wordsOf(link));
+        // The site's name leads to the top of the page, which is called by its title.
+        const whole = target.contains(scope) || target.getBoundingClientRect().height > this.scroller.height * 0.8;
+        const title = whole && scope.querySelector('h1');
+        const name = whole ? (title && wordsOf(title).trim().length <= 18 && neat(titled(title))) || 'Top' : neat(titled(link));
         if (name) found.push({ name, y: topOf(target), at: target });
       }
       if (found.length >= 3) {
@@ -1186,22 +1305,41 @@ class Reader {
         const kinds = new Set([...seen].map((target) => (target.matches('h1,h2') ? target : target.querySelector('h1,h2'))?.tagName));
         for (const h of heads) {
           const y = topOf(h) - 24;
-          const name = neat(wordsOf(h));
+          const name = neat(titled(h));
           if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: h });
         }
       } else {
-        found = heads.map((h) => ({ name: neat(wordsOf(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
+        found = heads.map((h) => ({ name: neat(titled(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
+        // A page of few headings is told by its next smaller ones, as long as they don't sit in a grid of many alike.
+        let best: typeof found = [];
+        const reachOf = (list: typeof found) => (list.length ? list[list.length - 1].y - list[0].y + 1 : 0);
+        const large: typeof found = [];
+        for (const tag of found.length > 2 ? [] : ['H3', 'H4', 'H5', 'H6']) {
+          const next = heads3.filter((h) => h.tagName === tag);
+          const rows: { name: string; y: number; at: Element }[] = [];
+          for (const h of next.sort((a, b) => topOf(a) - topOf(b))) {
+            const name = neat(titled(h));
+            if (name && (!rows.length || topOf(h) - 24 - rows[rows.length - 1].y > 60)) rows.push({ name, y: topOf(h) - 24, at: h });
+          }
+          if (!rows.length || next.length / rows.length > 2 || new Set(rows.map((r) => r.name)).size < rows.length) continue;
+          // Ones set clearly larger than plain text are titles whatever their level.
+          if (found.length + large.length < 3) large.push(...rows.filter((r) => parseFloat(realm.win.getComputedStyle(r.at).fontSize) >= 19 && !large.some((s) => Math.abs(s.y - r.y) < 90)));
+          // Failing those, the ones that go furthest down the page.
+          if (reachOf(rows) > reachOf(best) * 1.3) best = rows;
+        }
+        found.push(...(large.length ? large : best).filter((r) => !found.some((s) => Math.abs(s.y - r.y) < 90)));
       }
       found.sort((a, b) => a.y - b.y);
-      found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > 60);
+      // A line right under the title goes with it.
+      found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > (found[i - 1].at?.matches('h1') ? 90 : 60));
       found = found.filter((s) => s.y >= from - 40 && s.y < height);
       if (this.source.name && !(this.source.first && this.source.last)) {
         // Among others, a page is one entry of its own, by the name it was given.
         found = [{ name: this.source.name, y: from }];
       } else if (!found.length || found[0].y - from > 500 || (found[0].y - from > 100 && !found[0].at?.matches('h1') && !found[0].at?.querySelector('h1'))) found.unshift({ name: this.source.name ?? 'Top', y: from });
-      if (found.length > 10) {
-        const every = (found.length - 1) / 9;
-        found = Array.from({ length: 10 }, (_, i) => found[Math.round(i * every)]);
+      if (found.length > 16) {
+        const every = (found.length - 1) / 15;
+        found = Array.from({ length: 16 }, (_, i) => found[Math.round(i * every)]);
       }
     }
     found.sort((a, b) => a.y - b.y);
@@ -1216,12 +1354,28 @@ class Reader {
       ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true }))
     ];
     type Mark = (typeof marks)[number];
+    /** Whether the page is light at a point: by the colour laid there, or over a picture by the words on it. */
+    const paleAt = (x: number, y: number) => {
+      const light = (color: string, under: string) => toRgb(color, under).reduce((sum, v) => sum + v, 0) > 1.5;
+      let color = this.background;
+      let pictured = false;
+      for (const op of this.raw) {
+        if ((op.kind !== 'fill' && op.kind !== 'image') || op.alpha < 0.6 || op.turn || op.w < 60 || op.h < 30 || op.x > x || op.x + op.w < x || op.y > y || op.y + op.h < y) continue;
+        if (op.clips.some((c) => x < c.x || x > c.x + c.w || y < c.y || y > c.y + c.h)) continue;
+        if (op.kind === 'image') pictured = true;
+        else if (op.paint.includes('gradient(')) [color, pictured] = [over(COLOR.exec(op.paint)?.[0] ?? color, color), false];
+        else [color, pictured] = [over(op.paint, color), pictured && toRgb(op.paint, '#000').join() !== toRgb(op.paint, '#fff').join()];
+      }
+      if (!pictured) return light(color, '#fff');
+      const near = words.reduce<Op | null>((best, op) => (Math.abs(op.y + op.h / 2 - y) < 60 && op.x > x - 20 && (!best || op.x < best.x) ? op : best), null);
+      return near?.kind === 'text' && !near.paint.includes('gradient(') ? !light(near.paint, color) : light(color, '#fff');
+    };
     /** The left of a mark, or of whatever stands before it on its line, so the line runs over nothing. */
     const reach = (mark: Mark): Target => {
       const y = mark.y + Math.min(mark.h / 2, 150);
       let stop = mark;
       for (const m of marks) if (m.x < stop.x - 1 && m.y + 2 < y && m.y + m.h - 2 > y) stop = m;
-      return { x: stop.x - (stop.solid ? 0 : 10) - width / 2, y, h: stop.top / (stop.solid ? 1 : 2) };
+      return { x: stop.x - (stop.solid ? 0 : 10) - width / 2, y, h: stop.top / (stop.solid ? 1 : 2), pale: paleAt(stop.x - 14, y) };
     };
     const leftmost = (from: Mark[]) => from.reduce<Mark | null>((best, m) => (!best || m.x < best.x ? m : best), null);
     const inBox = (m: Box, box: Box) => m.x + m.w / 2 > box.x - 4 && m.x + m.w / 2 < box.x + box.w + 4 && m.y + m.h / 2 > box.y && m.y + m.h / 2 < box.y + box.h;
@@ -1239,7 +1393,7 @@ class Reader {
     const lists = (within: Element, top: number, end: number): Box[][] => {
       const kinds = new Map<string, Box[]>();
       for (const child of within.children) {
-        if (child.matches('nav,footer,dialog,aside,p,br,script,style,svg') || !child.getClientRects().length) continue;
+        if (child.matches('nav,footer,dialog,aside,p,br,script,style,svg,code,span') || within.matches('pre,code') || !child.getClientRects().length) continue;
         const box = boxOf(child);
         if (box.h < 12 || box.w < 60 || box.y < top || box.y + box.h > end + 30 || !marks.some((m) => inBox(m, box))) continue;
         const kind = `${child.tagName} ${within.matches('ul,ol,dl') ? '' : child.getAttribute('class') ?? ''}`;
@@ -1259,7 +1413,7 @@ class Reader {
       }
       if (found.length) return found;
       return [...within.children].flatMap((child) => {
-        if (child.matches('nav,footer,dialog,aside,svg')) return [];
+        if (child.matches('nav,footer,dialog,aside,svg,pre')) return [];
         // One that leaves no trace in the layout has no box of its own, only children.
         if (!child.getClientRects().length) return realm.win.getComputedStyle(child).display === 'contents' ? lists(child, top, end) : [];
         const box = boxOf(child);
@@ -1290,8 +1444,8 @@ class Reader {
       const main = all.filter((rows) => span(rows) > body * 0.2).flat().flatMap((box) => item(box) ?? []).filter((t) => t.x + width / 2 < left + width * 0.2);
       if (!main.length) {
         // A section that is one picture or chart.
-        const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
-        if (picture) return [{ x: picture.x - 4 - width / 2, y: picture.y + picture.h / 2, h: 0 }];
+        const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.h > 120 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
+        if (picture) return [{ x: picture.x - 4 - width / 2, y: picture.y + picture.h / 2, h: 0, pale: paleAt(picture.x - 14, picture.y + picture.h / 2) }];
       }
       const items = main.length ? main : [item({ x: 0, y: from - 2, w: width, h: end - from })].filter((t) => t !== null);
       return items.sort((a, b) => a.y - b.y).filter((t, i, every) => i === 0 || t.y - every[i - 1].y > 8);
@@ -1362,6 +1516,9 @@ function wordsOf(element: Element) {
   }
   return said;
 }
+
+/** The same, in the letters it is shown in. */
+const titled = (element: Element) => cased(wordsOf(element), realm.win.getComputedStyle(element).textTransform === 'capitalize' ? 'capitalize' : 'none');
 
 /** A shadow with no blur and no spread is a line along one side: a divider, not an edge. */
 function goesRound(shadow: string) {
@@ -1439,8 +1596,10 @@ function linesOf(style: CSSStyleDeclaration, baseline: number, size: number) {
   const h = parseFloat(style.textDecorationThickness) || Math.max(1, size / 16);
   const drop = parseFloat(style.textUnderlineOffset) || size * 0.12;
   const lines = [];
-  if (kind.includes('underline')) lines.push({ y: baseline + drop, h });
-  if (kind.includes('line-through')) lines.push({ y: baseline - size * 0.28, h });
+  const color = style.textDecorationColor || style.color;
+  if (isClear(color)) return [];
+  if (kind.includes('underline')) lines.push({ y: baseline + drop, h, color });
+  if (kind.includes('line-through')) lines.push({ y: baseline - size * 0.28, h, color });
   return lines;
 }
 
@@ -1507,12 +1666,12 @@ export function toRgb(color: string, under = '#fff'): Rgb {
 const SVG_PAINT = [
   'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
   'opacity', 'visibility', 'display', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'letter-spacing',
-  'transform', 'transform-origin', 'transform-box', 'mix-blend-mode'
+  'transform', 'transform-origin', 'transform-box', 'mix-blend-mode', 'clip-path', 'filter'
 ];
 /** What each is when nothing sets it, so it can be left out. */
 const SVG_PLAIN: Record<string, string> = {
   'fill-opacity': '1', 'fill-rule': 'nonzero', 'stroke-width': '1px', 'stroke-opacity': '1', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter', 'stroke-dasharray': 'none',
-  'stroke-dashoffset': '0px', opacity: '1', visibility: 'visible', transform: 'none', 'mix-blend-mode': 'normal', stroke: 'none', 'dominant-baseline': 'auto', 'text-anchor': 'start', 'letter-spacing': 'normal'
+  'stroke-dashoffset': '0px', opacity: '1', visibility: 'visible', transform: 'none', 'mix-blend-mode': 'normal', stroke: 'none', 'clip-path': 'none', filter: 'none', 'dominant-baseline': 'auto', 'text-anchor': 'start', 'letter-spacing': 'normal'
 };
 
 /** An inline drawing as a picture of its own, with its colours written in. */
@@ -1522,16 +1681,28 @@ function serialize(svg: SVGSVGElement, box: Box) {
   const to = [copy, ...copy.querySelectorAll('*')];
   from.forEach((element, i) => {
     const computed = realm.win.getComputedStyle(element);
+    // A shape kept to be used elsewhere takes the colours of where it is used, unless it has its own.
+    const kept = element.closest('defs,symbol') && element.parentElement ? realm.win.getComputedStyle(element.parentElement) : null;
     const inDefs = i > 0 && computed.display === 'none' ? [] : SVG_PAINT;
     to[i].removeAttribute('class');
     to[i].setAttribute(
       'style',
       inDefs
         .map((name) => [name, computed.getPropertyValue(name)])
-        .filter(([name, value]) => value && SVG_PLAIN[name] !== value && !(i === 0 && /^(transform|opacity|display|visibility|mix)/.test(name)) && !(name.startsWith('transform-') && computed.transform === 'none') && !(/^(font|text|letter|dominant)/.test(name) && !/^t(ext|span)$/i.test(element.tagName)) && !(name.startsWith('stop') && element.tagName !== 'stop'))
+        .filter(([name, value]) => value && !(kept && /^(fill|stroke)/.test(name) && kept.getPropertyValue(name) === value && !element.hasAttribute(name)) && SVG_PLAIN[name] !== value && !(i === 0 && /^(transform|opacity|display|visibility|mix|clip|filter)/.test(name)) && !(name.startsWith('transform-') && computed.transform === 'none') && !(/^(font|text|letter|dominant)/.test(name) && !/^t(ext|span)$/i.test(element.tagName)) && !(name.startsWith('stop') && element.tagName !== 'stop'))
         .map(([name, value]) => `${name}:${value.replace(/url\("[^"#]*#/g, 'url("#')}`)
         .join(';')
     );
+  });
+  // A drawing that moves by itself would start over: it is kept as it stands now.
+  from.forEach((element, i) => {
+    if (!/^(animate|animateTransform|animateMotion|set)$/.test(element.tagName)) return;
+    const moved = element.parentElement as (Element & Record<string, unknown>) | null;
+    const name = element.getAttribute('attributeName') ?? '';
+    const now = (moved?.[name] as SVGAnimatedLength | undefined)?.animVal;
+    const twin = to[from.indexOf(moved!)];
+    if (now && typeof (now as SVGLength).value === 'number') twin?.setAttribute(name, String((now as SVGLength).value));
+    to[i].remove();
   });
   // Shapes kept in a sprite elsewhere on the page come along.
   const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');

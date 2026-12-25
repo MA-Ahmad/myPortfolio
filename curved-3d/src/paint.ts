@@ -15,7 +15,7 @@ export class Pictures {
     const wanted = new Set<string>();
     for (const op of ops) {
       if (op.kind === 'image' && op.src && !this.found.has(op.src)) wanted.add(op.src);
-      if (op.kind === 'fill' && op.mask && !this.found.has(op.mask.src)) wanted.add(op.mask.src);
+      for (const mask of op.masks ?? []) if (mask.src && !this.found.has(mask.src)) wanted.add(mask.src);
     }
     if (!wanted.size) return void (await held);
     let waiting = true;
@@ -116,8 +116,58 @@ export function settle(g: CanvasRenderingContext2D) {
   g.textBaseline = 'alphabetic';
 }
 
+/** Paints one piece by itself, takes away what its masks hide, and lays down what is left. */
+function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
+  const t = g.getTransform();
+  const by = spill(op) + 1;
+  const [x, y] = [Math.max(0, Math.floor(t.a * (op.x - by) + t.e)), Math.max(0, Math.floor(t.d * (op.y - by) + t.f))];
+  const w = Math.min(g.canvas.width, Math.ceil(t.a * (op.x + op.w + by) + t.e)) - x;
+  const h = Math.min(g.canvas.height, Math.ceil(t.d * (op.y + op.h + by) + t.f)) - y;
+  if (w <= 0 || h <= 0) return;
+  const sheet = () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const c = canvas.getContext('2d')!;
+    settle(c);
+    c.setTransform(t.a, 0, 0, t.d, t.e - x, t.f - y);
+    return c;
+  };
+  const piece = sheet();
+  put(piece, { ...op, masks: undefined, blend: '' }, scale, pictures);
+  for (const mask of op.masks!) {
+    const c = sheet();
+    if (mask.turn) about(c, mask, mask.turn);
+    c.beginPath();
+    rounded(c, mask, mask.r);
+    const { hole } = mask;
+    if (hole) {
+      const inner = { x: mask.x + hole.l, y: mask.y + hole.t, w: mask.w - hole.l - hole.r, h: mask.h - hole.t - hole.b };
+      rounded(c, inner, mask.r.map((r) => Math.max(0, r - hole.t)) as unknown as Radii);
+      c.fill('evenodd');
+    } else {
+      c.clip();
+      const image = mask.src ? pictures.get(mask.src) : null;
+      if (mask.src && !image) return;
+      try {
+        lay(c, mask, image ? natural(image, mask) : null, mask.fit, scale, (one, at) => (image ? one.drawImage(image, at.x, at.y, at.w, at.h) : flood(one, mask.paint!, at, at)));
+      } catch {
+        // A gradient this canvas can't make: better the whole piece than none of it.
+        continue;
+      }
+    }
+    piece.setTransform(1, 0, 0, 1, 0, 0);
+    piece.globalCompositeOperation = 'destination-in';
+    piece.drawImage(c.canvas, 0, 0);
+  }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (op.blend) g.globalCompositeOperation = op.blend as GlobalCompositeOperation;
+  g.drawImage(piece.canvas, x, y);
+  g.restore();
+}
+
 /** Paints one piece, inside whatever cuts it off. */
 export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
+  if (op.masks?.length) return masked(g, op, scale, pictures);
   g.save();
   try {
     for (const c of op.clips) {
@@ -404,25 +454,19 @@ function flood(g: CanvasRenderingContext2D, ink: Paint, over: Box, area: Box) {
   g.restore();
 }
 
-function draw(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures): void {
+/** On whole pixels, as a browser lays its boxes, so that two that touch leave no hairline between them. */
+function snapped<T extends Op>(op: T, scale: number): T {
+  if (op.turn || (op.kind !== 'fill' && op.kind !== 'image') || op.w < 24 || op.h < 24 || op.r.some((r) => r > 0)) return op;
+  const at = (v: number) => Math.round(v * scale) / scale;
+  const [x, y] = [at(op.x), at(op.y)];
+  return { ...op, x, y, w: at(op.x + op.w) - x, h: at(op.y + op.h) - y };
+}
+
+function draw(g: CanvasRenderingContext2D, drawn: Op, scale: number, pictures: Pictures): void {
+  const op = snapped(drawn, scale);
   const { x, y, w, h } = op;
   switch (op.kind) {
     case 'fill': {
-      if (op.mask) {
-        const image = pictures.get(op.mask.src);
-        if (!image) return;
-        const off = document.createElement('canvas');
-        off.width = Math.max(1, Math.ceil(w * scale));
-        off.height = Math.max(1, Math.ceil(h * scale));
-        const o = off.getContext('2d')!;
-        settle(o);
-        o.scale(off.width / w, off.height / h);
-        o.translate(-x, -y);
-        lay(o, op, natural(image, op), op.mask.fit, scale, (c, at) => c.drawImage(image, at.x, at.y, at.w, at.h));
-        o.globalCompositeOperation = 'source-in';
-        flood(o, op.paint, op, op);
-        return g.drawImage(off, x, y, w, h);
-      }
       if (!op.paint.includes('gradient(')) {
         g.fillStyle = op.paint;
         g.beginPath();
@@ -528,6 +572,14 @@ function draw(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pict
       g.direction = op.rtl ? 'rtl' : 'ltr';
       g.textAlign = 'left';
       g.fillStyle = op.over ? inkFor(g, op.paint, op.over) : op.paint;
+      if (op.stroke) {
+        // Half of it falls inside the letters and is under them where they are filled.
+        g.strokeStyle = op.stroke.color;
+        g.lineWidth = op.stroke.width;
+        g.lineJoin = 'miter';
+        g.miterLimit = 4;
+        g.strokeText(op.text, x, op.baseline);
+      }
       if ('letterSpacing' in g || op.spacing === '0px') g.fillText(op.text, x, op.baseline);
       else {
         let at = x;
@@ -536,7 +588,10 @@ function draw(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pict
           at += (g as CanvasRenderingContext2D).measureText(char).width + parseFloat(op.spacing);
         }
       }
-      for (const line of op.lines) g.fillRect(x, line.y, w, line.h);
+      for (const line of op.lines) {
+        g.fillStyle = line.color;
+        g.fillRect(x, line.y, line.w ?? w, line.h);
+      }
     }
   }
 }

@@ -27,6 +27,11 @@ export class Pieces {
   }
   private k: number;
 
+  /** Whether the site's settings name an element. */
+  asked(element: Element) {
+    return this.raised.has(element);
+  }
+
   /** How far a heading's words stand up, or 0. */
   title(element: Element, style: CSSStyleDeclaration): number {
     if (element.matches(this.flat)) return 0;

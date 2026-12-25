@@ -1,27 +1,23 @@
 /**
- * Opens each site in bench/sites.json in the curved view and keeps, for each screen size, pictures of
+ * Opens each site in bench/sites.json (or, for `open`, bench/open-sites.json) in the curved view and keeps, for each screen size, pictures of
  * it on the way down, the page as the reader painted it beside the real one, and a report.
  *
  *   node bench/run.mjs [name...] [--sizes=desktop,phone] [--out=dir]
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { here, launch, pick, wire } from './shared.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
-const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
 const only = args.filter((a) => !a.startsWith('--'));
 const out = flag('out', join(here, 'out'));
 const SIZES = { desktop: { width: 1440, height: 900 }, laptop: { width: 1024, height: 768 }, phone: { width: 390, height: 844 } };
 const sizes = flag('sizes', 'desktop').split(',');
-const sites = JSON.parse(readFileSync(join(here, 'sites.json'), 'utf8')).filter((s) => !only.length || only.includes(s.name));
+const sites = await pick(only);
 mkdirSync(out, { recursive: true });
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const kit = (file) => readFileSync(join(here, '..', 'dist', file), 'utf8');
+const browser = await launch();
 
 async function run(site, size) {
   const id = `${site.name}-${size}`;
@@ -31,7 +27,7 @@ async function run(site, size) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)));
   page.on('console', (m) => m.text().includes('curved-3d') && errors.push(m.text().slice(0, 600)));
-  await page.route('**/__curved/*', (route) => route.fulfill({ contentType: 'text/javascript', body: kit(route.request().url().split('/').pop()) }));
+  await wire(page);
   await page.goto(site.url, { waitUntil: 'load', timeout: 30000 });
   await page.waitForTimeout(site.wait ?? 1500);
   const before = await page.evaluate(() => ({ html: document.documentElement.className, h: document.documentElement.scrollHeight }));
@@ -39,7 +35,7 @@ async function run(site, size) {
   await page.screenshot({ path: flat, fullPage: true });
   await page.waitForTimeout(200);
   await page.addScriptTag({ type: 'module', content: `import { curved3d } from '/__curved/curved-3d.js'; window.view = curved3d(${JSON.stringify(site.settings ?? {})}); window.t0 = performance.now(); window.opened = window.view.open().then((ok) => ({ ok, ms: Math.round(performance.now() - window.t0) }));` });
-  const opened = await page.evaluate(async () => { while (!window.opened) await new Promise((r) => setTimeout(r, 30)); return window.opened; });
+  const opened = await page.evaluate(async () => { for (let i = 0; !window.opened && i < 300; i++) await new Promise((r) => setTimeout(r, 30)); return window.opened ?? { ok: false }; });
   if (!opened.ok) {
     await context.close();
     return { id, failed: true, errors };
@@ -68,7 +64,8 @@ const jobs = sites.flatMap((site) => sizes.map((size) => [site, size]));
 await Promise.all(
   Array.from({ length: Number(flag('jobs', 3)) }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
-      const result = await run(...job).catch((e) => ({ id: `${job[0].name}-${job[1]}`, failed: true, errors: [e.message.slice(0, 500)] }));
+      const late = new Promise((_, no) => setTimeout(() => no(new Error('took over 55 s')), 55000).unref());
+      const result = await Promise.race([run(...job), late]).catch((e) => ({ id: `${job[0].name}-${job[1]}`, failed: true, errors: [e.message.slice(0, 500)] }));
       results.push(result);
       const { sheet, sections, raised, notes, pictures, frame, opened, clean, errors, failed } = result; console.log(result.id, failed ? 'FAILED' : `${opened}ms clean=${clean} ${sheet.width}x${sheet.height}`, JSON.stringify({ sections: sections?.map((s) => s.name), raised, notes, blocked: pictures?.blocked.map((b) => b.slice(0, 80)), frame, errors }));
     }

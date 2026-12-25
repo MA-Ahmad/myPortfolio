@@ -4,7 +4,7 @@ import {
   PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
-import type { Pages } from './pages';
+import { fetchLate, type Pages } from './pages';
 import { type Pictures, paint, put, reaches, settle } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
@@ -132,7 +132,7 @@ export class Stage {
 
   /** Reads the page and gets everything ready to draw. False if there is nothing to read. */
   async load() {
-    await Promise.all([document.fonts.ready, this.pages.open()]);
+    await Promise.all([document.fonts.ready, this.pages.open(), fetchLate(document, 1500)]);
     forgetFonts(document);
     const { pictures } = this;
     let scan = this.pages.read(this.scroller, pictures);
@@ -157,7 +157,7 @@ export class Stage {
   }
 
   private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
-    for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || (op.kind === 'fill' && op.mask?.src === src))) tile.stale = true;
+    for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || op.masks?.some((mask) => mask.src === src))) tile.stale = true;
   };
 
   private build(scan: Scan) {
