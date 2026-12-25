@@ -31,7 +31,7 @@ import { type View, Path, shapeFor } from './path';
 import { Pictures, paint } from './paint';
 import { type Label, buildScenery } from './scenery';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
-import { groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
+import { groundFragment, groundVertex, lineFragment, lineVertex, machineFragment, machineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 
 const OPEN_MS = 1450;
 const CLOSE_MS = 1000;
@@ -50,6 +50,12 @@ const loadModel = () =>
   (model ??= fetch(PRODUCT.model)
     .then((response) => (response.ok ? response.arrayBuffer() : null))
     .catch(() => null));
+
+/** The other set of things beside the sheet, asked for with `?shapes=anatomy` and kept for the visit. */
+let machines: typeof import('./anatomy') | null = null;
+const loadMachines = async () => {
+  if (new URLSearchParams(location.search).get('shapes') === 'anatomy') machines ??= await import('./anatomy');
+};
 
 /** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
 export function warm() {
@@ -132,7 +138,7 @@ export class Stage {
   async load() {
     const scan = scanPage();
     if (!scan) return false;
-    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready]);
+    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready, loadMachines()]);
     if (this.dead) return false;
     this.build(scan);
     return true;
@@ -252,7 +258,13 @@ export class Stage {
       add(edges.geometry(), material(lineVertex, lineFragment, own, { transparent: true, depthWrite: false }), 5, true);
     }
 
-    this.labels = buildScenery(lines, scan, this.view.width < 768);
+    const phoneSize = this.view.width < 768;
+    if (machines) {
+      const solids = new machines.Solids();
+      this.labels = machines.buildAnatomy(lines, solids, scan, phoneSize);
+      // Pushed back a touch, so the lines along their edges are drawn in full.
+      add(solids.geometry(), material(machineVertex, machineFragment, base, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 3);
+    } else this.labels = buildScenery(lines, scan, phoneSize);
     add(lines.geometry(), material(lineVertex, lineFragment, base, { transparent: true, depthWrite: false }), 5, true);
     this.renderer.compile(this.scene, this.camera);
   }

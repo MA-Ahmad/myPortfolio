@@ -392,7 +392,7 @@ function browser(pen: Pen) {
 }
 
 /** The floor: rulers up both edges, long guide lines beyond them, and small cubes adrift. */
-function floor(lines: Lines, scan: Scan, edge: number, phoneSize: boolean) {
+export function floor(lines: Lines, scan: Scan, edge: number, phoneSize: boolean) {
   lines.seed = [-9999, 0, -1];
   const from = -1400;
   const to = scan.height + 1400;

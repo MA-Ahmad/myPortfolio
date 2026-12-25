@@ -48,6 +48,37 @@ const COMMON = /* glsl */ `
   }
 `;
 
+/** Things beside the sheet that turn or ride, and go out as they pass behind the section list. */
+const BESIDE = /* glsl */ `
+  uniform float uTime;
+  uniform vec2 uScreen;
+  uniform float uClear;
+  uniform float uEdge;
+
+  // Round and round, or to and fro where the reach is negative.
+  float turnOf(vec4 spin) {
+    return spin.w > 0.0 ? uTime * spin.z : 0.38 * sin(uTime * spin.z);
+  }
+
+  vec2 turned(vec2 p, float turn) {
+    return vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+  }
+
+  // A reach this large means it rides up and down instead, by spin.z.
+  float ride(vec4 spin) {
+    return spin.w > 500000.0 ? spin.z * (0.5 - 0.5 * cos(uTime * spin.x)) : 0.0;
+  }
+
+  // Judged by where the middle of the drawing is, so it goes out whole.
+  float clearOf(float x, float cy) {
+    if (cy < -9000.0 || uClear < 1.0 || x > -uEdge) return 1.0;
+    vec4 mid = projectionMatrix * modelViewMatrix * vec4(bend(-uEdge - 190.0, cy - uScroll, 80.0), 1.0);
+    vec2 at = mid.xy / mid.w * 0.5;
+    float near = 1.0 - smoothstep(1.3, 1.65, (at.x + 0.5) * uScreen.x / uClear);
+    return 1.0 - near * (1.0 - smoothstep(0.24, 0.33, abs(at.y)));
+  }
+`;
+
 export const solidVertex = /* glsl */ `${COMMON}
   in vec3 position;
   in vec2 uv;
@@ -173,42 +204,29 @@ export const groundFragment = /* glsl */ `
   }
 `;
 
-export const lineVertex = /* glsl */ `${COMMON}
+export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
   in vec3 position;
   in float alpha;
   in vec3 seed;
   in vec4 spin;
-  uniform float uTime;
   uniform vec2 uSkew;
-  uniform vec2 uScreen;
-  uniform float uClear;
-  uniform float uEdge;
   out float vAlpha;
   out float vFloor;
   void main() {
     float up = seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y);
     float over = hovered(seed.z);
-    float h = position.z * up + min(position.z, 1.0) * over * HOVER + 0.4;
+    float h = (position.z + ride(spin)) * up + min(position.z, 1.0) * over * HOVER + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
     vec2 p = position.xy;
-    if (spin.w != 0.0) {
-      // Round and round, or to and fro where the reach is negative.
-      float turn = spin.w > 0.0 ? uTime * spin.z : 0.38 * sin(uTime * spin.z);
-      p -= spin.xy;
-      p = vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+    if (spin.w != 0.0 && spin.w < 500000.0) {
+      p = turned(p - spin.xy, turnOf(spin));
       // The far side falls back, which is what gives a bundle of lines its form.
       vAlpha *= mix(0.22, 1.15, smoothstep(-1.0, 0.9, p.y / abs(spin.w)));
       p += spin.xy;
     }
     gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uSkew.x * (p.x - uSkew.y) * uOpen - uScroll, h), 1.0);
-    // A drawing passing behind the section list goes out whole, judged by where its middle is.
     vFloor = step(seed.x, -9000.0);
-    if (vFloor < 0.5 && uClear > 1.0 && position.x < -uEdge) {
-      vec4 mid = projectionMatrix * modelViewMatrix * vec4(bend(-uEdge - 190.0, seed.x - uScroll, 80.0), 1.0);
-      vec2 at = mid.xy / mid.w * 0.5;
-      float near = 1.0 - smoothstep(1.3, 1.65, (at.x + 0.5) * uScreen.x / uClear);
-      vAlpha *= 1.0 - near * (1.0 - smoothstep(0.24, 0.33, abs(at.y)));
-    }
+    vAlpha *= clearOf(position.x, seed.x);
     gl_Position.z -= 0.00004 * gl_Position.w;
   }
 `;
@@ -282,5 +300,65 @@ export const trackFragment = /* glsl */ `
     float up = gl_FragCoord.y / uScreen.y;
     a *= smoothstep(-0.04, 0.09, up) * mix(1.0, 0.7, smoothstep(0.75, 1.02, up));
     color = vec4(vec3(1.0), clamp(a, 0.0, 1.0) * smoothstep(0.35, 0.95, uOpen));
+  }
+`;
+
+/** The machines beside the sheet (`anatomy.ts`): near-black faces told apart by the way they look. */
+export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
+  in vec3 position;
+  in vec3 normal;
+  in vec2 look;
+  in vec3 seed;
+  in vec4 spin;
+  out vec3 vFacing;
+  out vec3 vNormal;
+  out vec3 vToward;
+  out vec2 vLook;
+  out float vShown;
+  void main() {
+    float up = rise(seed.x, seed.y);
+    vec2 p = position.xy;
+    vec3 n = normal;
+    if (spin.w != 0.0 && spin.w < 500000.0) {
+      float turn = turnOf(spin);
+      p = turned(p - spin.xy, turn) + spin.xy;
+      n.xy = turned(n.xy, turn);
+    }
+    float s = p.y - uScroll;
+    float lean = leanAt(s);
+    vec3 at = bend(p.x, s, (position.z + ride(spin)) * up);
+    vec4 seen = modelViewMatrix * vec4(at, 1.0);
+    vFacing = n;
+    vNormal = mat3(modelViewMatrix) * vec3(n.x, -cos(lean) * n.y + sin(lean) * n.z, sin(lean) * n.y + cos(lean) * n.z);
+    vToward = -seen.xyz;
+    vLook = look;
+    vShown = smoothstep(0.0, 0.35, up) * clearOf(position.x, seed.x);
+    gl_Position = projectionMatrix * seen;
+  }
+`;
+
+export const machineFragment = /* glsl */ `
+  precision highp float;
+  in vec3 vFacing;
+  in vec3 vNormal;
+  in vec3 vToward;
+  in vec2 vLook;
+  in float vShown;
+  out vec4 color;
+  ${FALLOFF}
+  void main() {
+    // Gone altogether once faded, rather than left as a black shape.
+    if (vShown < 0.02) discard;
+    vec3 n = normalize(vFacing);
+    // Lit from above and the left: tops lightest, the right-hand sides nearly black.
+    float light = 0.03 + 0.052 * max(n.z, 0.0) + 0.02 * max(-n.x, 0.0) + 0.012 * max(n.y, 0.0);
+    // Outside its outline a curved face turns out of sight; that is where its line is drawn.
+    float seen = abs(dot(normalize(vNormal), normalize(vToward)));
+    float line = vLook.y * (1.0 - smoothstep(0.5, 1.5, seen / max(fwidth(seen), 0.0001)));
+    light += vLook.y > 0.0 ? 0.05 * pow(max(dot(n, normalize(vec3(-0.55, 0.65, 0.35))), 0.0), 5.0) : 0.0;
+    light += vLook.x;
+    vec3 c = mix(vec3(light, light, light * 1.06), vec3(1.0), clamp(line * 0.72, 0.0, 1.0));
+    // It fades to the colour of the dark behind it (.void in curve.module.css).
+    color = vec4(mix(vec3(0.012, 0.012, 0.016), c, vShown * falloff() * smoothstep(0.1, 0.6, uOpen)), 1.0);
   }
 `;
