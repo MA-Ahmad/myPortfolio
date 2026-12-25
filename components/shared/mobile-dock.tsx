@@ -57,6 +57,7 @@ export function MobileDock() {
     <div
       ref={dockRef}
       data-redraw-ignore
+      data-mobile-dock
       className="fixed inset-x-0 bottom-0 z-[60] flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none md:hidden print:hidden"
     >
       <div className="pointer-events-auto relative flex items-center gap-2">

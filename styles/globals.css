@@ -1024,3 +1024,23 @@ html[data-redraw] [data-rd='on'] {
 header:has([data-command-menu-open]) {
   z-index: 70;
 }
+
+/* The 3D walk (components/walk) has the screen to itself, under the header, and is always dark. */
+html[data-walk] {
+  overflow: hidden;
+  background: #09090b;
+}
+html[data-walk] [data-redraw-scope] {
+  background: transparent;
+}
+html[data-walk] [data-redraw-scope] > :is(main, footer, .guide-rails, [data-mobile-dock]),
+html[data-walk] [data-redraw-scope] [data-redraw-rails] {
+  display: none;
+}
+/* Not quite opaque on purpose: Chrome cuts the canvas short under a solid bar. */
+html[data-walk] header.sticky {
+  background: rgb(9 9 11 / 96%);
+}
+html[data-walk] [aria-label='Toggle color mode'] {
+  visibility: hidden;
+}
