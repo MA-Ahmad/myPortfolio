@@ -1,0 +1,451 @@
+import {
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  GLSL3,
+  Group,
+  type IUniform,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  LineSegments,
+  Mesh,
+  PerspectiveCamera,
+  RawShaderMaterial,
+  Scene,
+  ShaderMaterial,
+  LinearSRGBColorSpace,
+  type Texture,
+  Vector2,
+  Vector3,
+  Vector4,
+  WebGLRenderer,
+  DoubleSide,
+  EqualStencilFunc,
+  IncrementStencilOp,
+  BufferAttribute
+} from 'three';
+import { FACE_FILLS, SHIFT_X, SHIFT_Y, VIEW_W } from 'components/portfolio/mark-isometric';
+import { PRODUCT } from 'data/profile';
+import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_HEIGHTS, dayHeight } from './build';
+import { type View, Path, shapeFor } from './path';
+import { Pictures, paint } from './paint';
+import { type Label, buildScenery } from './scenery';
+import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
+import { groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex } from './shaders';
+
+const OPEN_MS = 1450;
+const CLOSE_MS = 1000;
+const MARK_LIFT = 62;
+/** How quickly the sheet catches up with the page's own scroll position. */
+const FOLLOW_MS = 85;
+
+/** Kept between visits, and shared with the warm-up below. */
+const pictures = new Pictures();
+let model: Promise<ArrayBuffer | null> | null = null;
+
+const loadModel = () =>
+  (model ??= fetch(PRODUCT.model)
+    .then((response) => (response.ok ? response.arrayBuffer() : null))
+    .catch(() => null));
+
+/** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
+export function warm() {
+  const scan = scanPage();
+  if (!scan) return;
+  void pictures.load(scan.ops);
+  void loadModel();
+}
+
+type Uniforms = Record<string, IUniform>;
+
+export type Hit = { link: number; day: Day | null; solid: Solid | null };
+
+/** Everything a frame of the overlay needs to draw in step with the scene. */
+export type Frame = { scan: Scan; path: Path; scroll: number; open: number; labels: Label[]; hit: Hit; view: View; time: number };
+
+const NOTHING: Hit = { link: -1, day: null, solid: null };
+
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOpen = (t: number) => 1 - Math.pow(1 - t, 2.6);
+
+/** Draws the page as a sheet of its own and runs it: opening, following the scroll, and closing. */
+export class Stage {
+  scan!: Scan;
+  path!: Path;
+  open = 0;
+  hit: Hit = NOTHING;
+  onFrame: (frame: Frame) => void = () => {};
+  onClosed: () => void = () => {};
+
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private root = new Group();
+  private camera = new PerspectiveCamera();
+  private view: View = { width: 1, height: 1 };
+  private shared: Uniforms;
+  private model: ArrayBuffer | null = null;
+  private labels: Label[] = [];
+  private trash: { dispose(): void }[] = [];
+  private frame = 0;
+  private last = 0;
+  private started = 0;
+  private scroll = 0;
+  private wanted: 0 | 1 = 0;
+  private progress = 0;
+  private pointer: { x: number; y: number } | null = null;
+  private lean = { x: 0, y: 0 };
+  private hovers: { id: number; amount: number }[] = [];
+  private dead = false;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private reduced: boolean
+  ) {
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
+    // Colours are written as the page has them, so the flat sheet matches it exactly.
+    this.renderer.outputColorSpace = LinearSRGBColorSpace;
+    this.renderer.setClearColor(0x000000, 0);
+    this.scene.add(this.root);
+    this.shared = {
+      uPath: { value: null },
+      uStart: { value: 0 },
+      uStep: { value: 1 },
+      uScroll: { value: 0 },
+      uOpen: { value: 0 },
+      uRange: { value: new Vector2() },
+      uHover: { value: new Vector4(-1, 0, -1, 0) },
+      uScreen: { value: new Vector2(1, 1) },
+      uClear: { value: 0 }
+    };
+  }
+
+  /** Reads the page and gets everything ready to draw. False if there is nothing to read. */
+  async load() {
+    const scan = scanPage();
+    if (!scan) return false;
+    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready]);
+    if (this.dead) return false;
+    this.build(scan);
+    return true;
+  }
+
+  private build(scan: Scan) {
+    this.clear();
+    this.scan = scan;
+    this.resize();
+    const { root, shared } = this;
+    const half = scan.width / 2;
+    const ground = new Color().setRGB(...scan.ground);
+    const base: Uniforms = {
+      ...shared,
+      uHalf: { value: half },
+      uGutter: { value: scan.gutter },
+      uGround: { value: ground },
+      uLine: { value: new Color().setRGB(0.121, 0.121, 0.132) },
+      uShadow: { value: 0 },
+      uSkew: { value: new Vector2() },
+      uInk: { value: new Color().setRGB(0.985, 0.985, 0.985) },
+      uInkFlat: { value: new Color().setRGB(0.98, 0.98, 0.98) },
+      uMapped: { value: 1 }
+    };
+    const material = (vertexShader: string, fragmentShader: string, uniforms: Uniforms, more = {}) => {
+      const made = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, ...more });
+      this.trash.push(made);
+      return made;
+    };
+    const add = (geometry: BufferGeometry, using: ShaderMaterial, order: number, line = false) => {
+      this.trash.push(geometry);
+      const mesh = line ? new LineSegments(geometry, using) : new Mesh(geometry, using);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = order;
+      root.add(mesh);
+      return mesh;
+    };
+
+    const lines = new Lines();
+    const density = Math.min(3, Math.max(2, this.renderer.getPixelRatio() * (this.view.width >= 768 ? 1.35 : 1.15)));
+    const limit = this.renderer.capabilities.maxTextureSize;
+    const anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+
+    for (const tile of cutTiles(scan)) {
+      const scale = Math.min(density, limit / Math.max(tile.w, tile.h));
+      const picture = document.createElement('canvas');
+      paint(picture, tile, scale, scan.ops, scan.background, pictures);
+      const texture: Texture = new CanvasTexture(picture);
+      texture.generateMipmaps = true;
+      texture.minFilter = LinearMipmapLinearFilter;
+      texture.magFilter = LinearFilter;
+      texture.anisotropy = anisotropy;
+      texture.flipY = false;
+      // The canvas is only needed until its pixels are on the graphics card.
+      texture.onUpdate = () => {
+        picture.width = picture.height = 0;
+        texture.onUpdate = null;
+      };
+      this.trash.push(texture);
+      const own: Uniforms = { ...base, uMap: { value: texture }, uTile: { value: new Vector3(tile.w, tile.y, tile.h) } };
+      add(strip(half + scan.gutter, tile.from, tile.to), material(groundVertex, groundFragment, own), 0);
+
+      const solids = new Triangles();
+      const inside = (y: number) => y >= tile.from && y < tile.to;
+      scan.solids.forEach((solid, id) => inside(solid.y + solid.h / 2) && addSolid(solids, lines, solid, half, id));
+      if (solids.position.length) {
+        const geometry = solids.geometry();
+        add(geometry, material(solidVertex, solidFragment, own), 3);
+        this.shadow(geometry, own, material, add);
+      }
+      // The days stand too close together to shade one another without going black.
+      const days = new Triangles();
+      scan.days.forEach((day, i) => inside(day.y) && addDay(days, day, half, 1000 + i));
+      if (days.position.length) add(days.geometry(), material(solidVertex, solidFragment, own), 3);
+    }
+
+    const plain: Uniforms = { ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) } };
+    const blank = material(groundVertex, groundFragment, plain);
+    add(strip(half + scan.gutter, -3200, 0), blank, 0);
+    add(strip(half + scan.gutter, scan.height, scan.height + 3200), blank, 0);
+
+    const letters = new Triangles();
+    for (const letter of scan.letters) addLetter(letters, letter, half);
+    const card = scan.solids.find((solid) => solid.kind === 'card');
+    if (this.model && scan.logo && card) addModel(letters, this.model, scan.logo, half, card.top, card);
+    const cut = letters.geometry();
+    add(cut, material(solidVertex, solidFragment, plain), 4);
+    this.shadow(cut, plain, material, add);
+
+    if (scan.mark) {
+      const mark = new Triangles();
+      addMark(mark, FACE_FILLS, { x: SHIFT_X, y: SHIFT_Y, w: VIEW_W }, scan.mark, half, MARK_LIFT);
+      const geometry = mark.geometry();
+      // It is drawn at a slant on the page and squares up as the page opens.
+      const own: Uniforms = {
+        ...plain,
+        uSkew: { value: new Vector2(0.14, scan.mark.x + scan.mark.w / 2 - half) },
+        // As faint as its drawing on the page, then it lights up as it stands.
+        uInkFlat: { value: new Color().setRGB(0.115, 0.115, 0.125) }
+      };
+      add(geometry, material(solidVertex, solidFragment, own), 4);
+      this.shadow(geometry, own, material, add);
+    }
+
+    this.labels = buildScenery(lines, scan, this.view.width < 768);
+    add(lines.geometry(), material(lineVertex, lineFragment, base, { transparent: true, depthWrite: false }), 5, true);
+    this.renderer.compile(this.scene, this.camera);
+  }
+
+  private shadow(
+    geometry: BufferGeometry,
+    uniforms: Uniforms,
+    material: (v: string, f: string, u: Uniforms, more?: object) => RawShaderMaterial,
+    add: (g: BufferGeometry, m: ShaderMaterial, order: number) => Mesh | LineSegments
+  ) {
+    // Flattened onto the sheet; the stencil keeps overlapping parts from darkening twice.
+    const using = material(solidVertex, solidFragment, { ...uniforms, uShadow: { value: 1 } }, {
+      transparent: true,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilFunc: EqualStencilFunc,
+      stencilRef: 0,
+      stencilZPass: IncrementStencilOp
+    });
+    add(geometry, using, 1);
+  }
+
+  resize() {
+    const view = { width: this.canvas.clientWidth || window.innerWidth, height: this.canvas.clientHeight || window.innerHeight };
+    this.view = view;
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.setSize(view.width, view.height, false);
+    this.renderer.getDrawingBufferSize(this.shared.uScreen.value as Vector2);
+    const sheet = this.scan.width + this.scan.gutter * 2;
+    const shape = shapeFor(view, sheet);
+    if (this.path) this.path.fit(view, shape);
+    else this.path = new Path(view, shape);
+    const { path, camera, shared } = this;
+    camera.fov = (Math.atan(view.height / 2 / path.distance) * 360) / Math.PI;
+    camera.aspect = view.width / view.height;
+    camera.near = path.distance * 0.08;
+    camera.far = path.distance * 6;
+    camera.position.set(0, 0, path.distance);
+    camera.updateProjectionMatrix();
+    // Drawings that pass behind the section list go faint, so it stays readable.
+    shared.uClear.value = view.width >= 1024 ? (212 / view.width) * (shared.uScreen.value as Vector2).x : 0;
+    shared.uPath.value = path.table;
+    shared.uStart.value = path.start;
+    shared.uStep.value = path.step;
+    (shared.uRange.value as Vector2).set(path.top, path.bottom);
+  }
+
+  /** Reads the page again after it changed under us (a section opened, the window was resized). */
+  async refresh() {
+    await this.load();
+  }
+
+  start() {
+    this.wanted = 1;
+    this.scroll = window.scrollY;
+    if (!this.frame) {
+      this.last = this.started = performance.now();
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  }
+
+  close() {
+    this.wanted = 0;
+  }
+
+  setPointer(point: { x: number; y: number } | null) {
+    this.pointer = point;
+  }
+
+  /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
+  pick(point: { x: number; y: number }): Hit {
+    if (this.open < 0.9) return NOTHING;
+    const { scan, path } = this;
+    const half = scan.width / 2;
+    const under = (h: number) => {
+      const { x, s } = path.unproject(point.x, point.y, h);
+      return { x: x + half, y: s + this.scroll + this.view.height / 2 };
+    };
+    const within = (box: Box, p: { x: number; y: number }) => p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h;
+    const heights = [...new Set(scan.solids.map((solid) => solid.top))].sort((a, b) => b - a);
+    for (const h of heights) {
+      const p = under(h);
+      const solid = scan.solids.find((s) => s.top === h && within(s, p));
+      if (solid) return { link: solid.link >= 0 ? solid.link : this.linkAt(p), day: null, solid };
+    }
+    for (const h of DAY_HEIGHTS) {
+      const p = under(h);
+      const day = scan.days.find((d) => dayHeight(d) === h && within({ ...d, x: d.x - 1, y: d.y - 1, w: d.w + 2, h: d.h + 2 }, p));
+      if (day) return { link: -1, day, solid: null };
+    }
+    return { link: this.linkAt(under(0)), day: null, solid: null };
+  }
+
+  private linkAt(p: { x: number; y: number }) {
+    // The last one found is the one on top.
+    return this.scan.links.findLastIndex((l) => p.x >= l.x && p.x <= l.x + l.w && p.y >= l.y && p.y <= l.y + l.h);
+  }
+
+  /** The piece that answers to a link, so pointing at its label or tabbing to it lifts it too. */
+  point(link: number) {
+    const solid = this.scan.solids.find((s) => s.link === link && link >= 0) ?? null;
+    this.hit = { link, day: null, solid };
+  }
+
+  private tick = (now: number) => {
+    this.frame = requestAnimationFrame(this.tick);
+    const dt = Math.min(50, now - this.last);
+    this.last = now;
+
+    const pace = this.reduced ? 1 : this.wanted ? dt / OPEN_MS : -dt / CLOSE_MS;
+    this.progress = this.reduced ? this.wanted : Math.min(1, Math.max(0, this.progress + pace));
+    this.open = this.wanted ? easeOpen(this.progress) : easeInOut(this.progress);
+    const target = window.scrollY;
+    const follow = this.reduced ? 1 : 1 - Math.exp(-dt / FOLLOW_MS);
+    this.scroll += (target - this.scroll) * follow;
+    if (Math.abs(target - this.scroll) < 0.05) this.scroll = target;
+
+    const still = this.reduced || !this.pointer;
+    const aim = still ? { x: 0, y: 0 } : { x: this.pointer!.x / this.view.width - 0.5, y: this.pointer!.y / this.view.height - 0.5 };
+    const settle = 1 - Math.exp(-dt / 260);
+    this.lean.x += (aim.x - this.lean.x) * settle;
+    this.lean.y += (aim.y - this.lean.y) * settle;
+    this.path.yaw = -this.lean.x * 0.07 * this.open;
+    this.path.pitch = -this.lean.y * 0.035 * this.open;
+    this.root.rotation.set(this.path.pitch, this.path.yaw, 0);
+
+    this.path.bend(this.open);
+    if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
+    this.hover(dt);
+
+    const { shared } = this;
+    shared.uOpen.value = this.open;
+    shared.uScroll.value = this.scroll + this.view.height / 2;
+    this.renderer.render(this.scene, this.camera);
+    this.onFrame({
+      scan: this.scan,
+      path: this.path,
+      scroll: this.scroll + this.view.height / 2,
+      open: this.open,
+      labels: this.labels,
+      hit: this.hit,
+      view: this.view,
+      time: now - this.started
+    });
+
+    if (!this.wanted && this.progress === 0) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.onClosed();
+    }
+  };
+
+  private hover(dt: number) {
+    const { solid, day } = this.hit;
+    const id = solid ? this.scan.solids.indexOf(solid) : day ? 1000 + this.scan.days.indexOf(day) : -1;
+    if (id >= 0 && (solid ? this.hit.link >= 0 : true) && !this.hovers.some((h) => h.id === id)) {
+      this.hovers.unshift({ id, amount: 0 });
+      this.hovers.length = Math.min(2, this.hovers.length);
+    }
+    for (const h of this.hovers) h.amount += ((h.id === id ? 1 : 0) - h.amount) * (1 - Math.exp(-dt / 70));
+    this.hovers = this.hovers.filter((h) => h.id === id || h.amount > 0.01);
+    const [a, b] = this.hovers;
+    (this.shared.uHover.value as Vector4).set(a?.id ?? -7, a?.amount ?? 0, b?.id ?? -7, b?.amount ?? 0);
+  }
+
+  private clear() {
+    this.root.clear();
+    for (const item of this.trash) item.dispose();
+    this.trash = [];
+  }
+
+  dispose() {
+    this.dead = true;
+    cancelAnimationFrame(this.frame);
+    this.clear();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+}
+
+type Tile = Box & { from: number; to: number };
+
+/**
+ * Cuts the page into pictures a graphics card will take. Each cut falls between the pieces that
+ * stand up, so no piece is split across two, and each picture reaches a little past its cuts.
+ */
+function cutTiles(scan: Scan): Tile[] {
+  const MOST = 760;
+  const EDGE = 24;
+  const tiles: Tile[] = [];
+  const crosses = (y: number) =>
+    [...scan.solids, ...scan.days].filter((s) => y > s.y - 3 && y < s.y + s.h + 3).reduce((top, s) => Math.min(top, s.y - 4), Infinity);
+  let from = 0;
+  while (from < scan.height) {
+    let to = Math.min(scan.height, from + MOST);
+    for (let i = 0; i < 20 && to < scan.height; i++) {
+      const above = crosses(to);
+      if (above === Infinity) break;
+      to = above;
+    }
+    if (to <= from + 40) to = Math.min(scan.height, from + MOST);
+    tiles.push({ from, to, x: 0, y: from - EDGE, w: scan.width, h: to - from + EDGE * 2 });
+    from = to;
+  }
+  return tiles;
+}
+
+/** A length of the sheet, cut fine enough down the page to bend smoothly. */
+function strip(half: number, from: number, to: number) {
+  const cuts = Math.max(1, Math.ceil((to - from) / 16));
+  const position = new Float32Array(cuts * 18);
+  for (let i = 0; i < cuts; i++) {
+    const a = from + ((to - from) * i) / cuts;
+    const b = from + ((to - from) * (i + 1)) / cuts;
+    position.set([-half, a, 0, -half, b, 0, half, b, 0, -half, a, 0, half, b, 0, half, a, 0], i * 18);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  return geometry;
+}

@@ -21,12 +21,12 @@ const transition: Transition = {
  * From isometric_m_stencil_a_sleek.html, baked at the attached view:
  * tilt 8°, depth 35.
  */
-const VIEW_W = 680;
-const VIEW_H = 398;
-const SHIFT_X = 36;
-const SHIFT_Y = 28;
+export const VIEW_W = 680;
+export const VIEW_H = 398;
+export const SHIFT_X = 36;
+export const SHIFT_Y = 28;
 
-const FACE_FILLS = [
+export const FACE_FILLS = [
   'M53.5 246.0L53.5 36.0L113.5 44.4L226.0 177.2L338.5 76.1L398.5 84.5L398.5 294.5L338.5 286.1L338.5 154.1L226.0 255.2L113.5 122.4L113.5 254.4Z',
   'M431.5 299.1L505.6 99.5L552.4 106.1L478.3 305.7Z',
   'M568.0 108.3L626.5 326.5L579.7 320.0L540.7 191.5Z',

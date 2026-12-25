@@ -11,6 +11,7 @@ import {
   HashIcon,
   GraduationCapIcon,
   Columns4Icon,
+  BoxIcon,
   HomeIcon,
   LayersIcon,
   MoonIcon,
@@ -202,6 +203,10 @@ export default function CommandList({ skin: s, sections, showMode, onClose }: Pr
           <CommandItem className={s.item} onSelect={() => go('/?play=1')} keywords={['customize', 'layout', 'lines', 'accent']}>
             <SwatchBookIcon className={iconClass} />
             <span>Play mode</span>
+          </CommandItem>
+          <CommandItem className={s.item} onSelect={() => go('/?curve=1')} keywords={['3d', 'curve', 'ramp', 'bend']}>
+            <BoxIcon className={iconClass} />
+            <span>See the page in 3D</span>
           </CommandItem>
           <CommandItem
             className={s.item}
