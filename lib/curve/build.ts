@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, ShapePath, ShapeUtils, type Shape, Vector2 } from 'three';
 import GLYPHS from './glyphs.json';
 import type { Box, Day, Letter, Solid } from './scan';
+import { thingId } from './things';
 
 /** Collects triangles in page space: x from the sheet's middle, y down the page, z off the sheet. */
 export class Triangles {
@@ -36,6 +37,12 @@ export class Lines {
   spin: readonly number[] = [0, 0, 0, 0];
   seed: readonly number[] = [-9999, 0, -1];
   strength = 1;
+  private things = 0;
+
+  /** What is drawn next belongs to a thing of its own (`things.ts`), standing at `y`. */
+  thing(y: number, delay: number) {
+    this.seed = [y, delay, thingId(this.things++)];
+  }
 
   segment(a: readonly number[], b: readonly number[], alpha = 1) {
     // Long lines are cut up so they follow the bend.

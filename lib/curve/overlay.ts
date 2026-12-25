@@ -120,21 +120,21 @@ export class Overlay {
     }
   }
 
-  private measures({ labels, path, scroll, view }: Frame, seen: number) {
+  private measures({ labels, path, scroll, view, things }: Frame, seen: number) {
     const { g } = this;
     g.textBaseline = 'middle';
     for (const label of labels) {
+      const there = things.shown[label.thing] ?? 1;
       const s = label.y - scroll;
       if (s < path.top - 100 || s > path.bottom + 100) continue;
       const p = path.project(label.x, s, label.h);
       const shown = this.fade(p.y, view.height) * (1 - ramp(s, path.bottom * 0.45, path.bottom * 0.8));
       if (shown <= 0.01) continue;
-      // Not over the section list, nor cut off by the edge of the screen.
-      if (this.dots.length && p.x < 250 && Math.abs(p.y / view.height - 0.5) < 0.3) continue;
+      // Not cut off by the edge of the screen.
       if (p.x < 56 || p.x > view.width - 56) continue;
       g.font = `${clamp(12 * p.scale, 8.5, 14)}px ${this.mono}`;
       g.textAlign = label.align < 0 ? 'right' : label.align > 0 ? 'left' : 'center';
-      g.fillStyle = `rgba(255,255,255,${0.62 * seen * shown})`;
+      g.fillStyle = `rgba(255,255,255,${0.62 * seen * shown * there * there})`;
       g.fillText(label.text, p.x, p.y);
     }
   }

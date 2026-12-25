@@ -1,4 +1,5 @@
 import { SAMPLES } from './path';
+import { THINGS } from './things';
 
 /** Shared by everything on the sheet: bends page coordinates, and raises a piece off it. */
 export const COMMON = /* glsl */ `
@@ -48,12 +49,10 @@ export const COMMON = /* glsl */ `
   }
 `;
 
-/** Things beside the sheet that turn or ride, and go out as they pass behind the section list. */
+/** Things beside the sheet, which turn or ride, and lie down where there is no room for them (`things.ts`). */
 const BESIDE = /* glsl */ `
   uniform float uTime;
-  uniform vec2 uScreen;
-  uniform float uClear;
-  uniform float uEdge;
+  uniform float uThings[${THINGS}];
 
   // Round and round, or to and fro where the reach is negative.
   float turnOf(vec4 spin) {
@@ -69,15 +68,9 @@ const BESIDE = /* glsl */ `
     return spin.w > 500000.0 ? spin.z * (0.5 - 0.5 * cos(uTime * spin.x)) : 0.0;
   }
 
-  // Judged by where the middle of the drawing is, so it goes out whole.
-  float clearOf(float x, float cy) {
-    if (cy < -9000.0 || uClear < 1.0 || x > -uEdge) return 1.0;
-    vec4 mid = projectionMatrix * modelViewMatrix * vec4(bend(-uEdge - 190.0, cy - uScroll, 80.0), 1.0);
-    vec2 at = mid.xy / mid.w * 0.5;
-    float near = 1.0 - smoothstep(1.3, 1.65, (at.x + 0.5) * uScreen.x / uClear);
-    // Under the list it is clear sooner: nothing there reaches up to it.
-    float away = at.y < 0.0 ? smoothstep(0.17, 0.21, -at.y) : smoothstep(0.24, 0.33, at.y);
-    return 1.0 - near * (1.0 - away);
+  // How much of the thing a vertex belongs to is there.
+  float thereOf(float id) {
+    return id > -9.5 ? 1.0 : uThings[int(-9.5 - id)];
   }
 `;
 
@@ -215,7 +208,8 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
   out float vAlpha;
   out float vFloor;
   void main() {
-    float up = seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y);
+    float there = thereOf(seed.z);
+    float up = (seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y)) * mix(0.35, 1.0, there);
     float over = hovered(seed.z);
     float h = (position.z + ride(spin)) * up + min(position.z, 1.0) * over * HOVER + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
@@ -228,7 +222,7 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
     }
     gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uSkew.x * (p.x - uSkew.y) * uOpen - uScroll, h), 1.0);
     vFloor = step(seed.x, -9000.0);
-    vAlpha *= clearOf(position.x, seed.x);
+    vAlpha *= smoothstep(0.0, 0.7, there);
     gl_Position.z -= 0.00004 * gl_Position.w;
   }
 `;
@@ -318,7 +312,8 @@ export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
   out vec2 vLook;
   out float vShown;
   void main() {
-    float up = rise(seed.x, seed.y);
+    float there = thereOf(seed.z);
+    float up = rise(seed.x, seed.y) * mix(0.35, 1.0, there);
     vec2 p = position.xy;
     vec3 n = normal;
     if (spin.w != 0.0 && spin.w < 500000.0) {
@@ -334,7 +329,7 @@ export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
     vNormal = mat3(modelViewMatrix) * vec3(n.x, -cos(lean) * n.y + sin(lean) * n.z, sin(lean) * n.y + cos(lean) * n.z);
     vToward = -seen.xyz;
     vLook = look;
-    vShown = smoothstep(0.0, 0.35, up) * clearOf(position.x, seed.x);
+    vShown = smoothstep(0.0, 0.35, up) * smoothstep(0.0, 0.7, there);
     gl_Position = projectionMatrix * seen;
   }
 `;

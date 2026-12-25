@@ -28,9 +28,10 @@ import { FACE_FILLS, SHIFT_X, SHIFT_Y, VIEW_W } from 'components/portfolio/mark-
 import { PRODUCT } from 'data/profile';
 import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_HEIGHTS, dayHeight } from './build';
 import { type View, Path, shapeFor } from './path';
-import { topAsked } from './tops';
 import { Pictures, paint } from './paint';
+import { pixelFragment, pixelVertex } from './pixels';
 import { type Label, buildScenery } from './scenery';
+import { type Rect, THINGS, Things, measure } from './things';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
 import { groundFragment, groundVertex, lineFragment, lineVertex, machineFragment, machineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 
@@ -58,12 +59,6 @@ const loadMachines = async () => {
   if (new URLSearchParams(location.search).get('shapes') === 'anatomy') machines ??= await import('./anatomy');
 };
 
-/** The pixels above the page, asked for with `?top=1` to `top=6` (`pixels.ts`). */
-let pixels: typeof import('./pixels') | null = null;
-const loadPixels = async () => {
-  if (new URLSearchParams(location.search).has('top')) pixels ??= await import('./pixels');
-};
-
 /** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
 export function warm() {
   const scan = scanPage();
@@ -77,7 +72,7 @@ type Uniforms = Record<string, IUniform>;
 export type Hit = { link: number; day: Day | null; solid: Solid | null };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
 
 const NOTHING: Hit = { link: -1, day: null, solid: null };
 
@@ -101,6 +96,7 @@ export class Stage {
   private shared: Uniforms;
   private model: ArrayBuffer | null = null;
   private labels: Label[] = [];
+  private things = new Things();
   private trash: { dispose(): void }[] = [];
   private frame = 0;
   private last = 0;
@@ -140,17 +136,18 @@ export class Stage {
       uClear: { value: 0 },
       uTime: { value: 0 },
       uDone: { value: 0 },
-      uDesign: { value: 0 },
+      uThings: { value: new Float32Array(THINGS) },
       uSince: { value: 0 },
       uTouch: { value: new Vector3() }
     };
+    this.shared.uThings.value = this.things.shown;
   }
 
   /** Reads the page and gets everything ready to draw. False if there is nothing to read. */
   async load() {
     const scan = scanPage();
     if (!scan) return false;
-    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready, loadMachines(), loadPixels()]);
+    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready, loadMachines()]);
     if (this.dead) return false;
     this.build(scan);
     return true;
@@ -174,8 +171,7 @@ export class Stage {
       uInk: { value: new Color().setRGB(0.985, 0.985, 0.985) },
       uInkFlat: { value: new Color().setRGB(0.98, 0.98, 0.98) },
       uMapped: { value: 1 },
-      uHatch: { value: 0 },
-      uEdge: { value: half + scan.gutter }
+      uHatch: { value: 0 }
     };
     const material = (vertexShader: string, fragmentShader: string, uniforms: Uniforms, more = {}) => {
       const made = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, ...more });
@@ -271,39 +267,30 @@ export class Stage {
     }
 
     const phoneSize = this.view.width < 768;
-    if (pixels && scan.mark) {
+    if (scan.mark) {
       const { mark } = scan;
-      const { REACH, letterField, pixelFragment, pixelVertex } = pixels;
-      if (!shared.uDesign.value) shared.uDesign.value = topAsked();
-      const letters = letterField(FACE_FILLS, { x: SHIFT_X, y: SHIFT_Y, w: VIEW_W }, mark);
-      this.trash.push(letters);
-      // A whole number of cells across the column.
-      const pitch = scan.width / Math.round(scan.width / (phoneSize ? 6.5 : 9));
       const top = this.path.top + this.view.height / 2 + this.path.lead;
       // The foot of the letters once they have squared up, and a little more.
       const end = mark.y + (291 - SHIFT_Y) * (mark.w / VIEW_W) + (phoneSize ? 8 : 16);
       const own: Uniforms = {
         ...base,
-        uLetters: { value: letters },
-        uBox: { value: new Vector4(mark.x - half - REACH, mark.y - REACH, mark.w + REACH * 2, mark.h + REACH * 2) },
-        uSkew: { value: new Vector2(0.14, mark.x + mark.w / 2 - half) },
-        uPitch: { value: pitch },
-        uWide: { value: half },
+        // A whole number of cells across the column.
+        uPitch: { value: scan.width / Math.round(scan.width / (phoneSize ? 6.5 : 9)) },
         uTop: { value: top },
-        uEnd: { value: end },
-        uLift: { value: 0 }
+        uEnd: { value: end }
       };
-      const see = { transparent: true, depthWrite: false };
-      add(strip(half, top - 240, end), material(pixelVertex, pixelFragment, own, see), 0.5);
-      // Nothing stands in front of the letters' faces, and those bend less finely than this does.
-      add(strip(half, mark.y - 40, end + 40, 32), material(pixelVertex, pixelFragment, { ...own, uLift: { value: MARK_LIFT + 0.4 } }, { ...see, depthTest: false }), 4.5);
+      add(strip(half, top - 240, end), material(pixelVertex, pixelFragment, own, { transparent: true, depthWrite: false }), 0.5);
     }
     if (machines) {
       const solids = new machines.Solids();
       this.labels = machines.buildAnatomy(lines, solids, scan, phoneSize);
+      this.things.set(measure(lines, solids));
       // Pushed back a touch, so the lines along their edges are drawn in full.
       add(solids.geometry(), material(machineVertex, machineFragment, base, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 3);
-    } else this.labels = buildScenery(lines, scan, phoneSize);
+    } else {
+      this.labels = buildScenery(lines, scan, phoneSize);
+      this.things.set(measure(lines));
+    }
     add(lines.geometry(), material(lineVertex, lineFragment, base, { transparent: true, depthWrite: false }), 5, true);
     this.renderer.compile(this.scene, this.camera);
   }
@@ -343,7 +330,7 @@ export class Stage {
     camera.far = path.distance * 6;
     camera.position.set(0, 0, path.distance);
     camera.updateProjectionMatrix();
-    // Drawings that pass behind the section list go faint, so it stays readable.
+    // The lines of the floor go faint behind the section list, so it stays readable.
     shared.uClear.value = view.width >= 1024 ? (212 / view.width) * (shared.uScreen.value as Vector2).x : 0;
     shared.uPath.value = path.table;
     shared.uStart.value = path.start;
@@ -366,10 +353,9 @@ export class Stage {
     }
   }
 
-  /** Shows one of the designs of the pixels above the page, from its beginning. */
-  setTop(design: number) {
-    this.shared.uDesign.value = design;
-    this.shared.uSince.value = 0;
+  /** Parts of the screen that the things beside the sheet keep clear of. */
+  keepClear(taken: Rect[]) {
+    this.things.keepClear(taken);
   }
 
   close() {
@@ -455,18 +441,17 @@ export class Stage {
     this.path.bend(this.open);
     if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
     this.hover(dt);
+    this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
 
     const { shared } = this;
     shared.uOpen.value = this.open;
     // The sculptures beside the sheet turn, unless the visitor asked for less motion.
     if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
-    if (pixels) {
-      if (this.open > 0.45) shared.uSince.value = this.reduced ? 99 : shared.uSince.value + dt / 1000;
-      const touch = shared.uTouch.value as Vector3;
-      const at = this.pointer && !this.reduced ? this.path.unproject(this.pointer.x, this.pointer.y) : null;
-      if (at) touch.set(at.x, at.s + this.middle, touch.z);
-      touch.z += ((at ? 1 : 0) - touch.z) * settle;
-    }
+    if (this.open > 0.45) shared.uSince.value = this.reduced ? 99 : shared.uSince.value + dt / 1000;
+    const touch = shared.uTouch.value as Vector3;
+    const under = this.pointer && !this.reduced ? this.path.unproject(this.pointer.x, this.pointer.y) : null;
+    if (under) touch.set(under.x, under.s + this.middle, touch.z);
+    touch.z += ((under ? 1 : 0) - touch.z) * settle;
     shared.uDone.value = this.done * this.scan.height;
     shared.uScroll.value = this.middle;
     this.renderer.render(this.scene, this.camera);
@@ -478,6 +463,7 @@ export class Stage {
       ahead: this.path.lead * Math.max(0, 1 - this.scroll / (this.view.height * 0.1)),
       open: this.open,
       labels: this.labels,
+      things: this.things,
       hit: this.hit,
       view: this.view,
       time: now - this.started,
@@ -547,17 +533,13 @@ function cutTiles(scan: Scan): Tile[] {
 }
 
 /** A length of the sheet, cut fine enough down the page to bend smoothly. */
-function strip(half: number, from: number, to: number, across = 1) {
+function strip(half: number, from: number, to: number) {
   const cuts = Math.max(1, Math.ceil((to - from) / 16));
-  const position = new Float32Array(cuts * across * 18);
+  const position = new Float32Array(cuts * 18);
   for (let i = 0; i < cuts; i++) {
     const a = from + ((to - from) * i) / cuts;
     const b = from + ((to - from) * (i + 1)) / cuts;
-    for (let j = 0; j < across; j++) {
-      const l = -half + (half * 2 * j) / across;
-      const r = -half + (half * 2 * (j + 1)) / across;
-      position.set([l, a, 0, l, b, 0, r, b, 0, l, a, 0, r, b, 0, r, a, 0], (i * across + j) * 18);
-    }
+    position.set([-half, a, 0, -half, b, 0, half, b, 0, -half, a, 0, half, b, 0, half, a, 0], i * 18);
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(position, 3));

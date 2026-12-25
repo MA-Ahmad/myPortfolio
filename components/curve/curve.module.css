@@ -144,66 +144,7 @@
   font: 400 0.75rem ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
-/* On trial with `?top=`: switches between the designs of the pixels above the page. */
-.tops {
-  position: absolute;
-  left: 50%;
-  bottom: calc(max(1.125rem, env(safe-area-inset-bottom)) + 3.125rem);
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid rgb(255 255 255 / 0.16);
-  border-radius: 999px;
-  background: rgb(12 12 14 / 0.9);
-  transform: translateX(-50%);
-}
-
-.tops button {
-  display: flex;
-  height: 2.25rem;
-  min-width: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4375rem;
-  padding: 0 0.625rem;
-  border-radius: 999px;
-  color: rgb(255 255 255 / 0.62);
-  font-size: 0.8125rem;
-  white-space: nowrap;
-  transition: background-color 150ms ease-out, color 150ms ease-out;
-}
-
-.tops b {
-  font: 500 0.75rem ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  opacity: 0.7;
-}
-
-.tops button[aria-pressed='true'] {
-  background: rgb(255 255 255 / 0.14);
-  color: var(--ink);
-}
-
-.tops button:focus-visible {
-  outline: 2px solid rgb(255 255 255 / 0.6);
-}
-
-@media (max-width: 767px) {
-  .tops button:not([aria-pressed='true']) span {
-    display: none;
-  }
-}
-
-@media (min-width: 1024px) {
-  .tops {
-    bottom: 1.25rem;
-  }
-}
-
 @media (hover: hover) {
-  .tops button:hover {
-    color: var(--ink);
-  }
-
   .item:hover {
     color: var(--ink);
   }

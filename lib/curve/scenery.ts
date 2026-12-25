@@ -7,7 +7,7 @@ import type { Scan } from './scan';
  * their near one. Measures are page pixels; `h` is height off the floor.
  */
 
-export type Label = { text: string; x: number; y: number; h: number; align: -1 | 0 | 1 };
+export type Label = { text: string; x: number; y: number; h: number; align: -1 | 0 | 1; thing: number };
 type P = [x: number, y: number, h: number];
 
 const PHI = (1 + Math.sqrt(5)) / 2;
@@ -27,7 +27,7 @@ export class Pen {
   place(x: number, y: number, mirror: number, delay = 0) {
     this.at = [x, y, 0];
     this.mirror = mirror;
-    this.lines.seed = [y, delay, -1];
+    this.lines.thing(y, delay);
     this.still();
   }
 
@@ -83,7 +83,7 @@ export class Pen {
 
   label(text: string, x: number, y: number, h: number, align: -1 | 0 | 1 = 0) {
     const [px, py, ph] = this.to([x, y, h]);
-    this.labels.push({ text, x: px, y: py, h: ph, align: (align * this.mirror) as -1 | 0 | 1 });
+    this.labels.push({ text, x: px, y: py, h: ph, align: (align * this.mirror) as -1 | 0 | 1, thing: -10 - this.lines.seed[2] });
   }
 
   /** An upright dimension line with its measure. */
@@ -440,8 +440,8 @@ export function buildScenery(lines: Lines, scan: Scan, phoneSize: boolean): Labe
   put('intro', 0.5, 1, minar, 10);
   put('github', 0.95, 1, branches);
   put('product', 0.5, -1, mark);
-  put('blocks', 0.3, -1, football);
-  put('blocks', 0.34, 1, flame);
+  put('blocks', 0.27, -1, football, 34);
+  put('blocks', 0.27, 1, flame, 34);
   put('blocks', 0.8, -1, blossom);
   put('blocks', 0.84, 1, pixels);
   put('stack', 0.42, -1, layers);

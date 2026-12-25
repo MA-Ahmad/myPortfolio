@@ -71,7 +71,7 @@ class Bench {
     this.at = [x, y, 0];
     // Turned the other way on the left, not mirrored, so nothing reads backwards.
     this.yaw = [Math.cos(yaw), Math.sin(yaw) * side];
-    this.lines.seed = [y, delay, -1];
+    this.lines.thing(y, delay);
     this.still();
   }
 
@@ -133,7 +133,7 @@ class Bench {
     solids.position.push(...this.page(p));
     solids.normal.push(...this.facing(n));
     solids.look.push(face, rim);
-    solids.seeds.push(this.lines.seed[0], this.lines.seed[1], -1);
+    solids.seeds.push(...this.lines.seed);
     solids.spins.push(...this.spin);
   }
 
@@ -251,7 +251,7 @@ class Bench {
 
   label(text: string, p: V3, align: -1 | 0 | 1 = 0) {
     const [x, y, h] = this.page(p);
-    this.labels.push({ text, x, y, h, align: align });
+    this.labels.push({ text, x, y, h, align, thing: -10 - this.lines.seed[2] });
   }
 
   /** What each of them stands on: one thin plate. */
@@ -363,9 +363,9 @@ export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize
   floor(lines, scan, edge, phoneSize);
   const bench = new Bench(lines, solids, phoneSize ? 0.58 : 1.02);
   const pen = new Pen(lines, phoneSize ? 0.62 : 1.12);
-  const at = (key: string, part: number, side: -1 | 1, make: (spot: Spot) => void) => {
+  const at = (key: string, part: number, side: -1 | 1, make: (spot: Spot) => void, shift = 0) => {
     const section = scan.sections.find((s) => s.key === key);
-    if (section) make({ x: side * out, y: section.y + section.h * part, side, delay: side > 0 ? 0.3 : 0 });
+    if (section) make({ x: side * (out + (phoneSize ? 0 : shift)), y: section.y + section.h * part, side, delay: side > 0 ? 0.3 : 0 });
   };
   const solid = (draw: (b: Bench) => void, yaw?: number) => (spot: Spot) => {
     bench.place(spot, yaw);
@@ -379,8 +379,8 @@ export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize
   at('intro', 0.3, -1, solid(keySwitch));
   at('github', 0.95, 1, solid(github, 0.22));
   at('product', 0.5, -1, drawn(mark));
-  at('blocks', 0.3, -1, solid(ball));
-  at('blocks', 0.6, 1, solid(progress));
+  at('blocks', 0.27, -1, solid(ball), 34);
+  at('blocks', 0.69, 1, solid(progress), 14);
   at('stack', 0.42, -1, drawn(layers));
   at('education', 0.82, 1, drawn(seeds));
   return bench.labels;
