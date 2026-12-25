@@ -106,6 +106,8 @@ export class Stage {
   private middle = 0;
   /** How far down the page the visitor is, 0 to 1, where the line runs, and how far the page scrolls. */
   private done = 0;
+  /** Seconds since the visitor came to the end of the page. */
+  private readonly arrived = { value: 0 };
   private track = 0;
   private most = 1;
   private wanted: 0 | 1 = 0;
@@ -267,20 +269,23 @@ export class Stage {
     }
 
     const phoneSize = this.view.width < 768;
+    const starlight = (from: number, to: number, size: number, more: Uniforms) => {
+      // A whole number of cells across the column.
+      const uPitch = { value: scan.width / Math.round(scan.width / size) };
+      add(strip(half, from, to), material(pixelVertex, pixelFragment, { ...base, uPitch, ...more }, { transparent: true, depthWrite: false }), 0.5);
+    };
     if (scan.mark) {
       const { mark } = scan;
       const top = this.path.top + this.view.height / 2 + this.path.lead;
       // The foot of the letters once they have squared up, and a little more.
       const end = mark.y + (291 - SHIFT_Y) * (mark.w / VIEW_W) + (phoneSize ? 8 : 16);
-      const own: Uniforms = {
-        ...base,
-        // A whole number of cells across the column.
-        uPitch: { value: scan.width / Math.round(scan.width / (phoneSize ? 6.5 : 9)) },
-        uTop: { value: top },
-        uEnd: { value: end }
-      };
-      add(strip(half, top - 240, end), material(pixelVertex, pixelFragment, own, { transparent: true, depthWrite: false }), 0.5);
+      starlight(top - 240, end, phoneSize ? 6.5 : 9, { uTop: { value: top }, uEnd: { value: end } });
     }
+    // The same below the footer, the other way up: thickest at the bottom of the screen, where the page has run out.
+    const last = this.most + this.view.height / 2 + this.path.bottom;
+    const after = scan.height + 6;
+    // Its cells are finer, as the sheet is so much nearer here.
+    if (last - after > 40) starlight(after, last + 240, phoneSize ? 5 : 6.5, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
     if (machines) {
       const solids = new machines.Solids();
       this.labels = machines.buildAnatomy(lines, solids, scan, phoneSize);
@@ -448,6 +453,10 @@ export class Stage {
     // The sculptures beside the sheet turn, unless the visitor asked for less motion.
     if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
     if (this.open > 0.45) shared.uSince.value = this.reduced ? 99 : shared.uSince.value + dt / 1000;
+    // The pixels below the footer wait until some of their stretch is in view.
+    if (this.open > 0.45 && this.middle + this.path.bottom > this.scan.height + 60) {
+      this.arrived.value = this.reduced ? 99 : this.arrived.value + dt / 1000;
+    }
     const touch = shared.uTouch.value as Vector3;
     const under = this.pointer && !this.reduced ? this.path.unproject(this.pointer.x, this.pointer.y) : null;
     if (under) touch.set(under.x, under.s + this.middle, touch.z);

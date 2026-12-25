@@ -1,7 +1,7 @@
 import { COMMON, FALLOFF } from './shaders';
 
 /**
- * Starlight on the empty length of sheet above the page, behind the MA mark: thin drifts of white
+ * Starlight on the empty lengths of sheet above the page, behind the MA mark, and below its footer: thin drifts of white
  * pixels on one grid, an ordered dither of slow noise with a few cells flaring, as in the Pixel
  * progress and Blossom picker blocks. Chosen from six designs (the others were in colour).
  */
@@ -57,9 +57,9 @@ export const pixelFragment = /* glsl */ `
     ivec2 cell = ivec2(floor(vAt / uPitch));
     vec2 q = vec2(cell);
     vec2 mid = (q + 0.5) * uPitch;
-    // 0 at the top of the screen, 1 at the foot of the letters.
+    // 0 at the edge of the screen, 1 where the page begins: the foot of the letters, or the footer.
     float down = (mid.y - uTop) / (uEnd - uTop);
-    // Filled in from the top as the sheet comes up, its front edge hot.
+    // Filled in from the edge as the sheet comes up, its front edge hot.
     float front = uSince * 1.17 - down;
     if (front < 0.0 || abs(mid.x) > uHalf - uPitch * 0.4) discard;
 
