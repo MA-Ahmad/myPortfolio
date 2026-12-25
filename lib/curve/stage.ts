@@ -70,7 +70,7 @@ type Uniforms = Record<string, IUniform>;
 export type Hit = { link: number; day: Day | null; solid: Solid | null };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; open: number; labels: Label[]; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
 
 const NOTHING: Hit = { link: -1, day: null, solid: null };
 
@@ -99,6 +99,8 @@ export class Stage {
   private last = 0;
   private started = 0;
   private scroll = 0;
+  /** The point of the page held at the anchor. */
+  private middle = 0;
   /** How far down the page the visitor is, 0 to 1, where the line runs, and how far the page scrolls. */
   private done = 0;
   private track = 0;
@@ -335,6 +337,16 @@ export class Stage {
     this.pointer = point;
   }
 
+  /** Where to scroll for section `index` to rest in the upper part of the screen, and be the current one. */
+  scrollFor(index: number) {
+    const { sections } = this.scan;
+    const { lead, current } = this.path;
+    const next = sections[index + 1]?.y ?? Infinity;
+    const middle = Math.min(sections[index].y + this.view.height * 0.3, next - current - 12);
+    // The lead shrinks on the way down, see `tick`.
+    return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
+  }
+
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
   pick(point: { x: number; y: number }): Hit {
     if (this.open < 0.9) return NOTHING;
@@ -342,7 +354,7 @@ export class Stage {
     const half = scan.width / 2;
     const under = (h: number) => {
       const { x, s } = path.unproject(point.x, point.y, h);
-      return { x: x + half, y: s + this.scroll + this.view.height / 2 };
+      return { x: x + half, y: s + this.middle };
     };
     const within = (box: Box, p: { x: number; y: number }) => p.x >= box.x && p.x <= box.x + box.w && p.y >= box.y && p.y <= box.y + box.h;
     const heights = [...new Set(scan.solids.map((solid) => solid.top))].sort((a, b) => b - a);
@@ -384,6 +396,8 @@ export class Stage {
     if (Math.abs(target - this.scroll) < 0.05) this.scroll = target;
 
     const reached = Math.min(1, Math.max(0, this.scroll / this.most));
+    // It starts further along than the flat page and has given that back by the end.
+    this.middle = this.scroll + this.view.height / 2 + this.path.lead * this.open * (1 - reached);
     this.done += (reached - this.done) * (this.reduced ? 1 : 1 - Math.exp(-dt / GLIDE_MS));
 
     const still = this.reduced || !this.pointer;
@@ -404,12 +418,14 @@ export class Stage {
     // The sculptures beside the sheet turn, unless the visitor asked for less motion.
     if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
     shared.uDone.value = this.done * this.scan.height;
-    shared.uScroll.value = this.scroll + this.view.height / 2;
+    shared.uScroll.value = this.middle;
     this.renderer.render(this.scene, this.camera);
     this.onFrame({
       scan: this.scan,
       path: this.path,
-      scroll: this.scroll + this.view.height / 2,
+      scroll: this.middle,
+      // So the list still begins with the first section, though more of the page is in view.
+      ahead: this.path.lead * Math.max(0, 1 - this.scroll / (this.view.height * 0.1)),
       open: this.open,
       labels: this.labels,
       hit: this.hit,

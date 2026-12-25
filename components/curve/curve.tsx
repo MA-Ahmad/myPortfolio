@@ -153,7 +153,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     const section = stage?.scan.sections[index];
     if (!section) return;
     // Its heading comes to rest in the upper part of the screen, where the sheet starts to turn up.
-    const top = index === 0 ? 0 : section.y - window.innerHeight * 0.2;
+    const top = index === 0 ? 0 : stage.scrollFor(index);
     window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
   };
 

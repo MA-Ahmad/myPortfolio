@@ -139,11 +139,11 @@ export class Overlay {
     }
   }
 
-  private wires({ scan, path, scroll, view }: Frame, seen: number) {
+  private wires({ scan, path, scroll, ahead, view }: Frame, seen: number) {
     const { g, dots } = this;
     let active = 0;
     scan.sections.forEach((section, i) => {
-      if (section.y <= scroll + path.bottom * 0.16) active = i;
+      if (section.y <= scroll - ahead + path.current) active = i;
     });
     if (active !== this.active) {
       this.active = active;

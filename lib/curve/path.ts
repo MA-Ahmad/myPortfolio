@@ -19,6 +19,8 @@ export type Shape = {
   far: number;
   /** Where on the screen the anchor sits, as a fraction of its height. */
   anchor: number;
+  /** Where the top of the page is on the screen before any scrolling, likewise. */
+  head: number;
   /** The camera's distance, in screen heights. */
   distance: number;
 };
@@ -37,6 +39,8 @@ export class Path {
   /** The part of the sheet on screen once it is bent. */
   top = 0;
   bottom = 0;
+  /** How much further along the sheet starts than the flat page does, so its top begins up at `shape.head`. */
+  lead = 0;
   /** Lean of the whole sheet towards the mouse, in radians. */
   yaw = 0;
   pitch = 0;
@@ -92,7 +96,17 @@ export class Path {
     for (let i = 0; i < SAMPLES; i++) {
       this.lean[i] = leanAt((anchorAt - (from + i * this.step)) / length);
     }
+    this.bend(1);
+    const { yaw, pitch } = this;
+    this.yaw = this.pitch = 0;
+    this.lead = Math.max(0, -this.unproject(view.width / 2, view.height * shape.head).s - view.height / 2);
+    Object.assign(this, { yaw, pitch });
     this.bend(0);
+  }
+
+  /** A section is the current one once its top is this far past the anchor. */
+  get current() {
+    return this.bottom * 0.16;
   }
 
   /** Bends the sheet: 0 is the flat page exactly, 1 the full curve. The far end goes first. */
@@ -168,6 +182,7 @@ export function shapeFor(view: View, sheet: number): Shape {
     near: wide ? Math.min(1.75, Math.max(1.02, (view.width * 0.86) / sheet)) : 1.12,
     far: wide ? 0.5 : 0.5,
     anchor: wide ? 0.5 : 0.47,
+    head: wide ? 0.15 : 0.13,
     distance: wide ? 1.55 : 1.35
   };
 }
