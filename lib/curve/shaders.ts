@@ -75,7 +75,9 @@ const BESIDE = /* glsl */ `
     vec4 mid = projectionMatrix * modelViewMatrix * vec4(bend(-uEdge - 190.0, cy - uScroll, 80.0), 1.0);
     vec2 at = mid.xy / mid.w * 0.5;
     float near = 1.0 - smoothstep(1.3, 1.65, (at.x + 0.5) * uScreen.x / uClear);
-    return 1.0 - near * (1.0 - smoothstep(0.24, 0.33, abs(at.y)));
+    // Under the list it is clear sooner: nothing there reaches up to it.
+    float away = at.y < 0.0 ? smoothstep(0.17, 0.21, -at.y) : smoothstep(0.24, 0.33, at.y);
+    return 1.0 - near * (1.0 - away);
   }
 `;
 
