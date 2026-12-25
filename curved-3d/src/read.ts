@@ -58,7 +58,7 @@ export type Solid = Box & {
 /** Words and see-through pictures: they stand up as their own outline rather than as a box. */
 export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
 export type Link = Box & { element: HTMLElement; field: boolean };
-export type Section = Box & { name: string; targets: { x: number; y: number; h: number }[] };
+export type Section = Box & { name: string; /** Where its line from the list ends: the left of its heading. */ target: { x: number; y: number; h: number } | null };
 export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
 export type Rgb = [number, number, number];
 
@@ -288,8 +288,6 @@ class Reader {
   private solidOf = new Map<Element, Solid>();
   private remarks: string[] = [];
   /** The first word of each block of text, for a page with little on it that stands up. */
-  private starts: { op: Op; link: boolean }[] = [];
-  private begun = new Set<Element>();
   private pieces: Pieces;
   private offset: { x: number; y: number };
 
@@ -1115,13 +1113,6 @@ class Reader {
         over: ink?.box ?? null, spacing, baseline, lines: linesOf(style, baseline, size), rtl
       };
       state.layer.flow.push(op);
-      if (!state.turn && state.alpha > 0.4) {
-        const block = lineOf(parent);
-        if (!this.begun.has(block) && !parent.closest('footer')) {
-          this.begun.add(block);
-          this.starts.push({ op, link: state.link >= 0 });
-        }
-      }
       if (state.title && !state.turn && state.alpha > 0.4) this.cut(op, state.title, state);
       return box.x + box.w < limit;
     };
@@ -1159,7 +1150,7 @@ class Reader {
 
   private sections(scope: Element, width: number, from: number, height: number): Section[] {
     const { settings } = this;
-    let found: { name: string; y: number }[] = [];
+    let found: { name: string; y: number; at?: Element }[] = [];
     const topOf = (element: Element) => this.boxOf(element.getBoundingClientRect()).y;
     const neat = (text: string) => {
       const line = text.replace(/[\u200b#¶]/g, '').replace(/\s+/g, ' ').trim();
@@ -1171,9 +1162,14 @@ class Reader {
       found = settings.sections.flatMap(({ name, at }) => {
         const element = realm.doc.querySelector(at);
         if (!element) this.remarks.push(`section "${name}": nothing matches ${at}`);
-        return element ? [{ name, y: topOf(element) }] : [];
+        return element ? [{ name, y: topOf(element), at: element }] : [];
       });
-    } else {
+    }
+    const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
+      const own = realm.win.getComputedStyle(h);
+      return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
+    });
+    if (!settings.sections) {
       // The site's own menu knows its sections best.
       const seen = new Set<Element>();
       for (const link of realm.doc.querySelectorAll<HTMLAnchorElement>('header a[href*="#"], nav a[href*="#"]')) {
@@ -1182,22 +1178,18 @@ class Reader {
         if (!target || seen.has(target) || !scope.contains(target) || !target.getClientRects().length) continue;
         seen.add(target);
         const name = neat(wordsOf(link));
-        if (name) found.push({ name, y: topOf(target) });
+        if (name) found.push({ name, y: topOf(target), at: target });
       }
-      const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
-        const own = realm.win.getComputedStyle(h);
-        return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
-      });
       if (found.length >= 3) {
         // A menu often leaves some out: the ones with the same kind of heading belong with them.
         const kinds = new Set([...seen].map((target) => (target.matches('h1,h2') ? target : target.querySelector('h1,h2'))?.tagName));
         for (const h of heads) {
           const y = topOf(h) - 24;
           const name = neat(wordsOf(h));
-          if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y });
+          if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: h });
         }
       } else {
-        found = heads.map((h) => ({ name: neat(wordsOf(h)), y: topOf(h) - 24 })).filter((s) => s.name);
+        found = heads.map((h) => ({ name: neat(wordsOf(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
       }
       found.sort((a, b) => a.y - b.y);
       found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > 60);
@@ -1205,49 +1197,40 @@ class Reader {
       if (this.source.name && !(this.source.first && this.source.last)) {
         // Among others, a page is one entry of its own, by the name it was given.
         found = [{ name: this.source.name, y: from }];
-      } else if (!found.length || found[0].y - from > 500) found.unshift({ name: this.source.name ?? 'Top', y: from });
+      } else if (!found.length || found[0].y - from > 500 || (found[0].y - from > 100 && !found[0].at?.matches('h1') && !found[0].at?.querySelector('h1'))) found.unshift({ name: this.source.name ?? 'Top', y: from });
       if (found.length > 10) {
         const every = (found.length - 1) / 9;
         found = Array.from({ length: 10 }, (_, i) => found[Math.round(i * every)]);
       }
     }
     found.sort((a, b) => a.y - b.y);
-    // Nothing may stand between the edge and a line that is pointed at.
     const words = [...this.raw, ...this.cuts.map((cut) => cut.op)].filter((op) => op.kind === 'text' && op.alpha > 0.2);
-    const clear = (op: Op) => !words.some((o) => o !== op && o.x + 1 < op.x && o.y + 3 < op.y + op.h && op.y + 3 < o.y + o.h);
-    const starts = this.starts
-      .filter(({ op }) => clear(op))
-      .map(({ op, link }) => ({ x: op.x - 9, y: op.y + op.h / 2, h: 0, link }))
-      .filter((t) => t.x < width * 0.24 && t.x > 2)
-      .sort((a, b) => a.y - b.y);
-    return found.map(({ name, y }, i) => {
+    const tops = new Map(this.cuts.map((cut) => [cut.op, cut.lift]));
+    const within = (op: Op, box: Box) => op.x + op.w > box.x - 2 && op.x < box.x + box.w + 2 && op.y + op.h / 2 > box.y && op.y + op.h / 2 < box.y + box.h;
+    const first = (from: Op[]) => from.reduce<Op | null>((best, op) => (!best || op.y + op.h / 2 < best.y || (op.x < best.x && op.y < best.y + best.h / 2) ? op : best), null);
+    /** One line for each section, to its own heading and nothing else. */
+    const target = (at: Element | undefined, top: number, end: number) => {
+      const own = at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
+      const inside = heads.filter((h) => topOf(h) > top - 30 && topOf(h) < end).sort((a, b) => topOf(a) - topOf(b));
+      const tries = own ? [own] : [inside.find((h) => h.matches('h1')), ...inside].filter((h) => h !== undefined);
+      let word: Op | null = null;
+      for (const h of tries) if ((word ??= first(words.filter((op) => within(op, this.boxOf(h.getBoundingClientRect())))))) break;
+      word ??= first(words.filter((op) => op.y >= top && op.y < end));
+      if (!word) return null;
+      const middle = word.y + word.h / 2;
+      // Where something stands before the heading, a portrait say, the line ends at that instead of running over it.
+      let stop = { x: word.x, y: middle, h: tops.get(word) ?? 0 };
+      for (const op of words) if (op.x < stop.x - 1 && op.y + 3 < middle && op.y + op.h - 3 > middle) stop = { x: op.x, y: middle, h: tops.get(op) ?? 0 };
+      for (const s of this.solids) {
+        if (s.on || s.x >= stop.x - 1 || s.y > middle || s.y + s.h < middle) continue;
+        stop = { x: s.x, y: s.x + s.w > word.x ? middle : s.y + s.h / 2, h: s.top };
+      }
+      return { x: stop.x - 10 - width / 2, y: stop.y, h: stop.h / 2 };
+    };
+    return found.map(({ name, y, at }, i) => {
       const top = i === 0 ? from : Math.max(from, y);
       const end = found[i + 1]?.y ?? height;
-      // Only what stands by the near edge: a wire to anything further would cross the text.
-      const near = [
-        ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y + Math.min(14, s.h / 2), h: s.top })),
-        ...this.cuts.filter((c) => !c.on && c.op.kind === 'text' && clear(c.op)).map((c) => ({ x: c.op.x - 6, y: c.op.y + c.op.h / 2, h: 0 }))
-      ]
-        .filter((t) => t.y >= top && t.y < end && t.x < width * 0.24)
-        .sort((a, b) => a.y - b.y);
-      let chosen: typeof near = [];
-      const add = (points: typeof near, apart: number) => {
-        for (const t of points) if (!chosen.some((c) => Math.abs(c.y - t.y) < apart)) chosen.push(t);
-      };
-      add(near, 36);
-      // What is written flat is pointed at too: links, and where little stands up the other lines.
-      {
-        const said = starts.filter((t) => t.y >= top && t.y < end && !near.some((n) => Math.abs(n.y - t.y) < 24));
-        add(said.slice(0, 1), 24);
-        add(said.filter((t) => t.link), 40);
-        if (chosen.length < 5) add(said, 48);
-      }
-      chosen.sort((a, b) => a.y - b.y);
-      // As many as a screen has room for, spread over a long section.
-      const most = Math.max(5, Math.round((end - top) / 130));
-      if (chosen.length > most) chosen = Array.from({ length: most }, (_, k) => chosen[Math.round((k * (chosen.length - 1)) / (most - 1))]);
-      const targets = chosen.map((t) => ({ x: t.x - width / 2, y: t.y, h: t.h }));
-      return { name, x: 0, y: top, w: width, h: end - top, targets };
+      return { name, x: 0, y: top, w: width, h: end - top, target: target(at, top, end) };
     });
   }
 
@@ -1368,13 +1351,6 @@ function blockOf(element: Element): Element | null {
     if (style.position !== 'static' || style.transform !== 'none' || style.filter !== 'none' || style.contain.includes('paint') || style.contain.includes('layout')) return at;
   }
   return null;
-}
-
-/** The nearest element that starts a line of its own. */
-function lineOf(element: Element): Element {
-  let at = element;
-  while (at.parentElement && realm.win.getComputedStyle(at).display.startsWith('inline')) at = at.parentElement;
-  return at;
 }
 
 const fontOf = (style: CSSStyleDeclaration) => {

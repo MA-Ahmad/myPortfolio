@@ -16,6 +16,17 @@ const isPale = ([r, g, b]: readonly number[]) => r + g + b > 1.5;
 
 export type Dot = { x: number; y: number };
 
+/** A wire's bends: it leaves the list and reaches the sheet level, and turns early, clear of the page. */
+const bend = (from: Dot, to: Dot) => {
+  const turn = from.x + (to.x - from.x) * 0.5;
+  return { a: { x: turn, y: from.y }, b: { x: turn, y: to.y } };
+};
+const along = (from: Dot, to: Dot, t: number): Dot => {
+  const { a, b } = bend(from, to);
+  const at = (p: number, q: number, r: number, s: number) => (1 - t) ** 3 * p + 3 * (1 - t) ** 2 * t * q + 3 * (1 - t) * t * t * r + t ** 3 * s;
+  return { x: at(from.x, a.x, b.x, to.x), y: at(from.y, a.y, b.y, to.y) };
+};
+
 export class Overlay {
   /** Where each section's dot sits in the list, in the order of the sections; none on phones. */
   dots: Dot[] = [];
@@ -25,6 +36,9 @@ export class Overlay {
   private g: CanvasRenderingContext2D;
   private strength: number[] = [];
   private areas: (Box & { note: Note })[] = [];
+  /** Points along the wires on the screen, and how much room they leave each name and number. */
+  private passed: Dot[] = [];
+  private room = new Map<string, number>();
   private head = 0;
   private readout = 1;
   private inset = 0;
@@ -61,6 +75,7 @@ export class Overlay {
     if (seen <= 0) return;
 
     this.measures(frame, seen);
+    this.passed = [];
     this.wires(frame, seen);
     this.areas = [];
     if (view.width >= 1024) this.notes(frame, seen);
@@ -113,14 +128,14 @@ export class Overlay {
         // A name beside the sheet takes the place of a number behind it.
         if (this.areas.some((a) => a.note.side === side && p.y > a.y - 12 && p.y < a.y + a.h + 12)) continue;
         if (side > 0 && Math.abs(p.y - this.head) < 20) continue;
-        // Nor in among the wires, where the sheet comes close to the section list.
-        const list = this.dots;
-        if (side < 0 && list.length && p.x < list[0].x + 60 && p.y > list[0].y - 20 && p.y < list[list.length - 1].y + 60) continue;
         g.font = `${clamp(11.5 * p.scale, 8, 15)}px ${this.mono}`;
         const wide = g.measureText(String(y)).width + 4;
         if (side < 0 ? p.x < wide : p.x > view.width - wide) continue;
+        // Nor on the section list, or across a wire.
+        const list = this.dots;
+        const clear = side < 0 ? this.free(`${y}`, p.x - wide, p.y - 7, wide, 14) * (list.length && p.x - wide < list[0].x + 12 && p.y > list[0].y - 16 && p.y < list[list.length - 1].y + 16 ? 0 : 1) : 1;
         g.textAlign = side < 0 ? 'right' : 'left';
-        g.fillStyle = `rgba(255,255,255,${0.5 * seen * this.fade(p.y, view.height)})`;
+        g.fillStyle = `rgba(255,255,255,${0.5 * clear * seen * this.fade(p.y, view.height)})`;
         g.fillText(String(y), p.x, p.y);
       }
     }
@@ -145,10 +160,12 @@ export class Overlay {
     }
   }
 
-  private wires({ scan, path, scroll, ahead, view, track }: Frame, seen: number) {
+  private wires({ scan, path, scroll, ahead, view, track, things }: Frame, seen: number) {
     const { g, dots } = this;
     // Short last sections never climb to where the others light up, so near the end the mark goes down to them.
-    const here = scroll - ahead + path.current;
+    // Likewise a short first one is where the page starts, whatever else is already in view.
+    const start = scan.sections[0]?.y ?? 0;
+    const here = start + (scroll - ahead + path.current - start) * ramp(track.done, 0, 0.12);
     const mark = here + Math.max(0, scan.height - here) * ramp(track.done, 0.8, 1);
     let active = 0;
     scan.sections.forEach((section, i) => {
@@ -158,12 +175,34 @@ export class Overlay {
       this.active = active;
       this.onActive(active);
     }
+    things.wire = [];
     if (!dots.length) return;
-    const inks: { ink: string; soft: number; area?: Path2D }[] = [{ ink: '255,255,255', soft: 0.5 }];
+    scan.sections.forEach((_, i) => {
+      this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
+    });
+    const edge = -(scan.width / 2 + scan.gutter);
+    const wires = scan.sections.flatMap(({ target }, i) => {
+      const dot = dots[i];
+      if (!target || !dot) return [];
+      const s = target.y - scroll;
+      if (s < path.top || s > path.bottom) return [];
+      const p = path.project(target.x, s, target.h);
+      // It comes to the sheet's edge level with the heading and runs in along that line, which is empty.
+      const rim = path.project(edge, s, target.h);
+      const alpha = seen * ramp(p.y, -10, 50) * (1 - ramp(p.y, view.height * 0.8, view.height * 0.95)) * ramp(rim.x - dot.x, 16, 60);
+      if (alpha <= 0.01) return [];
+      return [{ dot, rim, p, alpha, lit: this.strength[i] }];
+    });
+    for (const { dot, rim, alpha, lit } of wires) {
+      if (alpha < 0.05) continue;
+      const points = Array.from({ length: 33 }, (_, i) => along(dot, rim, i / 32));
+      this.passed.push(...points);
+      if (lit > 0.4) things.wire.push(...points);
+    }
+    const inks: { ink: string; area?: Path2D }[] = [{ ink: '255,255,255' }];
     if (isPale(scan.ground)) {
       // White wires would vanish on a light sheet, so they turn dark where they run over it.
       const on = new Path2D();
-      const edge = -(scan.width / 2 + scan.gutter);
       const [from, to] = [path.top, path.bottom];
       for (let i = 0; i <= 40; i++) {
         const p = path.project(edge, from + ((to - from) * i) / 40);
@@ -174,47 +213,36 @@ export class Overlay {
       const off = new Path2D(on);
       off.rect(-view.width, -view.height * 4, view.width * 4, view.height * 12);
       inks[0].area = off;
-      inks.push({ ink: '20,20,24', soft: 0.6, area: on });
+      inks.push({ ink: '20,20,24', area: on });
     }
-    for (const { ink, soft, area } of inks) {
+    for (const { ink, area } of inks) {
       g.save();
       if (area) g.clip(area, 'evenodd');
-      this.bundle({ scan, path, scroll, view }, seen, ink, soft);
+      g.lineWidth = 1;
+      for (const { dot, rim, p, alpha, lit } of wires) {
+        const { a, b } = bend(dot, rim);
+        g.strokeStyle = `rgba(${ink},${(0.16 + 0.59 * lit) * alpha})`;
+        g.beginPath();
+        g.moveTo(dot.x, dot.y);
+        g.bezierCurveTo(a.x, a.y, b.x, b.y, rim.x, rim.y);
+        g.lineTo(p.x, p.y);
+        g.stroke();
+        g.fillStyle = `rgba(${ink},${(0.35 + 0.65 * lit) * alpha})`;
+        g.beginPath();
+        g.arc(p.x, p.y, 1.8 + 0.7 * lit, 0, 6.2832);
+        g.fill();
+      }
       g.restore();
     }
-    scan.sections.forEach((_, i) => {
-      this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
-    });
   }
 
-  private bundle({ scan, path, scroll, view }: Pick<Frame, 'scan' | 'path' | 'scroll' | 'view'>, seen: number, ink: string, soft: number) {
-    const { g, dots } = this;
-    scan.sections.forEach((section, i) => {
-      const now = this.strength[i] ?? 0;
-      const dot = dots[i];
-      if (now < 0.01 || !dot) return;
-      section.targets.forEach((target) => {
-        const p = path.project(target.x, target.y - scroll, target.h);
-        const shown = ramp(p.y, -60, 60) * (1 - ramp(p.y, view.height * 0.78, view.height * 0.95));
-        const alpha = seen * now * shown;
-        if (alpha <= 0.01) return;
-        // The wire draws itself out from the list as its section arrives.
-        const reach = Math.max(40, (p.x - dot.x) * 0.55);
-        const line = new Path2D();
-        line.moveTo(dot.x, dot.y);
-        line.bezierCurveTo(dot.x + reach, dot.y, p.x - reach * 0.7, p.y, p.x, p.y);
-        const length = Math.hypot(p.x - dot.x, p.y - dot.y) * 1.25;
-        g.setLineDash([length * now, length * 2]);
-        g.strokeStyle = `rgba(${ink},${soft * alpha})`;
-        g.lineWidth = 1;
-        g.stroke(line);
-        g.setLineDash([]);
-        g.fillStyle = `rgba(${ink},${alpha})`;
-        g.beginPath();
-        g.arc(p.x, p.y, 2 * now, 0, 6.2832);
-        g.fill();
-      });
-    });
+  /** Whether a wire runs through a part of the screen; what is written there gives way to it, gently. */
+  private free(key: string, x: number, y: number, w: number, h: number) {
+    const crossed = this.passed.some((p) => p.x > x - 8 && p.x < x + w + 8 && p.y > y - 6 && p.y < y + h + 6);
+    const now = this.room.get(key) ?? (crossed ? 0 : 1);
+    const next = now + ((crossed ? 0 : 1) - now) * 0.16;
+    this.room.set(key, next);
+    return next;
   }
 
   private notes({ scan, path, scroll, view, hit }: Frame, seen: number) {
@@ -234,7 +262,7 @@ export class Overlay {
       const width = g.measureText(note.text).width;
       // Only once the sheet has narrowed enough to leave the name room of its own.
       const room = side < 0 ? outside - width - 200 : view.width - 24 - outside - width;
-      const alpha = seen * this.fade(p.y, view.height) * ramp(room, -6, 14);
+      const alpha = seen * this.fade(p.y, view.height) * ramp(room, -6, 14) * (side < 0 ? this.free(`${note.text} ${note.y}`, outside - width, y - size * 1.7, width, size * 1.7 + 4) : 1);
       if (alpha <= 0.01) continue;
       const lit = hit.link === note.link ? 1 : 0;
       // A dark bed, so a drawing passing behind the name doesn't run through it.

@@ -68,6 +68,8 @@ export class Things {
   readonly shown = new Float32Array(THINGS).fill(1);
   /** Where each is on the screen now. */
   readonly boxes: (Rect | null)[] = [];
+  /** Points along the lit wire from the section list, which they make way for. */
+  wire: { x: number; y: number }[] = [];
   private bounds: Bounds[] = [];
   /** The one stretch of the curve each is up for: how far along it is, from and to. */
   private stays: [from: number, to: number][] = [];
@@ -159,7 +161,8 @@ export class Things {
       const { box, free } = this.at(bounds, s, path, view);
       this.boxes[i] = box;
       // It eases up, but gives way at once: however fast the page moves, never on top of the list.
-      this.shown[i] = Math.min(free, this.shown[i] + (free - this.shown[i]) * follow);
+      const met = this.wire.some((p) => p.x > box.x0 - 10 && p.x < box.x1 + 10 && p.y > box.y0 - 10 && p.y < box.y1 + 10);
+      this.shown[i] = Math.min(free, this.shown[i] + ((met ? 0 : free) - this.shown[i]) * follow);
     });
   }
 }
