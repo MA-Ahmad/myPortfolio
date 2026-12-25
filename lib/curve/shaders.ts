@@ -2,6 +2,7 @@ import { SAMPLES } from './path';
 
 /** Shared by everything on the sheet: bends page coordinates, and raises a piece off it. */
 const COMMON = /* glsl */ `
+  #define HOVER 4.0
   precision highp float;
   uniform mat4 modelViewMatrix;
   uniform mat4 projectionMatrix;
@@ -63,7 +64,7 @@ export const solidVertex = /* glsl */ `${COMMON}
   void main() {
     float up = rise(seed.x, seed.y);
     float over = hovered(seed.z);
-    float h = position.z * up + min(position.z, 1.0) * over * 7.0;
+    float h = position.z * up + min(position.z, 1.0) * over * HOVER;
     vec2 p = position.xy;
     vPage = p;
     p.y -= uSkew.x * (p.x - uSkew.y) * uOpen;
@@ -185,7 +186,7 @@ export const lineVertex = /* glsl */ `${COMMON}
   void main() {
     float up = seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y);
     float over = hovered(seed.z);
-    float h = position.z * up + min(position.z, 1.0) * over * 7.0 + 0.4;
+    float h = position.z * up + min(position.z, 1.0) * over * HOVER + 0.4;
     vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, position.y - uSkew.x * (position.x - uSkew.y) * uOpen - uScroll, h), 1.0);
     // A drawing passing behind the section list goes out whole, judged by where its middle is.

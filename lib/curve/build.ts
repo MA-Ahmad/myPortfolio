@@ -84,6 +84,9 @@ function rows(box: Box, r: number) {
 
 export function addSolid(into: Triangles, lines: Lines, solid: Solid, half: number, id: number) {
   const seed = [solid.cy, (solid.x / (half * 2)) * 0.8, id] as const;
+  // The foot doesn't answer to the pointer: a hovered piece grows out of what it stands on, and never
+  // comes away from it to show its own print underneath.
+  const foot = [seed[0], seed[1], -1] as const;
   const list = rows(solid, solid.r);
   const x0 = solid.x - half;
   const x1 = x0 + solid.w;
@@ -125,16 +128,18 @@ export function addSolid(into: Triangles, lines: Lines, solid: Solid, half: numb
     ];
     for (const k of [0, 1, 2, 0, 2, 3]) {
       const [x, y, z] = corners[k];
-      into.vertex(x, y, z, inX(x), inY(y), light * (z === base ? 0.72 : 1), 1, seed);
+      into.vertex(x, y, z, inX(x), inY(y), light * (z === base ? 0.72 : 1), 1, z === base ? foot : seed);
     }
   }
 
   lines.seed = seed;
-  const large = solid.top - solid.base > 12;
+  const large = solid.top - solid.base > 5;
   const rim = (z: number, alpha: number) => lines.path(outline.map(([x, y]) => [x, y, z]), true, alpha);
   rim(top, large ? 0.42 : 0.3);
   if (large) {
+    lines.seed = foot;
     rim(base, 0.2);
+    lines.seed = seed;
     // Upright edges at the corners nearest the viewer.
     for (const x of [x0 + solid.r * 0.3, x1 - solid.r * 0.3]) {
       lines.segment([x, solid.y + solid.h - solid.r * 0.3, base], [x, solid.y + solid.h - solid.r * 0.3, top], 0.3);

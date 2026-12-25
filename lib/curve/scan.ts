@@ -59,15 +59,15 @@ export type Scan = {
 
 /** What stands up, and how far. Earlier rules win; a rule's pieces may sit on another's. */
 const RISES: [kind: string, selector: string, lift: number][] = [
-  ['avatar', '[data-spider-avatar]', 24],
-  ['card', '#product .rounded-xl.grid', 15],
-  ['button', '#product a.rounded-lg', 9],
-  ['cover', '#blocks li .rounded-xl.overflow-hidden', 13],
-  ['social', '[data-preview-group] a', 12],
-  ['pill', '#stack li > span', 9],
-  ['tag', '[data-slot="tag"]', 5],
-  ['tile', '[data-slot="icon-tile"]', 7],
-  ['button', 'main a.bg-muted, main button.bg-muted', 9]
+  ['avatar', '[data-spider-avatar]', 8],
+  ['card', '#product .rounded-xl.grid', 7],
+  ['button', '#product a.rounded-lg', 5],
+  ['cover', '#blocks li .rounded-xl.overflow-hidden', 6],
+  ['social', '[data-preview-group] a', 5],
+  ['pill', '#stack li > span', 5],
+  ['tag', '[data-slot="tag"]', 3],
+  ['tile', '[data-slot="icon-tile"]', 4],
+  ['button', 'main a.bg-muted, main button.bg-muted', 5]
 ];
 
 const TITLES: [selector: string, lift: number][] = [
