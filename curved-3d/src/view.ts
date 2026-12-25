@@ -1,0 +1,322 @@
+import { Overlay } from './overlay';
+import { Pages } from './pages';
+import { Pictures } from './paint';
+import { Scroller } from './scroller';
+import type { Settings } from './settings';
+import { Stage } from './stage';
+import { CSS_TEXT } from './style';
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Kept between visits, so a second look opens at once. */
+const pictures = new Pictures();
+let pages: { of: Settings; is: Pages } | null = null;
+
+const frames = () => {
+  let host = document.querySelector<HTMLElement>('[data-curved-3d-pages]');
+  if (!host) {
+    host = document.createElement('div');
+    host.dataset.curved3dPages = '';
+    host.setAttribute('data-curved-3d-ignore', '');
+    host.inert = true;
+    document.body.append(host);
+  }
+  return host;
+};
+
+const pagesFor = (settings: Settings) => {
+  if (pages?.of !== settings) pages = { of: settings, is: new Pages(settings, frames()) };
+  return pages.is;
+};
+
+/** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
+export async function warm(settings: Settings) {
+  const joined = pagesFor(settings);
+  await joined.open();
+  const scan = joined.read(new Scroller(document, settings), pictures);
+  if (scan) await pictures.load(scan.ops, 8000, () => {});
+}
+
+/**
+ * The page as a curved sheet, laid over the page itself. That stays as it was underneath and keeps
+ * the links and what screen readers read; this draws it and passes clicks back to it.
+ */
+export class View {
+  private host = document.createElement('curved-3d');
+  private root: HTMLElement;
+  private track: HTMLElement;
+  private length: HTMLElement;
+  private list: HTMLElement;
+  private back: HTMLButtonElement;
+  private canvas = document.createElement('canvas');
+  private stage: Stage;
+  private overlay: Overlay;
+  private scroller: Scroller;
+  private abort = new AbortController();
+  private observers: { disconnect(): void }[] = [];
+  private reduced = reducedMotion();
+  private ready = false;
+  private timer = 0;
+  private syncing = 0;
+  private busy = 0;
+  private address = location.href;
+  private settled: () => void = () => {};
+  readonly closed = new Promise<void>((done) => (this.settled = done));
+
+  constructor(private settings: Settings) {
+    const text = { back: 'Back to flat', sections: 'Sections', ...settings.text };
+    this.scroller = new Scroller(document, settings);
+    const shadow = this.host.attachShadow({ mode: 'open' });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS_TEXT);
+    shadow.adoptedStyleSheets = [sheet];
+    this.host.setAttribute('data-curved-3d-ignore', '');
+    shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
+    const find = <T extends Element>(selector: string) => shadow.querySelector<T>(selector)!;
+    this.root = find('.root');
+    this.track = find('.track');
+    this.length = find('.length');
+    this.list = find('ul');
+    this.back = find('.back');
+    this.back.querySelector('span')!.textContent = text.back;
+    find('nav').setAttribute('aria-label', text.sections);
+    find('.stage').append(this.canvas);
+    // Throws where there is no WebGL, and the page simply stays as it is.
+    this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
+    this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
+    document.body.append(this.host);
+  }
+
+  async open() {
+    const { stage, overlay, track, scroller } = this;
+    stage.position = () => track.scrollTop;
+    if (!(await stage.load())) {
+      this.remove();
+      return false;
+    }
+    if (this.abort.signal.aborted) return false;
+    this.ready = true;
+    this.arrange();
+    track.scrollTop = scroller.top;
+    stage.onFrame = (frame) => {
+      overlay.draw(frame);
+      this.root.toggleAttribute('data-hot', frame.hit.link >= 0);
+    };
+    overlay.onActive = (index) => {
+      this.list.querySelectorAll('button').forEach((button, i) => (i === index ? button.setAttribute('aria-current', 'true') : button.removeAttribute('aria-current')));
+    };
+    stage.onClosed = () => {
+      this.root.dataset.phase = 'gone';
+      setTimeout(() => this.remove(), 200);
+    };
+    this.listen();
+    stage.start();
+    this.root.dataset.phase = 'open';
+    this.track.focus({ preventScroll: true });
+    this.settings.onOpen?.();
+    return true;
+  }
+
+  close = () => {
+    if (!this.ready) return this.remove();
+    if (this.root.dataset.phase === 'closing') return;
+    this.sync();
+    this.root.dataset.phase = 'closing';
+    // The page can only be scrolled so far; what was joined below it lays itself down at its end.
+    this.stage.close();
+  };
+
+  private remove() {
+    if (this.abort.signal.aborted) return;
+    this.abort.abort();
+    clearTimeout(this.timer);
+    clearTimeout(this.syncing);
+    this.observers.forEach((o) => o.disconnect());
+    this.stage.dispose();
+    this.host.remove();
+    pages?.is.close();
+    this.settings.onClose?.();
+    this.settled();
+  }
+
+  /** The list of sections, the length to scroll, and what the drawings keep clear of. */
+  private arrange() {
+    const { stage, list } = this;
+    this.length.style.height = `${stage.most + this.root.clientHeight}px`;
+    const names = stage.scan.sections.map((section) => section.name);
+    if ([...list.querySelectorAll('.name')].map((n) => n.textContent).join('|') !== names.join('|')) {
+      list.replaceChildren(
+        ...names.map((name, i) => {
+          const item = document.createElement('li');
+          item.innerHTML = '<button type="button"><span class="name"></span><span class="dot"></span></button>';
+          item.querySelector('.name')!.textContent = name;
+          item.querySelector('button')!.addEventListener('click', () => this.goTo(i));
+          if (i === this.overlay.active) item.firstElementChild!.setAttribute('aria-current', 'true');
+          return item;
+        })
+      );
+    }
+    const taken = [list, this.back].map((element) => element.getBoundingClientRect()).filter((box) => box.width);
+    stage.keepClear(taken.map((box) => ({ x0: box.left, y0: box.top, x1: box.right, y1: box.bottom })));
+    this.overlay.dots = [...list.querySelectorAll('.dot')].map((dot) => dot.getBoundingClientRect()).filter((box) => box.width).map((box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }));
+  }
+
+  goTo(index: number) {
+    const top = index === 0 ? 0 : this.stage.scrollFor(index);
+    this.track.scrollTo({ top, behavior: this.reduced ? 'instant' : 'smooth' });
+  }
+
+  /** The page underneath follows once the scrolling rests, so it is where the visitor left off. */
+  private sync = () => {
+    const top = Math.min(this.track.scrollTop, this.scroller.most);
+    if (Math.abs(this.scroller.top - top) <= 1) return;
+    this.scroller.to(top);
+    this.put = this.scroller.top;
+  };
+  /** Where we last scrolled the page to ourselves. */
+  private put = -1;
+
+  /** Reads the page again a little after it last changed, less and less often if it never rests. */
+  private again = (force = false) => {
+    if (!this.ready || this.root.dataset.phase !== 'open') return;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(async () => {
+      if (this.syncing) return this.again(force);
+      const changed = await this.stage.refresh(force);
+      this.busy = changed && !force ? Math.min(7, this.busy + 1) : 0;
+      if (changed) this.arrange();
+    }, force ? 140 : 350 * 2 ** this.busy);
+  };
+
+  private listen() {
+    const { root, stage, overlay, track, scroller } = this;
+    const { signal } = this.abort;
+    track.addEventListener('scroll', () => {
+      clearTimeout(this.syncing);
+      this.syncing = window.setTimeout(() => {
+        this.syncing = 0;
+        this.sync();
+        this.again();
+      }, 160);
+    }, { signal, passive: true });
+    // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
+    (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
+      if (this.syncing || Math.abs(scroller.top - this.put) < 1) return;
+      const top = Math.min(track.scrollTop, scroller.most);
+      if (Math.abs(scroller.top - top) > 2) track.scrollTo({ top: scroller.top, behavior: 'instant' });
+    }, { signal, passive: true });
+
+    const pointOf = (event: MouseEvent) => ({ x: event.clientX, y: event.clientY });
+    const onControls = (event: Event) => (event.composedPath()[0] as Element).closest?.('button') != null;
+    root.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'mouse') return;
+      const point = pointOf(event);
+      const note = overlay.noteAt(point);
+      stage.setPointer(onControls(event) || note ? null : point);
+      if (note) stage.point(note.link);
+      else if (onControls(event)) stage.point(-1);
+    }, { signal });
+    root.addEventListener('pointerleave', () => {
+      stage.setPointer(null);
+      stage.point(-1);
+    }, { signal });
+    for (const type of ['click', 'auxclick'] as const) {
+      root.addEventListener(type, (event) => {
+        if (onControls(event) || (type === 'auxclick' && event.button !== 1)) return;
+        const point = pointOf(event);
+        this.press(overlay.noteAt(point)?.link ?? stage.pick(point).link, event);
+      }, { signal });
+    }
+    // Tabbing goes through the real page; the piece it reaches is lifted here.
+    document.addEventListener('focusin', (event) => {
+      if (this.host.contains(event.target as Node)) return;
+      stage.setPointer(null);
+      const link = stage.scan.links.findIndex((l) => l.element === event.target);
+      stage.point(link);
+      const box = stage.scan.links[link];
+      if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
+    }, { signal });
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) this.close();
+    }, { signal });
+
+    const grown = new ResizeObserver(() => {
+      const now = `${root.clientWidth} ${root.clientHeight} ${scroller.height}`;
+      if (now === size) return;
+      const first = !size;
+      size = now;
+      pagesFor(this.settings).resize();
+      if (!first) this.again(true);
+    });
+    let size = '';
+    grown.observe(root);
+    grown.observe(scroller.root);
+    if (!scroller.inner) grown.observe(document.documentElement);
+    const changed = new MutationObserver((records) => {
+      if (records.some((r) => !this.host.contains(r.target) && !(r.target as Element).closest?.('[data-curved-3d-ignore]'))) {
+        // Another page of the site opened in place of this one.
+        if (this.address !== location.href) {
+          this.address = location.href;
+          this.busy = 0;
+        }
+        this.again();
+      }
+    });
+    changed.observe(scroller.root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
+    changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
+    this.observers.push(grown, changed);
+  }
+
+  /** Passes a click back to the element it was meant for. */
+  private press(index: number, event: MouseEvent) {
+    const link = this.stage.scan.links[index];
+    if (!link) return;
+    const { element, field } = link;
+    if (field && element.ownerDocument === document) {
+      // Typing needs the page itself.
+      this.close();
+      void this.closed.then(() => element.focus());
+      return;
+    }
+    const { ctrlKey, metaKey, shiftKey, altKey, button } = event;
+    if (element.ownerDocument !== document) {
+      const anchor = element.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor) {
+        element.click();
+        return this.again();
+      }
+      // A link on a joined page opens from this one, not in the frame it was read in.
+      const copy = document.createElement('a');
+      copy.href = anchor.href;
+      copy.target = anchor.target;
+      copy.rel = anchor.rel;
+      document.body.append(copy);
+      copy.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey, button }));
+      return copy.remove();
+    }
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button }));
+    this.again();
+  }
+
+  /** What the reader made of the page, for whoever sets it up. */
+  report() {
+    const { stage } = this;
+    const { scan, cost } = stage;
+    const count: Record<string, number> = {};
+    for (const solid of scan.solids) count[solid.kind] = (count[solid.kind] ?? 0) + 1;
+    const joined = pagesFor(this.settings).missing;
+    return {
+      sheet: { width: scan.width, height: scan.height, left: scan.left },
+      sections: scan.sections.map((s) => ({ name: s.name, at: Math.round(s.y) })),
+      raised: { ...count, outlines: scan.cuts.length },
+      links: scan.links.length,
+      pictures: { blocked: [...pictures.blocked] },
+      notes: [...new Set(scan.remarks), ...joined.map((at) => `page not opened: ${at}`)],
+      frame: { average: +(cost.total / Math.max(1, cost.frames)).toFixed(2), worst: +cost.worst.toFixed(1), frames: cost.frames, painted: cost.tiles }
+    };
+  }
+
+  proof(scale = 1) {
+    return this.stage.proof(scale);
+  }
+}

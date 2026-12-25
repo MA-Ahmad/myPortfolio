@@ -1,0 +1,10 @@
+[
+  { "name": "classic", "url": "http://localhost:3000/", "settings": { "dark": { "add": "dark", "remove": "light" } } },
+  { "name": "terminal", "url": "http://localhost:3000/themes/terminal", "settings": {} },
+  { "name": "notebook", "url": "http://localhost:3000/themes/notebook", "settings": {} },
+  { "name": "midnight", "url": "http://localhost:3000/themes/midnight", "settings": { "name": "Home", "pages": [{ "at": "/themes/midnight/work", "name": "Work" }, { "at": "/themes/midnight/skills", "name": "Skills" }] } },
+  { "name": "panorama", "url": "http://localhost:3000/themes/panorama", "settings": { "name": "Intro", "content": "#intro", "pages": [
+    { "at": "/themes/panorama", "name": "Work", "open": "[aria-controls=work-body]", "settings": { "content": "#work" } },
+    { "at": "/themes/panorama", "name": "Writing", "open": "[aria-controls=writing-body]", "settings": { "content": "#writing" } },
+    { "at": "/themes/panorama", "name": "Blocks", "open": "[aria-controls=blocks-body]", "settings": { "content": "#blocks" } } ] } }
+]

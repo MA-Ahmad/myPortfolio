@@ -1,0 +1,656 @@
+import {
+  AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, Group, type IUniform,
+  IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
+  PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
+} from 'three';
+import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
+import type { Pages } from './pages';
+import { type Pictures, paint, put, reaches, settle } from './paint';
+import { Path, type View, shapeFor } from './path';
+import { pixelFragment, pixelVertex } from './pixels';
+import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts } from './read';
+import type { Scroller } from './scroller';
+import type { Settings } from './settings';
+import { cutFragment, cutVertex, groundFragment, groundVertex, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
+import { type Label, buildShapes } from './shapes';
+import { type Rect, THINGS, Things, measure } from './things';
+
+const OPEN_MS = 1450;
+const CLOSE_MS = 1000;
+/** How quickly the sheet catches up with the scroll position. */
+const FOLLOW_MS = 85;
+/** The head of the progress line glides after that. */
+const GLIDE_MS = 170;
+/** How long to wait for pictures before the page bends without them. */
+const PATIENCE_MS = 1600;
+/** Pieces that are links but stand up as an outline are told apart from boxes by this. */
+const CUT_ID = 100_000;
+
+type Uniforms = Record<string, IUniform>;
+export type Hit = { link: number; solid: Solid | null };
+
+/** Everything a frame of the overlay needs to draw in step with the scene. */
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+
+/** A length of the page with a picture of its own, painted when it is about to be seen. */
+type Tile = Box & {
+  from: number;
+  to: number;
+  background: string;
+  doc: Document;
+  ops: Op[];
+  key: string;
+  packed: Packed | null;
+  uniforms: Uniforms;
+  meshes: { visible: boolean }[];
+  map: Texture | null;
+  cuts: Texture | null;
+  stale: boolean;
+};
+
+const NOTHING: Hit = { link: -1, solid: null };
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOpen = (t: number) => 1 - Math.pow(1 - t, 2.6);
+
+/** Draws the page as a sheet of its own and runs it: opening, following the scroll, and closing. */
+export class Stage {
+  scan!: Scan;
+  path!: Path;
+  open = 0;
+  hit: Hit = NOTHING;
+  /** Longest and total time our own code took in a frame, for the checks. */
+  readonly cost = { frames: 0, total: 0, worst: 0, tiles: 0 };
+  onFrame: (frame: Frame) => void = () => {};
+  onClosed: () => void = () => {};
+  /** Where the visitor has scrolled to, and how far they can. */
+  position = () => 0;
+
+  private renderer: WebGLRenderer;
+  private scene = new Scene();
+  private root = new Group();
+  private camera = new PerspectiveCamera();
+  private view: View = { width: 1, height: 1 };
+  private shared: Uniforms;
+  private labels: Label[] = [];
+  private things = new Things();
+  private tiles: Tile[] = [];
+  private trash: { dispose(): void }[] = [];
+  private frame = 0;
+  private last = 0;
+  private started = 0;
+  private scroll = 0;
+  /** The point of the page held at the anchor. */
+  private middle = 0;
+  private done = 0;
+  /** Seconds since the visitor came to the end of the page. */
+  private readonly arrived = { value: 0 };
+  private track = 0;
+  private wanted: 0 | 1 = 0;
+  private progress = 0;
+  private pointer: { x: number; y: number } | null = null;
+  private lean = { x: 0, y: 0 };
+  private hovers: { id: number; amount: number }[] = [];
+  private density = 2;
+  private signature = '';
+  private dead = false;
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private settings: Settings,
+    private scroller: Scroller,
+    private pages: Pages,
+    private pictures: Pictures,
+    private reduced: boolean
+  ) {
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
+    // Colours are written as the page has them, so the flat sheet matches it exactly.
+    this.renderer.outputColorSpace = LinearSRGBColorSpace;
+    this.renderer.setClearColor(0x000000, 0);
+    this.scene.add(this.root);
+    this.shared = {
+      uPath: { value: null },
+      uStart: { value: 0 },
+      uStep: { value: 1 },
+      uScroll: { value: 0 },
+      uOpen: { value: 0 },
+      uRange: { value: new Vector2() },
+      uHover: { value: new Vector4(-1, 0, -1, 0) },
+      uScreen: { value: new Vector2(1, 1) },
+      uClear: { value: 0 },
+      uTime: { value: 0 },
+      uDone: { value: 0 },
+      uThings: { value: this.things.shown },
+      uSince: { value: 0 },
+      uTouch: { value: new Vector3() }
+    };
+  }
+
+  /** How far the visitor can scroll: the whole sheet, but for the last screen of it. */
+  get most() {
+    return Math.max(1, this.scan.height - this.view.height);
+  }
+
+  /** Reads the page and gets everything ready to draw. False if there is nothing to read. */
+  async load() {
+    await Promise.all([document.fonts.ready, this.pages.open()]);
+    forgetFonts(document);
+    const { pictures } = this;
+    let scan = this.pages.read(this.scroller, pictures);
+    if (!scan) return false;
+    await pictures.load(scan.ops, PATIENCE_MS, this.late);
+    if (this.dead) return false;
+    // Read once more now it is known which pictures have a shape of their own.
+    if (scan.ops.some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && pictures.seeThrough(op.src))) scan = this.pages.read(this.scroller, pictures) ?? scan;
+    this.build(scan);
+    return true;
+  }
+
+  /** Reads the page again after it changed under us. True when there was something new. */
+  async refresh(force = false) {
+    const scan = this.pages.read(this.scroller, this.pictures);
+    if (!scan || this.dead) return false;
+    if (!force && sign(scan) === this.signature) return false;
+    await this.pictures.load(scan.ops, 700, this.late);
+    if (this.dead) return false;
+    this.build(scan);
+    return true;
+  }
+
+  private late = (src: string) => {
+    for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && op.src === src) || (op.kind === 'fill' && op.mask?.src === src))) tile.stale = true;
+  };
+
+  private build(scan: Scan) {
+    const before = { tiles: this.tiles, trash: this.trash, objects: [...this.root.children] };
+    this.trash = [];
+    this.tiles = [];
+    this.scan = scan;
+    this.signature = sign(scan);
+    this.resize();
+    const { shared, pictures } = this;
+    const half = scan.width / 2;
+    const wide = scan.width + scan.gutter * 2;
+    const base: Uniforms = { ...shared, uHalf: { value: half }, uGutter: { value: scan.gutter }, uShadow: { value: 0 } };
+    const objects: (Mesh | LineSegments)[] = [];
+
+    const near = this.path.near;
+    const limit = Math.min(this.renderer.capabilities.maxTextureSize, 3600);
+    this.density = Math.min(3, Math.max(1.5, this.renderer.getPixelRatio() * near), limit / wide);
+
+    const cuts = cutTiles(scan);
+    // A piece the cut goes through can't stand up: it would need two pictures at once.
+    const whole = (y: number, h: number) => cuts.some((t) => y >= t.from - 1 && y + h <= t.to + 1);
+    scan.solids = scan.solids.filter((s) => whole(s.y, s.h));
+    const standing = new Set(scan.solids);
+    scan.cuts = scan.cuts.filter((c) => whole(c.op.y, c.op.h) && (!c.on || standing.has(c.on)));
+
+    const lines = new Lines();
+    const idOf = new Map(scan.solids.map((solid, i) => [solid, i]));
+    const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
+    for (const { from, to, background, doc } of cuts) {
+      const box: Box = { x: 0, y: from - EDGE, w: scan.width, h: to - from + EDGE * 2 };
+      const ops = scan.ops.filter((op) => reaches(op, box));
+      const own = scan.cuts.filter((c) => c.op.y + c.op.h / 2 >= from && c.op.y + c.op.h / 2 < to);
+      const ground = rgb(background, scan);
+      const pale = ground[0] * 0.3 + ground[1] * 0.59 + ground[2] * 0.11 > 0.5;
+      const uniforms: Uniforms = {
+        ...base,
+        uMap: { value: null },
+        uCuts: { value: null },
+        uGround: { value: new Color().setRGB(...ground) },
+        uMapped: { value: 0 },
+        uDark: { value: pale ? 0.26 : 0.5 },
+        uTile: { value: new Vector3(box.w, box.y, box.h) }
+      };
+      const packed = own.length ? pack(own, Math.min(2000, limit / this.density)) : null;
+      const key = `${from} ${to} ${scan.width} ${this.density} ${background} ${JSON.stringify(ops, bare)} ${own.length}`;
+      const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, stale: false };
+      const kept = old.get(key);
+      if (kept && !kept.stale) {
+        // Nothing on it changed, so its picture is as good as new.
+        [tile.map, tile.cuts] = [kept.map, kept.cuts];
+        [kept.map, kept.cuts] = [null, null];
+        this.dress(tile);
+      }
+      const add = (geometry: BufferGeometry, vertex: string, fragment: string, using: Uniforms, order: number, more: object = {}) => {
+        const mesh = this.mesh(geometry, vertex, fragment, using, order, more);
+        objects.push(mesh);
+        return mesh;
+      };
+      add(strip(half + scan.gutter, from, to), groundVertex, groundFragment, uniforms, 0);
+      const solids = new Triangles();
+      for (const solid of scan.solids) if (solid.y + solid.h / 2 >= from && solid.y + solid.h / 2 < to) addSolid(solids, lines, solid, half, idOf.get(solid)!);
+      if (solids.position.length) {
+        const geometry = solids.geometry();
+        tile.meshes.push(add(geometry, solidVertex, solidFragment, uniforms, 3));
+        // Flattened onto the sheet; the stencil keeps overlapping parts from darkening twice.
+        tile.meshes.push(add(geometry, solidVertex, solidFragment, { ...uniforms, uShadow: { value: 1 } }, 1, {
+          transparent: true, depthWrite: false, stencilWrite: true, stencilFunc: EqualStencilFunc, stencilRef: 0, stencilZPass: IncrementStencilOp
+        }));
+      }
+      if (packed) {
+        const geometry = buildCuts(packed, half, (cut: Cut) => (cut.on ? idOf.get(cut.on)! : cut.link >= 0 ? CUT_ID + cut.link : -1));
+        tile.meshes.push(add(geometry, cutVertex, cutFragment, uniforms, 4, {
+          transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor
+        }));
+      }
+      for (const mesh of tile.meshes) mesh.visible = !!tile.map;
+      this.tiles.push(tile);
+    }
+
+    // The sheet runs on past its top and its end, in the colour the page has there, and off the screen.
+    const [topColor, endColor] = [this.edgeColor(scan, 0), this.edgeColor(scan, scan.height - 1)];
+    const plain = (color: Rgb): Uniforms => ({ ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) }, uGround: { value: new Color().setRGB(...color) } });
+    objects.push(this.mesh(strip(half + scan.gutter, -3200, 0), groundVertex, groundFragment, plain(topColor), 0));
+    objects.push(this.mesh(strip(half + scan.gutter, scan.height, scan.height + 3200), groundVertex, groundFragment, plain(endColor), 0));
+
+    const dot = (color: Rgb) => new Vector3(...(color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11 > 0.5 ? [0.1, 0.1, 0.12] : [1, 1, 1.03]));
+    // The progress line, down the middle of the right-hand gutter.
+    this.track = half + (scan.gutter >= 16 ? scan.gutter / 2 : scan.gutter);
+    if (this.settings.progress !== false) {
+      const stops = scan.sections.map((section) => section.y).slice(0, STOPS);
+      while (stops.length < STOPS) stops.push(-9999);
+      objects.push(this.mesh(strip(TRACK_REACH, -40, scan.height + 40), trackVertex, trackFragment, { ...base, uDot: { value: dot(scan.ground) }, uTrack: { value: this.track }, uStops: { value: stops }, uLength: { value: scan.height } }, 6, { transparent: true, depthWrite: false }));
+    }
+
+    const phone = this.view.width < 768;
+    if (this.settings.stars !== false) {
+      const starlight = (from: number, to: number, size: number, color: Rgb, more: Uniforms) => {
+        // A whole number of cells across the column.
+        const uPitch = { value: scan.width / Math.round(scan.width / size) };
+        objects.push(this.mesh(strip(half, from, to), pixelVertex, pixelFragment, { ...base, uPitch, uDot: { value: dot(color) }, ...more }, 0.5, { transparent: true, depthWrite: false }));
+      };
+      const k = Math.max(1, 1.2 / near);
+      const top = this.path.top + this.view.height / 2 + this.path.lead;
+      if (top < -40) starlight(top - 240, -4, (phone ? 6.5 : 9) * k, topColor, { uTop: { value: top }, uEnd: { value: -4 } });
+      // The same below the end, the other way up: thickest at the bottom of the screen, where the page has run out.
+      const last = this.most + this.view.height / 2 + this.path.bottom;
+      const after = scan.height + 6;
+      if (last - after > 40) starlight(after, last + 240, (phone ? 5 : 6.5) * k, endColor, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
+    }
+
+    this.labels = buildShapes(lines, scan, phone, this.settings.shapes);
+    this.things.set(measure(lines));
+    objects.push(this.mesh(lines.geometry(), lineVertex, lineFragment, base, 5, { transparent: true, depthWrite: false }, true));
+
+    // The new sheet is in place before the old one goes, so nothing has to be compiled again.
+    this.root.add(...objects);
+    this.renderer.compile(this.scene, this.camera);
+    this.root.remove(...before.objects);
+    for (const item of before.trash) item.dispose();
+    for (const tile of before.tiles) this.strip(tile);
+    this.middleAt();
+    void pictures;
+    // The first screen is painted before the page bends; the rest as it comes near.
+    this.develop(1e9, 0);
+  }
+
+  private mesh(geometry: BufferGeometry, vertexShader: string, fragmentShader: string, uniforms: Uniforms, order: number, more: object = {}, line = false) {
+    const material = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, ...more });
+    this.trash.push(material, geometry);
+    const mesh = line ? new LineSegments(geometry, material) : new Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    return mesh;
+  }
+
+  /** The colour of the page along one row, to carry it on past its end. */
+  private edgeColor(scan: Scan, y: number): Rgb {
+    const canvas = document.createElement('canvas');
+    const at = Math.max(0, y);
+    paint(canvas, { x: 0, y: at, w: scan.width, h: 1 }, 24 / scan.width, scan.ops.filter((op) => op.kind === 'fill' && op.w > scan.width * 0.9 && reaches(op, { x: 0, y: at, w: scan.width, h: 1 })), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
+    if (!canvas.width || !canvas.height) return scan.ground;
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, 1, 1);
+    return [data[0] / 255, data[1] / 255, data[2] / 255];
+  }
+
+  private dress(tile: Tile) {
+    tile.uniforms.uMap.value = tile.map;
+    tile.uniforms.uCuts.value = tile.cuts;
+    tile.uniforms.uMapped.value = tile.map ? 1 : 0;
+    for (const mesh of tile.meshes) mesh.visible = !!tile.map;
+  }
+
+  private strip(tile: Tile) {
+    tile.map?.dispose();
+    tile.cuts?.dispose();
+    tile.map = tile.cuts = null;
+  }
+
+  /** Paints the tiles in view, then those about to be, for no longer than `budget` ms. */
+  private develop(budget: number, ahead: number) {
+    const { path, middle, tiles } = this;
+    const [low, high] = [middle + path.top, middle + path.bottom];
+    const far = (tile: Tile) => Math.max(0, low - tile.to, tile.from - high);
+    const start = performance.now();
+    const wanted = tiles.filter((tile) => (!tile.map || tile.stale) && far(tile) <= ahead).sort((a, b) => far(a) - far(b));
+    for (const tile of wanted) {
+      this.paint(tile);
+      if (performance.now() - start > budget) break;
+    }
+    // What is long out of sight gives its memory back.
+    const kept = tiles.filter((tile) => tile.map);
+    const most = (this.view.width < 768 ? 26e6 : 72e6) / (this.density * this.density);
+    let sum = kept.reduce((all, tile) => all + tile.w * tile.h, 0);
+    if (sum <= most) return;
+    for (const tile of kept.sort((a, b) => far(b) - far(a))) {
+      if (sum <= most || far(tile) < 300) break;
+      sum -= tile.w * tile.h;
+      this.strip(tile);
+      this.dress(tile);
+    }
+  }
+
+  private paint(tile: Tile) {
+    this.strip(tile);
+    tile.stale = false;
+    this.cost.tiles++;
+    const { density, pictures } = this;
+    // Letters are drawn with the fonts of the document they come from.
+    const sheet = tile.doc.createElement('canvas');
+    paint(sheet, tile, density, tile.ops, tile.background, pictures);
+    tile.map = this.texture(sheet, false);
+    if (tile.packed) {
+      const { items, w, h } = tile.packed;
+      const cuts = tile.doc.createElement('canvas');
+      cuts.width = Math.ceil(w * density);
+      cuts.height = Math.ceil(h * density);
+      const g = cuts.getContext('2d')!;
+      settle(g);
+      for (const { cut, x, y, pad } of items) {
+        const { op } = cut;
+        g.setTransform(cuts.width / w, 0, 0, cuts.height / h, 0, 0);
+        g.beginPath();
+        g.save();
+        g.rect(x, y, op.w + pad * 2, op.h + pad * 2);
+        g.clip();
+        g.translate(x + pad - op.x, y + pad - op.y);
+        put(g, { ...op, clips: op.clips.filter((c) => !!c.path) }, density, pictures);
+        g.restore();
+      }
+      tile.cuts = this.texture(cuts, true);
+    }
+    this.dress(tile);
+  }
+
+  private texture(canvas: HTMLCanvasElement, clear: boolean) {
+    const texture = new CanvasTexture(canvas);
+    texture.generateMipmaps = true;
+    texture.minFilter = LinearMipmapLinearFilter;
+    texture.magFilter = LinearFilter;
+    texture.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    texture.flipY = false;
+    texture.premultiplyAlpha = clear;
+    this.renderer.initTexture(texture);
+    // Its pixels are on the graphics card now.
+    canvas.width = canvas.height = 0;
+    return texture;
+  }
+
+  resize() {
+    const view = { width: this.canvas.clientWidth || window.innerWidth, height: this.canvas.clientHeight || window.innerHeight };
+    this.view = view;
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.setSize(view.width, view.height, false);
+    this.renderer.getDrawingBufferSize(this.shared.uScreen.value as Vector2);
+    const shape = shapeFor(view, this.scan.width + this.scan.gutter * 2);
+    if (this.path) this.path.fit(view, shape);
+    else this.path = new Path(view, shape);
+    const { path, camera, shared } = this;
+    camera.fov = (Math.atan(view.height / 2 / path.distance) * 360) / Math.PI;
+    camera.aspect = view.width / view.height;
+    camera.near = path.distance * 0.08;
+    camera.far = path.distance * 6;
+    camera.position.set(0, 0, path.distance);
+    camera.updateProjectionMatrix();
+    // The lines of the floor go faint behind the section list, so it stays readable.
+    shared.uClear.value = view.width >= 1024 ? (212 / view.width) * (shared.uScreen.value as Vector2).x : 0;
+    shared.uPath.value = path.table;
+    shared.uStart.value = path.start;
+    shared.uStep.value = path.step;
+    (shared.uRange.value as Vector2).set(path.top, path.bottom);
+  }
+
+  start() {
+    this.wanted = 1;
+    this.scroll = this.position();
+    this.done = 0;
+    this.middleAt();
+    this.develop(1e9, 0);
+    if (!this.frame) {
+      this.last = this.started = performance.now();
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  }
+
+  /** Parts of the screen that the things beside the sheet keep clear of. */
+  keepClear(taken: Rect[]) {
+    this.things.keepClear(taken);
+  }
+
+  close() {
+    this.wanted = 0;
+  }
+
+  setPointer(point: { x: number; y: number } | null) {
+    this.pointer = point;
+  }
+
+  /** Where to scroll for section `index` to rest in the upper part of the screen, and be the current one. */
+  scrollFor(index: number) {
+    const { sections } = this.scan;
+    const { lead, current } = this.path;
+    const next = sections[index + 1]?.y ?? Infinity;
+    const middle = Math.min(sections[index].y + this.view.height * 0.3, next - current - 12);
+    // The lead shrinks on the way down, see `tick`.
+    return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
+  }
+
+  /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
+  pick(point: { x: number; y: number }): Hit {
+    if (this.open < 0.9) return NOTHING;
+    const { scan, path } = this;
+    const half = scan.width / 2;
+    const under = (h: number) => {
+      const { x, s } = path.unproject(point.x, point.y, h);
+      return { x: x + half, y: s + this.middle };
+    };
+    const ground = under(0);
+    const near = scan.solids.filter((s) => Math.abs(s.y + s.h / 2 - ground.y) < s.h / 2 + 60);
+    const heights = [...new Set(near.map((solid) => solid.top))].sort((a, b) => b - a);
+    for (const h of heights) {
+      const p = under(h);
+      const solid = near.find((s) => s.top === h && p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h);
+      if (!solid) continue;
+      const link = this.linkAt(p);
+      return { link: link >= 0 ? link : solid.link, solid: solid.link >= 0 ? solid : null };
+    }
+    return { link: this.linkAt(ground), solid: null };
+  }
+
+  private linkAt(p: { x: number; y: number }) {
+    // The smallest one under the pointer is the one on top.
+    let best = -1;
+    let least = Infinity;
+    this.scan.links.forEach((l, i) => {
+      if (l.w * l.h < least && l.w > 0 && p.x >= l.x && p.x <= l.x + l.w && p.y >= l.y && p.y <= l.y + l.h) [best, least] = [i, l.w * l.h];
+    });
+    return best;
+  }
+
+  /** The piece that answers to a link, so pointing at its label or tabbing to it lifts it too. */
+  point(link: number) {
+    this.hit = { link, solid: this.scan.solids.find((s) => s.link === link && link >= 0) ?? null };
+  }
+
+  private middleAt() {
+    const reached = Math.min(1, Math.max(0, this.scroll / this.most));
+    // It starts further along than the flat page and has given that back by the end.
+    this.middle = this.scroll + this.view.height / 2 + this.path.lead * this.open * (1 - reached);
+    return reached;
+  }
+
+  private tick = (now: number) => {
+    this.frame = requestAnimationFrame(this.tick);
+    const began = performance.now();
+    const dt = Math.min(50, now - this.last);
+    this.last = now;
+
+    const pace = this.reduced ? 1 : this.wanted ? dt / OPEN_MS : -dt / CLOSE_MS;
+    this.progress = this.reduced ? this.wanted : Math.min(1, Math.max(0, this.progress + pace));
+    this.open = this.wanted ? easeOpen(this.progress) : easeInOut(this.progress);
+    const target = this.position();
+    const follow = this.reduced ? 1 : 1 - Math.exp(-dt / FOLLOW_MS);
+    this.scroll += (target - this.scroll) * follow;
+    if (Math.abs(target - this.scroll) < 0.05) this.scroll = target;
+    const reached = this.middleAt();
+    this.done += (reached - this.done) * (this.reduced ? 1 : 1 - Math.exp(-dt / GLIDE_MS));
+
+    const still = this.reduced || !this.pointer;
+    const aim = still ? { x: 0, y: 0 } : { x: this.pointer!.x / this.view.width - 0.5, y: this.pointer!.y / this.view.height - 0.5 };
+    const settling = 1 - Math.exp(-dt / 260);
+    this.lean.x += (aim.x - this.lean.x) * settling;
+    this.lean.y += (aim.y - this.lean.y) * settling;
+    this.path.yaw = -this.lean.x * 0.07 * this.open;
+    this.path.pitch = -this.lean.y * 0.035 * this.open;
+    this.root.rotation.set(this.path.pitch, this.path.yaw, 0);
+
+    this.path.bend(this.open);
+    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 ? 0 : this.view.height * 1.4);
+    if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
+    this.hover(dt);
+    this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
+
+    const { shared } = this;
+    shared.uOpen.value = this.open;
+    // The drawings beside the sheet turn, unless the visitor asked for less motion.
+    if (!this.reduced) shared.uTime.value = (now - this.started) / 1000;
+    if (this.open > 0.45) shared.uSince.value = this.reduced ? 99 : shared.uSince.value + dt / 1000;
+    // The pixels below the end wait until some of their stretch is in view.
+    if (this.open > 0.45 && this.middle + this.path.bottom > this.scan.height + 60) this.arrived.value = this.reduced ? 99 : this.arrived.value + dt / 1000;
+    const touch = shared.uTouch.value as Vector3;
+    const under = this.pointer && !this.reduced ? this.path.unproject(this.pointer.x, this.pointer.y) : null;
+    if (under) touch.set(under.x, under.s + this.middle, touch.z);
+    touch.z += ((under ? 1 : 0) - touch.z) * settling;
+    shared.uDone.value = this.done * this.scan.height;
+    shared.uScroll.value = this.middle;
+    this.renderer.render(this.scene, this.camera);
+    this.onFrame({
+      scan: this.scan,
+      path: this.path,
+      scroll: this.middle,
+      // So the list still begins with the first section, though more of the page is in view.
+      ahead: this.path.lead * Math.max(0, 1 - this.scroll / (this.view.height * 0.1)),
+      open: this.open,
+      labels: this.labels,
+      things: this.things,
+      hit: this.hit,
+      view: this.view,
+      time: now - this.started,
+      track: { x: this.track, y: this.done * this.scan.height, done: this.done }
+    });
+    const took = performance.now() - began;
+    this.cost.frames++;
+    this.cost.total += took;
+    this.cost.worst = Math.max(this.cost.worst, took);
+
+    if (!this.wanted && this.progress === 0) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.onClosed();
+    }
+  };
+
+  private hover(dt: number) {
+    const { solid, link } = this.hit;
+    const id = solid ? this.scan.solids.indexOf(solid) : link >= 0 ? CUT_ID + link : -1;
+    if (id >= 0 && !this.hovers.some((h) => h.id === id)) {
+      this.hovers.unshift({ id, amount: 0 });
+      this.hovers.length = Math.min(2, this.hovers.length);
+    }
+    for (const h of this.hovers) h.amount += ((h.id === id ? 1 : 0) - h.amount) * (1 - Math.exp(-dt / 70));
+    this.hovers = this.hovers.filter((h) => h.id === id || h.amount > 0.01);
+    const [a, b] = this.hovers;
+    (this.shared.uHover.value as Vector4).set(a?.id ?? -7, a?.amount ?? 0, b?.id ?? -7, b?.amount ?? 0);
+  }
+
+  /** The flat page as the reader painted it, to hold against the real one. */
+  async proof(scale: number) {
+    const { scan, pictures } = this;
+    const canvas = document.createElement('canvas');
+    paint(canvas, { x: 0, y: 0, w: scan.width, h: Math.min(scan.height, 16000 / scale) }, scale, scan.ops, scan.background, pictures);
+    return canvas.toDataURL('image/png');
+  }
+
+  dispose() {
+    this.dead = true;
+    cancelAnimationFrame(this.frame);
+    this.root.clear();
+    for (const tile of this.tiles) this.strip(tile);
+    for (const item of this.trash) item.dispose();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+}
+
+/** Films and canvases are left out: they change by themselves and hold no text. */
+const bare = (key: string, value: unknown) => (key === 'live' ? undefined : value);
+const sign = (scan: Scan) => `${scan.width} ${scan.height} ${JSON.stringify(scan.ops, bare)}`;
+
+function rgb(color: string, scan: Scan): Rgb {
+  if (color === scan.background) return scan.ground;
+  const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+  g.fillStyle = color;
+  g.fillRect(0, 0, 1, 1);
+  const { data } = g.getImageData(0, 0, 1, 1);
+  return [data[0] / 255, data[1] / 255, data[2] / 255];
+}
+
+const EDGE = 24;
+
+/**
+ * Cuts the page into pictures a graphics card will take. Each cut falls between the pieces that
+ * stand up, so no piece is split across two, and each picture reaches a little past its cuts.
+ */
+function cutTiles(scan: Scan) {
+  const [LEAST, MOST, LIMIT] = [260, 620, 1100];
+  const spans = [...scan.solids.map((s) => [s.y - 3, s.y + s.h + 3]), ...scan.cuts.map((c) => [c.op.y - 3, c.op.y + c.op.h + 3])].sort((a, b) => a[0] - b[0]);
+  // Run together where they overlap, so that what is left between them is free.
+  const taken: number[][] = [];
+  for (const [a, b] of spans) {
+    const last = taken[taken.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else taken.push([a, b]);
+  }
+  const tiles: { from: number; to: number; background: string; doc: Document }[] = [];
+  for (const part of scan.parts) {
+    let from = part.from;
+    while (from < part.to) {
+      let to = Math.min(part.to, from + MOST);
+      if (part.to - to < 120) to = Math.min(part.to, from + LIMIT);
+      const inside = to < part.to && taken.find(([a, b]) => to > a && to < b);
+      if (inside) {
+        if (inside[0] >= from + LEAST) to = inside[0];
+        else if (inside[1] <= from + LIMIT) to = inside[1];
+      }
+      to = Math.min(part.to, to);
+      tiles.push({ from, to, background: part.background, doc: part.doc });
+      from = to;
+    }
+  }
+  return tiles;
+}
+
+/** A length of the sheet, cut fine enough down the page to bend smoothly. */
+function strip(half: number, from: number, to: number) {
+  const cuts = Math.max(1, Math.ceil((to - from) / 16));
+  const position = new Float32Array(cuts * 18);
+  for (let i = 0; i < cuts; i++) {
+    const a = from + ((to - from) * i) / cuts;
+    const b = from + ((to - from) * (i + 1)) / cuts;
+    position.set([-half, a, 0, -half, b, 0, half, b, 0, -half, a, 0, half, b, 0, half, a, 0], i * 18);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  return geometry;
+}

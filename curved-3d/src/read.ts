@@ -1,0 +1,1464 @@
+import { type Kind, Pieces } from './pieces';
+import type { Pictures } from './paint';
+import type { Scroller } from './scroller';
+import type { Settings } from './settings';
+
+/**
+ * Reads the live page into a display list: what to paint and where, in page coordinates, plus which
+ * parts stand up off the sheet, what can be clicked and where the sections are. Nothing is cloned.
+ *
+ * This is the one step that knows about HTML. Anything else that yields a `Scan` can take its place.
+ */
+
+export type Box = { x: number; y: number; w: number; h: number };
+/** The linear part of a CSS transform. A turned piece is its own size, drawn turned about its middle. */
+export type Turn = readonly [number, number, number, number];
+export type Radii = readonly [number, number, number, number];
+export type Clip = Box & { r: Radii; turn: Turn | null; path?: string };
+export type Fit = { size: string; position: string; repeat: string };
+type Common = Box & { clips: readonly Clip[]; alpha: number; turn: Turn | null; filter: string; blend: string };
+type Side = { width: number; color: string; style: string };
+/** A CSS gradient, or a plain colour. */
+export type Paint = string;
+
+export type Op =
+  | (Common & { kind: 'fill'; paint: Paint; r: Radii; fit?: Fit; mask?: { src: string; fit: Fit } })
+  | (Common & { kind: 'shadow'; color: string; r: Radii; dx: number; dy: number; blur: number; spread: number; inset: boolean })
+  | (Common & { kind: 'ring'; color: string; r: Radii; width: number })
+  | (Common & { kind: 'sides'; sides: [Side, Side, Side, Side] })
+  | (Common & { kind: 'image'; src: string; fit: Fit; r: Radii; live?: HTMLCanvasElement | HTMLVideoElement })
+  | (Common & {
+      kind: 'text';
+      text: string;
+      font: string;
+      paint: Paint;
+      /** The box a gradient runs over, when the text is filled with one. */
+      over: Box | null;
+      spacing: string;
+      baseline: number;
+      lines: { y: number; h: number }[];
+      rtl: boolean;
+    });
+
+export type Solid = Box & {
+  r: number;
+  lift: number;
+  /** Height of its top above the sheet, and of the surface it stands on. */
+  top: number;
+  base: number;
+  /** The middle of the outermost piece it stands on, and its delay, so a stack rises as one. */
+  cy: number;
+  delay: number;
+  kind: Kind;
+  link: number;
+  on: Solid | null;
+  element: Element;
+};
+
+/** Words and see-through pictures: they stand up as their own outline rather than as a box. */
+export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
+export type Link = Box & { element: HTMLElement; field: boolean };
+export type Section = Box & { name: string; targets: { x: number; y: number; h: number }[] };
+export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
+export type Rgb = [number, number, number];
+
+export type Scan = {
+  /** The sheet's left edge on screen, and its size. */
+  left: number;
+  width: number;
+  height: number;
+  gutter: number;
+  background: string;
+  ground: Rgb;
+  ops: Op[];
+  solids: Solid[];
+  cuts: Cut[];
+  links: Link[];
+  sections: Section[];
+  notes: Note[];
+  /** The pages joined on it: where each begins and ends, and how far it moved down from its own top. */
+  parts: { from: number; to: number; background: string; doc: Document; shift: number }[];
+  /** Finds an element's place on the sheet. */
+  find: (selector: string) => Box | null;
+  /** Things worth telling whoever sets the site up. */
+  remarks: string[];
+};
+
+const FLAT: Radii = [0, 0, 0, 0];
+const NONE = 'script,style,template,noscript,link,meta,title,head,object,embed,[data-curved-3d-ignore]';
+const FIELD = 'input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]),textarea,select,[contenteditable=""],[contenteditable=true]';
+const PRESS = 'a[href],button,summary,[role=button],[role=link],[role=tab],[onclick],input,textarea,select,label';
+
+export const isClear = (color: string) => !color || color === 'transparent' || /[,/]\s*0(\.0+)?%?\s*\)$/.test(color);
+
+/** Splits a CSS list on its top-level commas. */
+export function splitList(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (c === ',' && !depth) {
+      out.push(value.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  out.push(value.slice(from).trim());
+  return out;
+}
+
+const COLOR = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)|#[0-9a-f]{3,8}\b/i;
+const urlOf = (value: string) => /^url\((["']?)(.*)\1\)$/s.exec(value)?.[2] ?? null;
+
+/** Reads the page in its dark colours, without a frame of it showing. */
+function inDark<T>(dark: Settings['dark'], read: () => T): T {
+  const on = dark && (dark.on ? realm.doc.querySelector<HTMLElement>(dark.on) : realm.doc.documentElement);
+  if (!dark || !on) return read();
+  const was = { cls: on.getAttribute('class'), attr: dark.attribute && on.getAttribute(dark.attribute[0]) };
+  const still = new CSSStyleSheet();
+  still.replaceSync('*,*::before,*::after{transition:none!important}');
+  realm.doc.adoptedStyleSheets = [...realm.doc.adoptedStyleSheets, still];
+  if (dark.remove) on.classList.remove(...dark.remove.split(/\s+/));
+  if (dark.add) on.classList.add(...dark.add.split(/\s+/));
+  if (dark.attribute) on.setAttribute(...dark.attribute);
+  try {
+    return read();
+  } finally {
+    if (was.cls === null) on.removeAttribute('class');
+    else on.setAttribute('class', was.cls);
+    if (dark.attribute) {
+      if (was.attr == null) on.removeAttribute(dark.attribute[0]);
+      else on.setAttribute(dark.attribute[0], was.attr);
+    }
+    void realm.win.getComputedStyle(on).color;
+    realm.doc.adoptedStyleSheets = realm.doc.adoptedStyleSheets.filter((sheet) => sheet !== still);
+  }
+}
+
+/** One page of the site: the one the visitor is on, or another joined on below it. */
+export type Source = {
+  doc: Document;
+  scroller: Scroller;
+  settings: Settings;
+  /** Joined pages lose their menus, and every page but the last its footer. */
+  first: boolean;
+  last: boolean;
+  /** What its first section is called in the list, when it has sections of no other name. */
+  name?: string;
+};
+
+/** The strip of the screen that goes on the sheet: as wide as the widest page's content, with a margin. */
+function span(readers: Reader[], view: number, asked?: number) {
+  const from = Math.min(...readers.map((reader) => reader.reach.from));
+  const to = Math.max(...readers.map((reader) => reader.reach.to));
+  const parts = readers.some((reader) => reader.anchor());
+  const near = Math.abs(from + to - view) / 2;
+  // A column in the middle of the screen stays in the middle of the sheet, however short its lines.
+  const middle = !parts && near < view * 0.12 ? view / 2 : (from + to) / 2;
+  if (asked) return { left: Math.round(middle - Math.min(view, asked) / 2), width: Math.min(view, asked) };
+  if (view < 768) return { left: parts ? Math.round(middle - view / 2) : 0, width: view };
+  const width = Math.min(view, Math.max(360, Math.ceil(Math.max(middle - from, to - middle) + 40) * 2));
+  return { left: Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2))), width };
+}
+
+/** Reads each page and sets them one below the other on a single sheet. */
+export function readPages(sources: Source[], pictures: Pictures): Scan | null {
+  const readers: Reader[] = [];
+  for (const source of sources) {
+    enter(source.doc);
+    const { dark } = source.settings;
+    const reader = inDark(dark, () => {
+      const letGo = unstick(source.scroller);
+      try {
+        const made = new Reader(source, pictures);
+        return made.collect() ? made : null;
+      } finally {
+        letGo();
+      }
+    });
+    if (reader) readers.push(reader);
+    else if (source.first) return null;
+  }
+  const view = sources[0].scroller.width;
+  const { left, width } = span(readers, view, sources[0].settings.width);
+  let y = 0;
+  const parts = readers.map((reader) => {
+    enter(reader.source.doc);
+    const part = reader.finish(width, left, y);
+    y = part.to;
+    return part;
+  });
+  const all = <K extends keyof Page>(key: K) => parts.flatMap((part) => part[key] as unknown[]) as Page[K];
+  const links: Link[] = [];
+  for (const part of parts) {
+    // Each page counted its links from nought.
+    const by = links.length;
+    links.push(...part.links);
+    for (const item of [...part.solids, ...part.cuts, ...part.notes]) if (item.link >= 0) item.link += by;
+  }
+  let sections = all('sections');
+  while (sections.length > 11) sections = sections.filter((_, i) => i % 3 !== 2);
+  return {
+    left: left + readers[0].anchor(),
+    width,
+    height: y,
+    gutter: view >= 768 ? 24 : 8,
+    parts: parts.map(({ from, to, background, doc, shift }) => ({ from, to, background, doc, shift })),
+    background: parts[0].background,
+    ground: parts[0].ground,
+    ops: all('ops'),
+    solids: all('solids'),
+    cuts: all('cuts'),
+    links,
+    sections,
+    notes: all('notes'),
+    find: (selector) => {
+      for (const part of parts) {
+        const found = part.find(selector);
+        if (found) return found;
+      }
+      return null;
+    },
+    remarks: all('remarks')
+  };
+}
+
+type Page = Omit<Scan, 'left' | 'width' | 'height' | 'gutter' | 'parts'> & { from: number; to: number; doc: Document; shift: number };
+
+/** Puts sticky pieces back where they belong in the page, for as long as it takes to read it. */
+function unstick(scroller: Scroller) {
+  if (scroller.top < 1) return () => {};
+  const back: (() => void)[] = [];
+  for (const element of scroller.root.querySelectorAll<HTMLElement>('*')) {
+    if (realm.win.getComputedStyle(element).position !== 'sticky') continue;
+    const was = element.getAttribute('style');
+    element.style.setProperty('position', 'relative', 'important');
+    element.style.setProperty('inset', 'auto', 'important');
+    back.push(() => (was === null ? element.removeAttribute('style') : element.setAttribute('style', was)));
+  }
+  return () => back.forEach((put) => put());
+}
+
+/** What is painted in order: an element that makes a stacking context holds what is inside it. */
+class Layer {
+  own: Op[] = [];
+  flow: Op[] = [];
+  under: Layer[] = [];
+  over: Layer[] = [];
+  constructor(readonly z: number) {}
+
+  flat(into: Op[]) {
+    into.push(...this.own);
+    const sorted = (layers: Layer[]) => layers.map((l, i) => [l, i] as const).sort((a, b) => a[0].z - b[0].z || a[1] - b[1]);
+    for (const [layer] of sorted(this.under)) layer.flat(into);
+    into.push(...this.flow);
+    for (const [layer] of sorted(this.over)) layer.flat(into);
+    return into;
+  }
+}
+
+type State = {
+  clips: readonly Clip[];
+  /** Clips that hold for positioned descendants too: those of the nearest positioned ancestor. */
+  held: readonly Clip[];
+  alpha: number;
+  turn: Turn | null;
+  filter: string;
+  blend: string;
+  context: Layer;
+  layer: Layer;
+  link: number;
+  solid: Solid | null;
+  title: number;
+  behind: string;
+  /** A gradient the text inside is cut from. */
+  ink: { paint: Paint; box: Box } | null;
+};
+
+/** The longest empty stretch left on a joined page, and what a longer one is cut down to. */
+const GAP_MOST = 170;
+const GAP_KEPT = 110;
+
+class Reader {
+  private left = 0;
+  private links: Link[] = [];
+  private solids: Solid[] = [];
+  private cuts: Cut[] = [];
+  private solidOf = new Map<Element, Solid>();
+  private remarks: string[] = [];
+  private pieces: Pieces;
+  private offset: { x: number; y: number };
+
+  private settings: Settings;
+  private scroller: Scroller;
+  private scope: Element;
+  private page = new Layer(0);
+  private raw: Op[] = [];
+  private background = '';
+  /** How far across its content goes. */
+  reach = { from: 0, to: 0 };
+
+  constructor(
+    readonly source: Source,
+    private pictures: Pictures
+  ) {
+    this.settings = source.settings;
+    this.scroller = source.scroller;
+    this.offset = { x: 0, y: this.scroller.top };
+    this.pieces = new Pieces(this.settings, this.scroller.width, source.doc);
+    this.scope = (this.settings.content && source.doc.querySelector(this.settings.content)) || this.scroller.root;
+  }
+
+  private boxOf(rect: { left: number; top: number; width: number; height: number }): Box {
+    const top = rect.top + this.offset.y;
+    const y = this.folded(top);
+    return { x: rect.left - this.left, y, w: rect.width, h: this.folded(top + rect.height) - y };
+  }
+
+  /** Reads the page as it stands on the screen. */
+  collect() {
+    this.background = this.ground(this.scope);
+    const state: State = {
+      clips: [], held: [], alpha: 1, turn: null, filter: '', blend: '', context: this.page, layer: this.page,
+      link: -1, solid: null, title: 0, behind: this.background, ink: null
+    };
+    this.walk(this.scope, state);
+    this.raw = this.page.flat([]);
+    this.reach = this.across();
+    return this.raw.length > 0;
+  }
+
+  /** Sets it on a sheet this wide, from `from` down. */
+  finish(width: number, left: number, from: number): Page {
+    const { settings, scroller, scope, source } = this;
+    const scopeBox = this.boxOf(scope.getBoundingClientRect());
+    let height = Math.round(scope === scroller.root ? scroller.height : scopeBox.y + scopeBox.h);
+    let top = source.first || scope === scroller.root ? 0 : scopeBox.y;
+    // Pages joined to others give up the empty room above and below what is on them.
+    if (!source.first || !source.last) {
+      const seen = this.raw.filter((op) => op.alpha > 0.1 && (op.kind === 'text' || op.kind === 'ring' || (op.kind === 'image' && op.h < scroller.view * 0.9)));
+      const [low, high] = [Math.min(...seen.map((op) => op.y)), Math.max(...seen.map((op) => op.y + op.h))];
+      if (!source.first && Number.isFinite(low)) top = Math.max(top, low - 72);
+      if (Number.isFinite(high)) height = Math.min(height, Math.round(high + (source.last ? 48 : 72)));
+    }
+    const shift = from - Math.round(top);
+    this.shift(this.raw, Math.round(left + this.anchor()), shift);
+    const to = source.first ? height + shift : this.fold(from, height + shift);
+    const ops = this.raw.filter((op) => op.x < width && op.x + op.w > 0 && op.y < to && op.y + op.h > from);
+    // Nothing on one page runs over onto the next.
+    if (!source.first || !source.last) {
+      const only: Clip = { x: -10, y: from, w: width + 20, h: to - from, r: FLAT, turn: null };
+      for (const op of ops) if (op.y < from || op.y + op.h > to) op.clips = [...op.clips, only];
+    }
+    this.level(width, from, to);
+    return {
+      from,
+      to,
+      shift,
+      doc: source.doc,
+      background: this.background,
+      ground: toRgb(this.background),
+      ops,
+      solids: this.solids,
+      cuts: this.cuts,
+      links: this.links,
+      sections: this.sections(scope, width, from, to),
+      notes: settings.names === false ? [] : this.notes(scope, width),
+      find: (selector) => {
+        const element = source.doc.querySelector(selector);
+        const box = element && this.boxOf(element.getBoundingClientRect());
+        return box && box.w > 0 ? box : null;
+      },
+      remarks: this.remarks
+    };
+  }
+
+  private ground(scope: Element) {
+    for (let at: Element | null = scope; at; at = at.parentElement) {
+      const color = realm.win.getComputedStyle(at).backgroundColor;
+      if (!isClear(color)) return color;
+    }
+    const body = realm.win.getComputedStyle(realm.doc.body).backgroundColor;
+    if (!isClear(body)) return body;
+    const dark = realm.win.getComputedStyle(realm.doc.documentElement).colorScheme.includes('dark') && matchMedia('(prefers-color-scheme: dark)').matches;
+    return dark ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
+  }
+
+  /**
+   * How far across the page what is on it goes, from the left of its own part, so a wide screen's empty
+   * margins stay off the sheet.
+   */
+  private across() {
+    const view = this.scroller.width;
+    const spans: { from: number; to: number; much: number }[] = [];
+    let all = 0;
+    for (const op of this.raw) {
+      if (op.alpha < 0.25 || op.w > view * 0.9 || op.y + op.h <= 0) continue;
+      if (op.kind !== 'text' && op.kind !== 'image' && op.kind !== 'ring') continue;
+      let [from, to] = [op.x, op.x + op.w];
+      for (const c of op.clips) [from, to] = [Math.max(from, c.x), Math.min(to, c.x + c.w)];
+      if (to - from < 2) continue;
+      const much = op.kind === 'ring' ? 0 : Math.min(op.h, 400) * (to - from);
+      spans.push({ from, to, much });
+      all += much;
+    }
+    if (!spans.length) return { from: 0, to: view };
+    // A stray mark far out at the side doesn't make the whole sheet wide: it has to hold a little of the page.
+    const edge = (at: (span: { from: number; to: number }) => number) => {
+      let sum = 0;
+      const sorted = [...spans].sort((a, b) => at(a) - at(b));
+      return at(sorted.find((span) => (sum += span.much) > all * 0.02) ?? sorted[0]);
+    };
+    let [from, to] = [edge((s) => s.from), -edge((s) => -s.to)];
+    // Nor does its edge go through the middle of a piece.
+    for (let i = 0; i < 3; i++)
+      for (const span of spans) {
+        if (span.from < from && span.to > from + 20) from = span.from;
+        if (span.to > to && span.from < to - 20) to = span.to;
+      }
+    const left = this.anchor();
+    return { from: Math.max(0, from) - left, to: Math.min(view, to) - left };
+  }
+
+  /** Where its part of the page starts, when only a part is taken. */
+  anchor() {
+    return this.settings.content ? this.scope.getBoundingClientRect().left : 0;
+  }
+
+  /** Moves everything read so far from its place on the screen to its place on the sheet. */
+  private shift(ops: Op[], left: number, down: number) {
+    this.each(ops, (box) => {
+      box.x -= left;
+      box.y += down;
+    }, (y) => y + down);
+    this.left = left;
+    this.offset.y += down;
+  }
+
+  /** Goes over the box of everything read, once each, and the lines the text stands on. */
+  private each(ops: Op[], move: (box: Box) => void, line: (y: number) => number) {
+    const moved = new Set<object>();
+    const once = (box: Box | null) => {
+      if (!box || moved.has(box)) return;
+      moved.add(box);
+      move(box);
+    };
+    for (const op of ops) {
+      once(op);
+      op.clips.forEach(once);
+      if (op.kind === 'text') {
+        once(op.over);
+        op.baseline = line(op.baseline);
+        for (const one of op.lines) one.y = line(one.y);
+      }
+    }
+    this.solids.forEach(once);
+    this.links.forEach(once);
+    for (const cut of this.cuts) {
+      once(cut.op);
+      cut.cy = cut.op.y + cut.op.h / 2;
+    }
+  }
+
+  /** Takes the long empty stretches out of a joined page, such as the room a full-screen layout leaves. */
+  private fold(from: number, to: number) {
+    const taken = this.raw
+      .filter((op) => op.alpha > 0.1 && op.y < to && op.y + op.h > from && (op.kind === 'text' || op.h < this.scroller.view * 0.5))
+      .map((op) => [op.y, op.y + op.h])
+      .sort((a, b) => a[0] - b[0]);
+    const cuts: { at: number; by: number }[] = [];
+    let end = from;
+    for (const [top, bottom] of taken) {
+      if (top - end > GAP_MOST) cuts.push({ at: end + GAP_KEPT / 2, by: top - end - GAP_KEPT });
+      end = Math.max(end, bottom);
+    }
+    if (!cuts.length) return to;
+    this.folded = (y) => cuts.reduce((sum, { at, by }) => sum - Math.min(by, Math.max(0, y - at)), y);
+    this.each(this.raw, (box) => {
+      const y = this.folded(box.y);
+      box.h = this.folded(box.y + box.h) - y;
+      box.y = y;
+    }, this.folded);
+    return this.folded(to);
+  }
+  private folded = (y: number) => y;
+
+  /** Settles the heights once it is known what stands on what. */
+  private level(width: number, from: number, to: number) {
+    const whole = (s: Box) => s.x >= -1 && s.x + s.w <= width + 1 && s.y >= from - 1 && s.y + s.h <= to + 1;
+    this.links = this.links.map((l) => (l.y + l.h > from && l.y < to ? l : { ...l, w: 0, h: 0 }));
+    // A wide sheet is drawn smaller, so its pieces need a little more height to read the same.
+    const more = Math.min(1.3, Math.max(1, width / 820));
+    const cells = this.solids.filter((s) => s.kind === 'cell');
+    const [low, high] = [Math.min(...cells.map((s) => s.lift)), Math.max(...cells.map((s) => s.lift))];
+    for (const solid of this.solids) {
+      // The faintest squares lie flat, and the strongest stand about half as high as they are wide.
+      if (solid.kind === 'cell') solid.lift = high - low < 0.02 ? 0 : this.pieces.cell((solid.lift - low) / (high - low), solid.w);
+      solid.lift *= more;
+    }
+    for (const cut of this.cuts) cut.lift *= more;
+    this.solids = this.solids.filter((s) => s.lift > 0.3 && whole(s));
+    const standing = new Set(this.solids);
+    const footing = (on: Solid | null) => {
+      while (on && !standing.has(on)) on = on.on;
+      return on;
+    };
+    for (const solid of this.solids) {
+      const on = (solid.on = footing(solid.on));
+      solid.base = on?.top ?? 0;
+      solid.top = Math.round((solid.base + solid.lift) * 4) / 4;
+      solid.cy = on?.cy ?? solid.y + solid.h / 2;
+      solid.delay = on?.delay ?? (solid.x / width) * 0.8;
+    }
+    this.cuts = this.cuts.filter((cut) => whole(cut.op));
+    for (const cut of this.cuts) {
+      cut.on = footing(cut.on);
+      if (cut.on) Object.assign(cut, { cy: cut.on.cy, delay: cut.on.delay });
+      else cut.delay = (cut.op.x / width) * 1.1;
+    }
+  }
+
+  private walk(element: Element, from: State) {
+    if (element.matches(NONE) || (this.settings.skip && element.matches(this.settings.skip))) return;
+    if (!(this.source.first && this.source.last) && this.furniture(element)) return;
+    const style = realm.win.getComputedStyle(element);
+    if (style.display === 'none') return;
+    if (style.display === 'contents') return this.inside(element, style, from);
+
+    const state = { ...from };
+    const rect = element.getBoundingClientRect();
+    const box = this.boxOf(rect);
+    const { position } = style;
+    const placed = position !== 'static';
+    const floating = position === 'absolute' || position === 'fixed';
+
+    if (position === 'fixed') {
+      // A bar fixed to the top belongs at the top of the page; anything else floats over it, and stays off.
+      if (rect.top > 8 || rect.height > 180 || rect.width < 200 || style.visibility === 'hidden') return;
+      if (!this.source.first) return;
+      box.y = rect.top;
+      const y = this.offset.y;
+      this.offset.y = 0;
+      this.place(element, style, box, state, from, placed, floating);
+      this.offset.y = y;
+      return;
+    }
+    this.place(element, style, box, state, from, placed, floating);
+  }
+
+  /** The menu and footer every page of a site repeats, which one sheet needs only once. */
+  private furniture(element: Element) {
+    const { first, last } = this.source;
+    if (!first && /^(HEADER|NAV)$/.test(element.tagName) && !element.closest('main,article')) return true;
+    if (last || element.tagName !== 'FOOTER' || element.closest('article,blockquote')) return false;
+    // Inside the main part a footer is the page's only when it comes at its end.
+    for (let at: Element = element; at.tagName !== 'MAIN'; at = at.parentElement) {
+      if (at.nextElementSibling && at.closest('main')) return false;
+      if (!at.parentElement) break;
+    }
+    return true;
+  }
+
+  private place(element: Element, style: CSSStyleDeclaration, box: Box, state: State, from: State, placed: boolean, floating: boolean) {
+    let opacity = parseFloat(style.opacity);
+    if (opacity < 0.98 && this.arriving(element, style, opacity, floating)) opacity = 1;
+    if (opacity < 0.02) return;
+    // Hidden from sight for screen readers only.
+    if (floating && box.w <= 1 && box.h <= 1) return;
+    if (floating && /rect\((0(px)?[ ,]*){4}\)/.test(style.clip)) return;
+    state.alpha *= opacity;
+
+    const turn = turnOf(style);
+    if (turn) state.turn = state.turn ? times(state.turn, turn) : turn;
+    if (style.filter !== 'none') state.filter = `${state.filter} ${style.filter}`.trim();
+    if (style.mixBlendMode !== 'normal') state.blend = style.mixBlendMode;
+    if (floating) state.clips = state.held;
+
+    const z = parseInt(style.zIndex);
+    const item = placed || /flex|grid/.test(element.parentElement ? realm.win.getComputedStyle(element.parentElement).display : '');
+    const stacks =
+      (item && !Number.isNaN(z)) || opacity < 1 || style.transform !== 'none' || style.filter !== 'none' ||
+      style.isolation === 'isolate' || style.mixBlendMode !== 'normal' || position(style) || style.translate !== 'none' || style.scale !== 'none' || style.rotate !== 'none';
+    if (placed || stacks) {
+      const layer = new Layer(item && !Number.isNaN(z) ? z : 0);
+      (layer.z < 0 ? from.context.under : from.context.over).push(layer);
+      state.layer = layer;
+      if (stacks) state.context = layer;
+    }
+
+    const size = state.turn ? this.sizeOf(element, style, box, state.turn) : box;
+    const visible = style.visibility === 'visible';
+    const radii = radiiOf(style, size);
+    const link = this.linkOf(element, style, box, visible);
+    if (link >= 0) state.link = link;
+
+    const surface = this.surface(style, state.behind);
+    if (visible && box.w > 2 && box.h > 2 && !state.turn) this.raise(element, style, box, radii, state, surface);
+    if (!isClear(style.backgroundColor)) state.behind = over(style.backgroundColor, state.behind);
+
+    // A clip path cuts the box itself; hidden overflow only what is inside it.
+    if (style.clipPath !== 'none' && !style.clipPath.startsWith('url') && style.display !== 'inline') state.clips = [...state.clips, { ...size, r: FLAT, turn: state.turn, path: style.clipPath }];
+
+    // The box of the root is the page itself, painted as its ground.
+    if (visible && size.w > 0 && size.h > 0 && element !== realm.doc.documentElement) {
+      const into = state.layer.own.length || !(placed || stacks) ? state.layer.flow : state.layer.own;
+      this.paintBox(into, style, size, radii, state, element);
+    }
+
+    const clip = this.clipOf(style, size, radii, state.turn);
+    if (clip) state.clips = [...state.clips, clip];
+    if (placed || turn) state.held = state.clips;
+
+    if (visible && this.replaced(element, style, size, radii, state)) return;
+    this.inside(element, style, state);
+  }
+
+  /** Whether something faded out is only waiting for the visitor to reach it. */
+  private arriving(element: Element, style: CSSStyleDeclaration, opacity: number, floating: boolean) {
+    if (this.settings.reveal && element.matches(this.settings.reveal)) return true;
+    if (is(element, 'IMG') || is(element, 'PICTURE')) return true;
+    if (opacity >= 0.9 || element.closest('[inert],[aria-hidden=true]')) return false;
+    const inline = (element as HTMLElement).style?.opacity;
+    if (inline) return style.pointerEvents !== 'none' || !floating;
+    if (floating) return false;
+    // Something else is drawn in its place, and it only shows when pointed at.
+    if (this.doubled(element)) return false;
+    // In the flow of the page and taking up room, so it is meant to be seen there.
+    const moving = style.transform !== 'none' || style.translate !== 'none' || style.animationName !== 'none' || /opacity|all/.test(style.transitionProperty) && style.transitionDuration !== '0s';
+    return opacity < 0.05 && moving;
+  }
+
+  private doubled(element: Element) {
+    const own = element.getBoundingClientRect();
+    return [...(element.parentElement?.children ?? [])].some((other) => {
+      if (other === element) return false;
+      const style = realm.win.getComputedStyle(other);
+      if (style.position !== 'absolute' || parseFloat(style.opacity) < 0.3 || style.visibility !== 'visible' || other.textContent !== element.textContent) return false;
+      const box = other.getBoundingClientRect();
+      return box.width >= own.width * 0.9 && box.height >= own.height * 0.9;
+    });
+  }
+
+  private inside(element: Element, style: CSSStyleDeclaration, state: State) {
+    if (element.tagName === 'IFRAME') return;
+    const host = element.shadowRoot;
+    this.pseudo(element, '::before', style, state);
+    if (style.display === 'list-item') this.marker(element as HTMLElement, style, state);
+    const children = is(element, 'SLOT') && element.assignedNodes().length ? element.assignedNodes({ flatten: true }) : (host ?? element).childNodes;
+    for (const child of children) {
+      if (child.nodeType === 3) {
+        if (style.visibility === 'visible') this.text(child as Text, element, style, state);
+      } else if (child.nodeType === 1) this.walk(child as Element, state);
+    }
+    this.pseudo(element, '::after', style, state);
+  }
+
+  private common(box: Box, state: State): Common {
+    return { x: box.x, y: box.y, w: box.w, h: box.h, clips: state.clips, alpha: state.alpha, turn: state.turn, filter: state.filter, blend: state.blend };
+  }
+
+  /** A turned element's own size, about the middle of the box it covers on screen. */
+  private sizeOf(element: Element, style: CSSStyleDeclaration, box: Box, turn: Turn): Box {
+    const html = 'offsetWidth' in element;
+    let w = html ? (element as HTMLElement).offsetWidth : parseFloat(style.width);
+    let h = html ? (element as HTMLElement).offsetHeight : parseFloat(style.height);
+    if (!w || !h) [w, h] = [box.w / (Math.hypot(turn[0], turn[1]) || 1), box.h / (Math.hypot(turn[2], turn[3]) || 1)];
+    return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
+  }
+
+  private linkOf(element: Element, style: CSSStyleDeclaration, box: Box, visible: boolean) {
+    if (!element.matches(PRESS) || style.pointerEvents === 'none' || !visible) return -1;
+    let area = box;
+    // A link stretched over its card covers all of it.
+    for (const part of element.querySelectorAll(':scope > span')) {
+      const own = realm.win.getComputedStyle(part);
+      if (own.position !== 'absolute') continue;
+      const reach = this.boxOf(part.getBoundingClientRect());
+      if (reach.w * reach.h > area.w * area.h) area = reach;
+    }
+    for (const which of ['::before', '::after']) {
+      const own = realm.win.getComputedStyle(element, which);
+      if (own.content !== 'none' && own.position === 'absolute' && own.top === '0px' && own.left === '0px' && own.right === '0px' && own.bottom === '0px') {
+        const block = blockOf(element);
+        const reach = block && this.boxOf(block.getBoundingClientRect());
+        if (reach && reach.w * reach.h > area.w * area.h) area = reach;
+      }
+    }
+    if (area.w < 2 || area.h < 2) return -1;
+    return this.links.push({ x: area.x, y: area.y, w: area.w, h: area.h, element: element as HTMLElement, field: element.matches(FIELD) }) - 1;
+  }
+
+  /** Whether an element has a surface of its own: a colour, a line round it or a shadow under it. */
+  private surface(style: CSSStyleDeclaration, behind: string) {
+    const filled = (!isClear(style.backgroundColor) && over(style.backgroundColor, behind) !== over(behind, behind)) || (style.backgroundImage !== 'none' && !style.backgroundClip.includes('text'));
+    const lines = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(
+      (side) => parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== 'none' && !isClear(style[`border${side}Color`])
+    ).length;
+    const shadow = style.boxShadow !== 'none' && splitList(style.boxShadow).some((one) => !isClear(COLOR.exec(one)?.[0] ?? '') && goesRound(one));
+    return { filled, lined: lines === 4, shadow };
+  }
+
+  private raise(element: Element, style: CSSStyleDeclaration, box: Box, radii: Radii, state: State, surface: ReturnType<Reader['surface']>) {
+    const title = this.pieces.title(element, style);
+    if (title) state.title = title;
+    if (surface.filled && box.w <= 22 && box.h <= 22 && box.w >= 5 && Math.abs(box.w - box.h) < 3 && this.inGrid(element)) return this.cell(element, box, style.backgroundColor, state.alpha, state);
+    const found = this.pieces.kind(element, style, box, surface, state.solid);
+    if (!found) return;
+    const [kind, lift] = found;
+    if (kind === 'image' && this.seeThrough(element, surface.filled)) return;
+    const r = Math.min(Math.max(...radii), box.w / 2, box.h / 2);
+    const solid: Solid = { ...box, r, lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind, link: state.link, on: state.solid, element };
+    this.solids.push(solid);
+    this.solidOf.set(element, solid);
+    state.solid = solid;
+  }
+
+  /** Whether an element is one of many alike, a few rows and columns of them. */
+  private inGrid(element: Element) {
+    const row = element.parentElement;
+    if (!row) return false;
+    return row.childElementCount >= 60 || (row.childElementCount >= 5 && (row.parentElement?.childElementCount ?? 0) >= 7 && row.childElementCount * row.parentElement!.childElementCount >= 60);
+  }
+
+  private seeThrough(element: Element, filled: boolean) {
+    if (filled) return false;
+    if (isSvg(element)) return true;
+    if (is(element, 'IMG')) return this.pictures.seeThrough(this.sourceOf(element));
+    return is(element, 'CANVAS');
+  }
+
+  private sourceOf(image: HTMLImageElement) {
+    const waiting = !image.currentSrc || /^data:image\/(gif|svg)/.test(image.currentSrc);
+    return (waiting && (image.dataset.src || image.dataset.lazySrc)) || image.currentSrc || image.src;
+  }
+
+  private clipOf(style: CSSStyleDeclaration, size: Box, radii: Radii, turn: Turn | null): Clip | null {
+    if (style.overflowX === 'visible' && style.overflowY === 'visible') return null;
+    if (style.display === 'inline') return null;
+    const edge = (name: 'Top' | 'Right' | 'Bottom' | 'Left') => parseFloat(style[`border${name}Width`]) || 0;
+    const [t, r, b, l] = [edge('Top'), edge('Right'), edge('Bottom'), edge('Left')];
+    const inner = { x: size.x + l, y: size.y + t, w: size.w - l - r, h: size.h - t - b };
+    // Cut one way only, the other way runs on.
+    if (style.overflowX === 'clip' && style.overflowY === 'visible') Object.assign(inner, { y: inner.y - 1e4, h: inner.h + 2e4 });
+    if (style.overflowY === 'clip' && style.overflowX === 'visible') Object.assign(inner, { x: inner.x - 1e4, w: inner.w + 2e4 });
+    return { ...inner, r: radii.map((v) => Math.max(0, v - Math.max(t, l))) as unknown as Radii, turn };
+  }
+
+  /** Shadows, fills and lines of one box. */
+  private paintBox(into: Op[], style: CSSStyleDeclaration, box: Box, r: Radii, state: State, element: Element | null) {
+    const common = this.common(box, state);
+    const shadows = style.boxShadow === 'none' ? [] : splitList(style.boxShadow).reverse();
+    const shadow = (one: string, inset: boolean) => {
+      if (one.includes('inset') !== inset) return;
+      const color = COLOR.exec(one)?.[0] ?? '';
+      const [dx = 0, dy = 0, blur = 0, spread = 0] = (one.replace(color, '').match(/-?[\d.]+(?=px)/g) ?? []).map(Number);
+      if (isClear(color) || (!dx && !dy && !blur && !spread)) return;
+      into.push({ ...common, kind: 'shadow', color, r, dx, dy, blur, spread, inset });
+    };
+    shadows.forEach((one) => shadow(one, false));
+
+    const mask = this.maskOf(style);
+    const text = style.backgroundClip.includes('text') || (style as { webkitBackgroundClip?: string }).webkitBackgroundClip === 'text';
+    if (text) {
+      const image = splitList(style.backgroundImage)[0];
+      if (image.includes('gradient(')) state.ink = { paint: image, box: { ...box } };
+      else if (!isClear(style.backgroundColor)) state.ink = { paint: style.backgroundColor, box: { ...box } };
+    } else {
+      if (!isClear(style.backgroundColor)) into.push({ ...common, kind: 'fill', paint: style.backgroundColor, r, mask });
+      if (style.backgroundImage !== 'none') this.backgrounds(into, style, box, r, common, mask, element);
+    }
+    shadows.forEach((one) => shadow(one, true));
+    this.borders(into, style, common, r);
+    const outline = parseFloat(style.outlineWidth);
+    if (outline && style.outlineStyle !== 'none' && style.outlineStyle !== 'auto' && !isClear(style.outlineColor)) {
+      const out = outline + (parseFloat(style.outlineOffset) || 0);
+      into.push({ ...common, ...grown(box, out), kind: 'ring', color: style.outlineColor, r: r.map((v) => (v ? v + out : 0)) as unknown as Radii, width: outline });
+    }
+  }
+
+  private maskOf(style: CSSStyleDeclaration): { src: string; fit: Fit } | undefined {
+    const own = style as CSSStyleDeclaration & { webkitMaskImage?: string };
+    const image = splitList(style.maskImage || own.webkitMaskImage || 'none')[0];
+    const src = urlOf(image);
+    return src ? { src: this.address(src), fit: { size: style.maskSize || 'auto', position: style.maskPosition || '0% 0%', repeat: style.maskRepeat || 'repeat' } } : undefined;
+  }
+
+  private address(src: string) {
+    try {
+      const whole = /^(data|blob):/.test(src) ? src : new URL(src, realm.doc.baseURI).href;
+      return this.settings.picture && !/^(data|blob):/.test(whole) ? new URL(this.settings.picture(whole), realm.doc.baseURI).href : whole;
+    } catch {
+      return src;
+    }
+  }
+
+  private backgrounds(into: Op[], style: CSSStyleDeclaration, box: Box, r: Radii, common: Common, mask: ReturnType<Reader['maskOf']>, element: Element | null) {
+    const images = splitList(style.backgroundImage);
+    const pick = (value: string, i: number) => {
+      const list = splitList(value);
+      return list[i % list.length];
+    };
+    for (let i = images.length - 1; i >= 0; i--) {
+      const image = images[i];
+      if (image === 'none') continue;
+      const fit = { size: pick(style.backgroundSize, i), position: pick(style.backgroundPosition, i), repeat: pick(style.backgroundRepeat, i) };
+      let at = common;
+      // Pinned to the window: as good as covering it once, since the sheet has no window.
+      if (pick(style.backgroundAttachment, i) === 'fixed' && fit.size === 'auto') fit.size = 'cover';
+      const src = urlOf(image);
+      if (src) into.push({ ...at, kind: 'image', src: this.address(src), fit, r });
+      else if (image.includes('gradient(')) into.push({ ...at, kind: 'fill', paint: image, r, fit, mask });
+      else if (element && !this.remarks.includes(`background ${image.slice(0, 24)}`)) this.remarks.push(`background ${image.slice(0, 24)}`);
+    }
+  }
+
+  private borders(into: Op[], style: CSSStyleDeclaration, common: Common, r: Radii) {
+    const side = (name: 'Top' | 'Right' | 'Bottom' | 'Left'): Side => {
+      const [color, line] = [style[`border${name}Color`], style[`border${name}Style`]];
+      return { width: line === 'none' || line === 'hidden' || isClear(color) ? 0 : parseFloat(style[`border${name}Width`]), color, style: line };
+    };
+    const sides: [Side, Side, Side, Side] = [side('Top'), side('Right'), side('Bottom'), side('Left')];
+    const [first] = sides;
+    const even = sides.every((s) => s.width === first.width && s.color === first.color && s.style === first.style);
+    if (even && first.width && (first.style === 'solid' || r.some((v) => v > 0))) into.push({ ...common, kind: 'ring', color: first.color, r, width: first.width });
+    else if (sides.some((s) => s.width)) {
+      // The colour of a rounded box's lines meets at its corners; close enough with the box's own shape cut out.
+      const clips = r.some((v) => v > 0) ? [...common.clips, { x: common.x, y: common.y, w: common.w, h: common.h, r, turn: common.turn }] : common.clips;
+      into.push({ ...common, clips, kind: 'sides', sides });
+    }
+  }
+
+  /** Pictures, drawings, films and fields. True when there is nothing further inside to read. */
+  private replaced(element: Element, style: CSSStyleDeclaration, box: Box, r: Radii, state: State): boolean {
+    const into = state.layer.flow;
+    const inner = () => {
+      const n = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
+      const [t, rt, b, l] = ['top', 'right', 'bottom', 'left'].map((s) => n(`border-${s}-width`) + n(`padding-${s}`));
+      return { x: box.x + l, y: box.y + t, w: box.w - l - rt, h: box.h - t - b };
+    };
+    const push = (op: Op) => {
+      into.push(op);
+      if (this.pieces.stands(element, style, box, state.solid) && state.alpha > 0.5 && !state.turn) this.cut(op, this.pieces.stands(element, style, box, state.solid), state);
+    };
+    const fit: Fit = { size: { cover: 'cover', contain: 'contain', none: 'auto', 'scale-down': 'contain', fill: '100% 100%' }[style.objectFit] ?? '100% 100%', position: style.objectPosition, repeat: 'no-repeat' };
+
+    if (is(element, 'IMG')) {
+      const src = this.sourceOf(element);
+      const area = inner();
+      if (!src || area.w < 1 || area.h < 1) return true;
+      const op: Op = { ...this.common(area, state), kind: 'image', src: this.address(src), fit, r };
+      // Whatever has a surface of its own already stands as a box.
+      if (this.solidOf.has(element) || !this.pictures.seeThrough(op.src)) into.push(op);
+      else push(op);
+      return true;
+    }
+    if (isSvg(element)) {
+      const cells = this.cells(element, state);
+      const area = inner();
+      if (area.w > 0 && area.h > 0) {
+        (cells ? (op: Op) => into.push(op) : push)({ ...this.common(area, state), kind: 'image', src: serialize(element, area), fit: { size: '100% 100%', position: '0 0', repeat: 'no-repeat' }, r: FLAT });
+      }
+      return true;
+    }
+    if (is(element, 'CANVAS') || is(element, 'VIDEO')) {
+      const poster = is(element, 'VIDEO') && (element.readyState < 2 || (element.currentTime === 0 && element.poster)) ? element.poster : '';
+      const op: Op = { ...this.common(inner(), state), kind: 'image', src: poster ? this.address(poster) : '', fit, r };
+      if (!poster) op.live = element;
+      into.push(op);
+      return true;
+    }
+    if (is(element, 'IFRAME')) {
+      into.push({ ...this.common(inner(), state), kind: 'fill', paint: 'rgba(127, 127, 127, 0.18)', r });
+      this.remarks.push(`iframe ${element.src.slice(0, 80)}`);
+      return true;
+    }
+    if (is(element, 'INPUT') || is(element, 'TEXTAREA') || is(element, 'SELECT')) {
+      this.field(element, style, inner(), state);
+      return true;
+    }
+    return false;
+  }
+
+  /** A calendar of days or any other grid of small squares: each stands as high as its colour is strong. */
+  private cells(svg: SVGSVGElement, state: State) {
+    const rects = svg.querySelectorAll('rect');
+    if (rects.length < 60 || state.turn) return false;
+    const first = rects[Math.floor(rects.length / 2)].getBoundingClientRect();
+    if (first.width < 3 || first.width > 26 || Math.abs(first.width - first.height) > 3) return false;
+    for (const rect of rects) {
+      const style = realm.win.getComputedStyle(rect);
+      const box = this.boxOf(rect.getBoundingClientRect());
+      if (Math.abs(box.w - first.width) > 1 || Math.abs(box.h - first.height) > 1) continue;
+      this.cell(rect, box, style.fill, parseFloat(style.fillOpacity) * parseFloat(style.opacity), state);
+    }
+    return true;
+  }
+
+  private cell(element: Element, box: Box, color: string, alpha: number, state: State) {
+    // Cut off, it isn't there.
+    if (state.clips.some((c) => box.x + box.w > c.x + c.w + 1 || box.x < c.x - 1)) return;
+    const lift = contrast(color, state.behind) * alpha;
+    this.solids.push({ ...box, r: 0, lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind: 'cell', link: -1, on: state.solid, element });
+  }
+
+  private cut(op: Op, lift: number, state: State) {
+    if (op.w * op.h > 600_000 || op.w < 2 || op.h < 2) return;
+    this.cuts.push({ op, lift, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
+  }
+
+  private field(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, style: CSSStyleDeclaration, box: Box, state: State) {
+    if (is(element, 'INPUT') && /^(checkbox|radio|range|color|file|hidden|image)$/.test(element.type)) {
+      if (style.appearance === 'none' || element.type === 'hidden') return;
+      const round = element.type === 'radio';
+      const r = (round ? [50, 50, 50, 50] : [2, 2, 2, 2]) as Radii;
+      const common = this.common(box, state);
+      if (element.type === 'range') state.layer.flow.push({ ...common, y: box.y + box.h / 2 - 3, h: 6, kind: 'fill', paint: 'rgb(170, 170, 170)', r: [3, 3, 3, 3] });
+      else {
+        const on = (element.type === 'checkbox' || round) && element.checked;
+        state.layer.flow.push({ ...common, kind: 'fill', paint: on ? 'rgb(0, 117, 255)' : 'rgb(255, 255, 255)', r });
+        state.layer.flow.push({ ...common, kind: 'ring', color: on ? 'rgb(0, 117, 255)' : 'rgb(118, 118, 118)', r, width: 1 });
+      }
+      return;
+    }
+    const value = is(element, 'SELECT') ? (element.selectedOptions[0]?.text ?? '') : element.value;
+    const hint = !value && !(is(element, 'SELECT'));
+    const secret = is(element, 'INPUT') && element.type === 'password';
+    const shown = hint ? element.placeholder : secret ? '•'.repeat(value.length) : value;
+    if (!shown) return;
+    const color = hint ? realm.win.getComputedStyle(element, '::placeholder').color : style.color;
+    const alpha = hint ? parseFloat(realm.win.getComputedStyle(element, '::placeholder').opacity) || 1 : 1;
+    const font = fontOf(style);
+    const m = fontMetrics(font);
+    const pressed = is(element, 'INPUT') && /^(button|submit|reset)$/.test(element.type);
+    const wide = widthOf(shown, font);
+    const line = parseFloat(style.lineHeight) || m.ascent + m.descent;
+    const middle = is(element, 'TEXTAREA') ? box.y + line / 2 : box.y + box.h / 2;
+    const x = pressed || style.textAlign === 'center' ? box.x + (box.w - wide) / 2 : box.x;
+    const clip: Clip = { ...box, r: FLAT, turn: state.turn };
+    state.layer.flow.push({
+      ...this.common({ x, y: middle - line / 2, w: wide, h: line }, state),
+      alpha: state.alpha * alpha,
+      clips: [...state.clips, clip],
+      kind: 'text', text: shown, font, paint: color, over: null, spacing: '0px',
+      baseline: middle + (m.ascent - m.descent) / 2, lines: [], rtl: style.direction === 'rtl'
+    });
+  }
+
+  /** The mark in front of a list's item. */
+  private marker(element: HTMLElement, style: CSSStyleDeclaration, state: State) {
+    const type = style.listStyleType;
+    if (type === 'none' || style.visibility !== 'visible') return;
+    const range = realm.doc.createRange();
+    range.selectNodeContents(element);
+    const first = range.getClientRects()[0];
+    if (!first) return;
+    const own = realm.win.getComputedStyle(element, '::marker');
+    const font = fontOf(own.fontSize ? own : style);
+    const m = fontMetrics(font);
+    const box = this.boxOf(element.getBoundingClientRect());
+    const at = [...(element.parentElement?.children ?? [])].filter((c) => c.tagName === 'LI').indexOf(element);
+    const start = (element.parentElement as HTMLOListElement | null)?.start ?? 1;
+    const n = (element as HTMLLIElement).value || start + at;
+    const letter = String.fromCharCode(97 + ((n - 1) % 26));
+    const text = ({ disc: '•', circle: '◦', square: '▪', 'lower-alpha': `${letter}.`, 'upper-alpha': `${letter.toUpperCase()}.` } as Record<string, string>)[type] ?? (/^["']/.test(type) ? type.slice(1, -1) : `${n}.`);
+    const size = parseFloat(style.fontSize);
+    const dot = text === '•' || text === '◦' || text === '▪';
+    const line = parseFloat(style.lineHeight) || (m.ascent + m.descent);
+    const w = dot ? size * 0.36 : widthOf(text, font);
+    const y = this.boxOf(first).y;
+    const x = box.x - w - (dot ? size * 0.5 : size * 0.3);
+    if (dot) {
+      const [cx, cy, r] = [x + w / 2, y + Math.min(line, first.height) / 2 + size * 0.06, size * 0.17];
+      state.layer.flow.push({ ...this.common({ x: cx - r, y: cy - r, w: r * 2, h: r * 2 }, state), kind: 'fill', paint: own.color || style.color, r: text === '▪' ? FLAT : [r, r, r, r] });
+      return;
+    }
+    state.layer.flow.push({
+      ...this.common({ x, y, w, h: first.height }, state),
+      kind: 'text', text, font, paint: own.color || style.color, over: null, spacing: '0px',
+      baseline: y + (Math.min(line, first.height) - m.ascent - m.descent) / 2 + m.ascent, lines: [], rtl: false
+    });
+  }
+
+  private pseudo(element: Element, which: '::before' | '::after', host: CSSStyleDeclaration, from: State) {
+    const style = realm.win.getComputedStyle(element, which);
+    const { content } = style;
+    if (content === 'none' || content === 'normal' || style.display === 'none' || style.visibility !== 'visible') return;
+    let opacity = parseFloat(style.opacity);
+    if (opacity < 0.02) return;
+    const words = [...content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, '$1')).join('');
+    const picture = urlOf(content.split(' / ')[0]);
+    const font = fontOf(style);
+    const m = fontMetrics(font);
+    const turned = turnOf(style);
+    const state: State = { ...from, alpha: from.alpha * opacity };
+    if (style.filter !== 'none') state.filter = `${state.filter} ${style.filter}`.trim();
+    if (style.mixBlendMode !== 'normal') state.blend = style.mixBlendMode;
+
+    const px = (value: string) => parseFloat(value) || 0;
+    const pad = { t: px(style.paddingTop) + px(style.borderTopWidth), r: px(style.paddingRight) + px(style.borderRightWidth), b: px(style.paddingBottom) + px(style.borderBottomWidth), l: px(style.paddingLeft) + px(style.borderLeftWidth) };
+    const line = parseFloat(style.lineHeight) || m.ascent + m.descent;
+    const outer = style.boxSizing === 'border-box';
+    let w = px(style.width) + (outer ? 0 : pad.l + pad.r);
+    let h = px(style.height) + (outer ? 0 : pad.t + pad.b);
+    if (style.width === 'auto' || style.display === 'inline') w = (words ? widthOf(words, font, style.letterSpacing) : 0) + pad.l + pad.r;
+    if (style.height === 'auto' || style.display === 'inline') h = (words ? line : 0) + pad.t + pad.b;
+    let x: number;
+    let y: number;
+    const placed = style.position === 'absolute' || style.position === 'fixed';
+    if (placed) {
+      if (style.position === 'fixed') return;
+      const block = blockOf(element) ?? realm.doc.documentElement;
+      const around = this.boxOf(block.getBoundingClientRect());
+      const own = realm.win.getComputedStyle(block);
+      const inner = { x: around.x + px(own.borderLeftWidth), y: around.y + px(own.borderTopWidth) };
+      if (block === realm.doc.documentElement) Object.assign(inner, { x: -this.left, y: 0 });
+      x = inner.x + px(style.left) + px(style.marginLeft);
+      y = inner.y + px(style.top) + px(style.marginTop);
+    } else {
+      const box = this.boxOf(element.getBoundingClientRect());
+      const edge = { x: box.x + px(host.borderLeftWidth) + px(host.paddingLeft), y: box.y + px(host.borderTopWidth) + px(host.paddingTop) };
+      const end = { x: box.x + box.w - px(host.borderRightWidth) - px(host.paddingRight), y: box.y + box.h - px(host.borderBottomWidth) - px(host.paddingBottom) };
+      const flex = host.display.includes('flex') || host.display.includes('grid');
+      const inline = style.display.startsWith('inline') || flex;
+      const range = realm.doc.createRange();
+      range.selectNodeContents(element);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+      const near = which === '::before' ? rects[0] : rects.at(-1);
+      const beside = near && this.boxOf(near);
+      const [ml, mr, mt, mb] = [px(style.marginLeft), px(style.marginRight), px(style.marginTop), px(style.marginBottom)];
+      if (inline && !(flex && host.flexDirection.startsWith('column'))) {
+        if (beside) x = which === '::before' ? beside.x - w - mr : beside.x + beside.w + ml;
+        else x = host.textAlign === 'center' || (flex && host.justifyContent === 'center') ? edge.x + (end.x - edge.x - w) / 2 : edge.x + ml;
+        const middle = beside && !flex ? beside.y + beside.h / 2 : (edge.y + end.y) / 2;
+        y = middle - h / 2 + (mt - mb) / 2;
+      } else {
+        x = edge.x + ml;
+        y = which === '::before' ? edge.y + mt : end.y - h - mb;
+      }
+    }
+    const shift = /matrix(3d)?\(([^)]+)\)/.exec(style.transform);
+    if (shift) {
+      const n = shift[2].split(',').map(Number);
+      const [e, f] = shift[1] ? [n[12], n[13]] : [n[4], n[5]];
+      const [ox, oy] = style.transformOrigin.split(' ').map(parseFloat);
+      const t = turned ?? [1, 0, 0, 1];
+      // Where its middle goes, turned about its origin.
+      const [rx, ry] = [w / 2 - ox, h / 2 - oy];
+      x += e + ox + t[0] * rx + t[2] * ry - w / 2;
+      y += f + oy + t[1] * rx + t[3] * ry - h / 2;
+    }
+    if (turned) state.turn = state.turn ? times(state.turn, turned) : turned;
+    const box = { x, y, w, h };
+    if (w <= 0 || h <= 0) return;
+    const z = parseInt(style.zIndex);
+    const layer = placed || style.position === 'relative' ? new Layer(Number.isNaN(z) ? 0 : z) : null;
+    if (layer) (layer.z < 0 ? from.context.under : from.context.over).push(layer);
+    if (placed) state.clips = blockOf(element) === element ? from.clips : from.held;
+    const into = layer ? layer.flow : from.layer.flow;
+    this.paintBox(into, style, box, radiiOf(style, box), state, null);
+    if (picture) into.push({ ...this.common(box, state), kind: 'image', src: this.address(picture), fit: { size: '100% 100%', position: '0 0', repeat: 'no-repeat' }, r: FLAT });
+    if (!words.trim()) return;
+    const middle = y + pad.t + (h - pad.t - pad.b) / 2;
+    const wide = widthOf(words, font, style.letterSpacing);
+    const inside = w - pad.l - pad.r;
+    const tx = x + pad.l + (style.textAlign === 'center' || /flex|grid/.test(style.display) && style.justifyContent === 'center' ? (inside - wide) / 2 : 0);
+    into.push({
+      ...this.common({ x: tx, y: middle - line / 2, w: wide, h: line }, state),
+      kind: 'text', text: cased(words, style.textTransform), font, paint: inkOf(style), over: null,
+      spacing: style.letterSpacing === 'normal' ? '0px' : style.letterSpacing,
+      baseline: middle + (m.ascent - m.descent) / 2, lines: [], rtl: false
+    });
+  }
+
+  private text(node: Text, parent: Element, style: CSSStyleDeclaration, state: State) {
+    const { data } = node;
+    if (!data.trim() || style.fontSize === '0px') return;
+    const font = fontOf(style);
+    const metrics = fontMetrics(font);
+    const range = realm.doc.createRange();
+    const spacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+    const ink = state.ink && isClear(inkOf(style)) ? state.ink : null;
+    const paint = ink?.paint ?? inkOf(style);
+    if (isClear(paint)) return;
+    const size = parseFloat(style.fontSize);
+    const rtl = style.direction === 'rtl';
+    // An ellipsis stands in for whatever doesn't fit.
+    const cutOff = style.textOverflow === 'ellipsis' && style.overflowX !== 'visible' && parent.scrollWidth > parent.clientWidth + 1;
+    const limit = cutOff ? this.boxOf(parent.getBoundingClientRect()).x + parent.clientWidth - (parseFloat(style.paddingRight) || 0) : Infinity;
+
+    const push = (text: string, rect: DOMRect) => {
+      const seen = this.boxOf(rect);
+      let box = seen;
+      if (state.turn) {
+        const w = widthOf(cased(text, style.textTransform), font, spacing);
+        const h = metrics.ascent + metrics.descent;
+        box = { x: seen.x + (seen.w - w) / 2, y: seen.y + (seen.h - h) / 2, w, h };
+      }
+      const baseline = box.y + (box.h - metrics.ascent - metrics.descent) / 2 + metrics.ascent;
+      if (box.x + box.w > limit) {
+        const room = limit - box.x;
+        while (text && widthOf(`${text}…`, font, spacing) > room) text = text.slice(0, -1);
+        text += '…';
+        box = { ...box, w: widthOf(text, font, spacing) };
+      }
+      const op: Op = {
+        ...this.common(box, state), kind: 'text', text: cased(text, style.textTransform), font, paint,
+        over: ink?.box ?? null, spacing, baseline, lines: linesOf(style, baseline, size), rtl
+      };
+      state.layer.flow.push(op);
+      if (state.title && !state.turn && state.alpha > 0.4) this.cut(op, state.title, state);
+      return box.x + box.w < limit;
+    };
+
+    for (const match of data.matchAll(/\S+/gu)) {
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const rects = range.getClientRects();
+      if (!rects.length) continue;
+      if (rects.length === 1) {
+        if (rects[0].width > 0 && !push(match[0], rects[0])) break;
+        continue;
+      }
+      // A run broken across lines: gather it again, line by line.
+      let run = '';
+      let from: DOMRect | null = null;
+      let at = match.index;
+      for (const char of match[0]) {
+        range.setStart(node, at);
+        range.setEnd(node, (at += char.length));
+        const rect = range.getClientRects()[0];
+        if (!rect) continue;
+        if (from && Math.abs(rect.top - from.top) > 2) {
+          push(run, from);
+          run = '';
+          from = null;
+        }
+        run += char;
+        const start: DOMRect = from ?? rect;
+        from = new DOMRect(Math.min(start.left, rect.left), start.top, Math.max(start.right, rect.right) - Math.min(start.left, rect.left), start.height);
+      }
+      if (run && from) push(run, from);
+    }
+  }
+
+  private sections(scope: Element, width: number, from: number, height: number): Section[] {
+    const { settings } = this;
+    let found: { name: string; y: number }[] = [];
+    const topOf = (element: Element) => this.boxOf(element.getBoundingClientRect()).y;
+    const neat = (text: string) => {
+      const line = text.replace(/[\u200b#¶]/g, '').replace(/\s+/g, ' ').trim();
+      if (line.length <= 18) return line;
+      const cut = line.slice(0, 18);
+      return `${(cut.lastIndexOf(' ') > 7 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).trim()}…`;
+    };
+    if (settings.sections) {
+      found = settings.sections.flatMap(({ name, at }) => {
+        const element = realm.doc.querySelector(at);
+        if (!element) this.remarks.push(`section "${name}": nothing matches ${at}`);
+        return element ? [{ name, y: topOf(element) }] : [];
+      });
+    } else {
+      // The site's own menu knows its sections best.
+      const seen = new Set<Element>();
+      for (const link of realm.doc.querySelectorAll<HTMLAnchorElement>('header a[href*="#"], nav a[href*="#"]')) {
+        if (link.pathname !== realm.doc.location.pathname || link.hash.length < 2) continue;
+        const target = realm.doc.getElementById(decodeURIComponent(link.hash.slice(1)));
+        if (!target || seen.has(target) || !scope.contains(target) || !target.getClientRects().length) continue;
+        seen.add(target);
+        const name = neat(wordsOf(link));
+        if (name) found.push({ name, y: topOf(target) });
+      }
+      if (found.length < 3) {
+        const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => {
+          const own = realm.win.getComputedStyle(h);
+          return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
+        });
+        found = heads.map((h) => ({ name: neat(wordsOf(h)), y: topOf(h) - 24 })).filter((s) => s.name);
+      }
+      found.sort((a, b) => a.y - b.y);
+      found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > 60);
+      found = found.filter((s) => s.y >= from - 40 && s.y < height);
+      if (this.source.name && !(this.source.first && this.source.last)) {
+        // Among others, a page is one entry of its own, by the name it was given.
+        found = [{ name: this.source.name, y: from }];
+      } else if (!found.length || found[0].y - from > 500) found.unshift({ name: this.source.name ?? 'Top', y: from });
+      if (found.length > 10) {
+        const every = (found.length - 1) / 9;
+        found = Array.from({ length: 10 }, (_, i) => found[Math.round(i * every)]);
+      }
+    }
+    found.sort((a, b) => a.y - b.y);
+    return found.map(({ name, y }, i) => {
+      const top = i === 0 ? from : Math.max(from, y);
+      const end = found[i + 1]?.y ?? height;
+      // Only what stands by the near edge: a wire to anything further would cross the text.
+      const near = [
+        ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y + Math.min(14, s.h / 2), h: s.top })),
+        ...this.cuts.filter((c) => !c.on && c.op.kind === 'text').map((c) => ({ x: c.op.x - 6, y: c.op.y + c.op.h / 2, h: 0 }))
+      ]
+        .filter((t) => t.y >= top && t.y < end && t.x < width * 0.24)
+        .sort((a, b) => a.y - b.y);
+      const targets: { x: number; y: number; h: number }[] = [];
+      for (const t of near) if (targets.length < 5 && (!targets.length || t.y - targets[targets.length - 1].y > 36)) targets.push({ x: t.x - width / 2, y: t.y, h: t.h });
+      return { name, x: 0, y: top, w: width, h: end - top, targets };
+    });
+  }
+
+  /** The names that float beside the sheet, each tied to the piece it names. */
+  private notes(scope: Element, width: number): Note[] {
+    const { names } = this.settings;
+    const notes: Note[] = [];
+    const add = (solid: Solid | Box, text: string | null | undefined, link: number, top: number) => {
+      const name = (text ?? '').replace(/\s+/g, ' ').trim();
+      if (!name || name.length > 28 || notes.length >= 40) return;
+      const side = solid.x + solid.w / 2 < width / 2 - 20 ? -1 : 1;
+      const edge = side < 0 ? solid.x : solid.x + solid.w;
+      // Only a piece by the edge: the line to one in the middle would run over its neighbours.
+      if (side < 0 ? edge > width * 0.2 : edge < width * 0.8) return;
+      if (notes.some((n) => n.side === side && Math.abs(n.y - solid.y) < 40)) return;
+      notes.push({ text: name, x: edge - width / 2, y: solid.y, h: top, side, link });
+    };
+    if (names) {
+      for (const element of scope.querySelectorAll(names.at)) {
+        const solid = this.solidOf.get(element);
+        const standing = solid && this.solids.includes(solid) ? solid : null;
+        const link = this.links.findIndex((l) => element.contains(l.element) || l.element.contains(element));
+        add(standing ?? this.boxOf(element.getBoundingClientRect()), (element.querySelector(names.name) ?? element).textContent, link, standing?.top ?? 0);
+      }
+      return notes;
+    }
+    for (const solid of this.solids) {
+      if (solid.kind !== 'image' || solid.w < 140 || solid.w > width * 0.62) continue;
+      // The nearest thing round the picture that has one heading is its card.
+      let card: Element | null = solid.element.parentElement;
+      for (let i = 0; i < 5 && card && !card.querySelector('h1,h2,h3,h4,h5,h6'); i++) card = card.parentElement;
+      const heads = card?.querySelectorAll('h2,h3,h4,h5,h6');
+      if (!card || heads?.length !== 1) continue;
+      add(solid, heads[0].textContent, solid.link >= 0 ? solid.link : this.links.findIndex((l) => card.contains(l.element)), solid.top);
+    }
+    return notes;
+  }
+}
+
+/** How far apart two colours look, 0 to 1. */
+const over = (color: string, under: string) => `rgb(${toRgb(color, under).map((v) => Math.round(v * 255)).join(', ')})`;
+
+/** What an element says, with a space wherever there is a gap between two parts of it. */
+function wordsOf(element: Element) {
+  const walker = realm.doc.createTreeWalker(element, 4);
+  const range = realm.doc.createRange();
+  let said = '';
+  let end: DOMRect | null = null;
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text;
+    if (!text.data.trim()) {
+      said += ' ';
+      continue;
+    }
+    range.selectNodeContents(text);
+    const box = range.getBoundingClientRect();
+    if (end && (box.left - end.right > 2 || box.top >= end.bottom - 2)) said += ' ';
+    said += text.data;
+    end = box;
+  }
+  return said;
+}
+
+/** A shadow with no blur and no spread is a line along one side: a divider, not an edge. */
+function goesRound(shadow: string) {
+  const [, , blur = 0, spread = 0] = shadow.replace(COLOR, '').match(/-?[\d.]+px/g)?.map(parseFloat) ?? [];
+  return blur > 0 || spread > 0;
+}
+
+function contrast(a: string, b: string) {
+  const [x, y] = [toRgb(a, b), toRgb(b)];
+  return Math.abs(x[0] - y[0]) * 0.35 + Math.abs(x[1] - y[1]) * 0.45 + Math.abs(x[2] - y[2]) * 0.2;
+}
+
+const position = (style: CSSStyleDeclaration) => style.position === 'fixed' || style.position === 'sticky' || /transform|opacity/.test(style.willChange) || style.perspective !== 'none';
+
+const grown = (box: Box, by: number): Box => ({ x: box.x - by, y: box.y - by, w: box.w + by * 2, h: box.h + by * 2 });
+
+const times = (a: Turn, b: Turn): Turn => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3]];
+
+/** The part of an element's transform that turns, scales or slants it; a plain move needs nothing. */
+function turnOf(style: CSSStyleDeclaration): Turn | null {
+  let turn: Turn = [1, 0, 0, 1];
+  if (style.rotate && style.rotate !== 'none') {
+    const a = (parseFloat(style.rotate.split(' ').at(-1)!) * Math.PI) / 180;
+    turn = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a)];
+  }
+  if (style.scale && style.scale !== 'none') {
+    const [sx, sy = sx] = style.scale.split(' ').map(Number);
+    turn = times(turn, [sx, 0, 0, sy]);
+  }
+  const own = /matrix(3d)?\(([^)]+)\)/.exec(style.transform);
+  if (own) {
+    const n = own[2].split(',').map(Number);
+    turn = times(turn, own[1] ? [n[0], n[1], n[4], n[5]] : [n[0], n[1], n[2], n[3]]);
+  }
+  const plain = Math.abs(turn[0] - 1) + Math.abs(turn[1]) + Math.abs(turn[2]) + Math.abs(turn[3] - 1) < 0.002;
+  return plain ? null : turn;
+}
+
+function radiiOf(style: CSSStyleDeclaration, box: Box): Radii {
+  const names = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'] as const;
+  const radii = names.map((name) => {
+    const value = style[name];
+    const n = parseFloat(value) || 0;
+    return value.includes('%') ? (n / 100) * Math.min(box.w, box.h) : n;
+  });
+  // Corners that don't fit shrink together, as they do on the page.
+  const [a, b, c, d] = radii;
+  const k = Math.min(1, box.w / (a + b || 1), box.w / (c + d || 1), box.h / (a + d || 1), box.h / (b + c || 1));
+  return radii.map((r) => r * k) as unknown as Radii;
+}
+
+/** The element a positioned child is placed in. */
+function blockOf(element: Element): Element | null {
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    const style = realm.win.getComputedStyle(at);
+    if (style.position !== 'static' || style.transform !== 'none' || style.filter !== 'none' || style.contain.includes('paint') || style.contain.includes('layout')) return at;
+  }
+  return null;
+}
+
+const fontOf = (style: CSSStyleDeclaration) => {
+  const stretch = { '75%': 'condensed', '87.5%': 'semi-condensed', '112.5%': 'semi-expanded', '125%': 'expanded' }[style.fontStretch] ?? '';
+  const caps = style.fontVariantCaps === 'small-caps' ? 'small-caps ' : '';
+  return `${style.fontStyle} ${caps}${style.fontWeight} ${stretch} ${style.fontSize} ${style.fontFamily}`;
+};
+
+const inkOf = (style: CSSStyleDeclaration) => (style as { webkitTextFillColor?: string }).webkitTextFillColor || style.color;
+
+const cased = (text: string, how: string) =>
+  how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase() : how === 'capitalize' ? text.replace(/(^|[\s\-–—(["'])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : text;
+
+function linesOf(style: CSSStyleDeclaration, baseline: number, size: number) {
+  const kind = style.textDecorationLine;
+  if (kind === 'none' || !kind) return [];
+  const h = parseFloat(style.textDecorationThickness) || Math.max(1, size / 16);
+  const drop = parseFloat(style.textUnderlineOffset) || size * 0.12;
+  const lines = [];
+  if (kind.includes('underline')) lines.push({ y: baseline + drop, h });
+  if (kind.includes('line-through')) lines.push({ y: baseline - size * 0.28, h });
+  return lines;
+}
+
+/** The document being read, with a canvas of its own to measure with: fonts belong to a document. */
+type Realm = { doc: Document; win: Window & typeof globalThis; g: CanvasRenderingContext2D; metrics: Map<string, { ascent: number; descent: number }> };
+const realms = new WeakMap<Document, Realm>();
+let realm: Realm;
+function enter(doc: Document) {
+  let found = realms.get(doc);
+  if (!found) {
+    const canvas = doc.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    found = { doc, win: doc.defaultView as Realm['win'], g: canvas.getContext('2d', { willReadFrequently: true })!, metrics: new Map() };
+    realms.set(doc, found);
+  }
+  realm = found;
+}
+/** Fonts that arrive late measure differently. */
+export const forgetFonts = (doc: Document) => realms.get(doc)?.metrics.clear();
+
+type Tags = { IMG: HTMLImageElement; PICTURE: HTMLPictureElement; CANVAS: HTMLCanvasElement; VIDEO: HTMLVideoElement; IFRAME: HTMLIFrameElement; INPUT: HTMLInputElement; TEXTAREA: HTMLTextAreaElement; SELECT: HTMLSelectElement; SLOT: HTMLSlotElement };
+// By name, since an element of another document is no instance of this one's classes.
+const is = <T extends keyof Tags>(element: Element, tag: T): element is Tags[T] => element.tagName === tag;
+const isSvg = (element: Element): element is SVGSVGElement => element.tagName === 'svg';
+
+function fontMetrics(font: string) {
+  let found = realm.metrics.get(font);
+  if (!found) {
+    realm.g.font = font;
+    const measured = realm.g.measureText('Hg');
+    found = { ascent: measured.fontBoundingBoxAscent, descent: measured.fontBoundingBoxDescent };
+    realm.metrics.set(font, found);
+  }
+  return found;
+}
+
+function widthOf(text: string, font: string, spacing = '0px') {
+  const { g } = realm;
+  g.font = font;
+  if ('letterSpacing' in g) g.letterSpacing = spacing === 'normal' ? '0px' : spacing;
+  const { width } = g.measureText(text);
+  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  return width;
+}
+
+/** Any CSS colour as numbers, by painting one pixel of it. */
+const colors = new Map<string, Rgb>();
+/** A colour as it is seen on another: page colours are often half see-through. */
+export function toRgb(color: string, under = '#fff'): Rgb {
+  const key = `${color} ${under}`;
+  const known = colors.get(key);
+  if (known) return known;
+  const { g } = realm;
+  g.fillStyle = under;
+  g.fillRect(0, 0, 1, 1);
+  g.fillStyle = color;
+  g.fillRect(0, 0, 1, 1);
+  const { data } = g.getImageData(0, 0, 1, 1);
+  const rgb: Rgb = [data[0] / 255, data[1] / 255, data[2] / 255];
+  colors.set(key, rgb);
+  return rgb;
+}
+
+const SVG_PAINT = [
+  'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
+  'opacity', 'visibility', 'display', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+  'transform', 'transform-origin', 'transform-box', 'mix-blend-mode'
+];
+/** What each is when nothing sets it, so it can be left out. */
+const SVG_PLAIN: Record<string, string> = {
+  'fill-opacity': '1', 'fill-rule': 'nonzero', 'stroke-width': '1px', 'stroke-opacity': '1', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter', 'stroke-dasharray': 'none',
+  'stroke-dashoffset': '0px', opacity: '1', visibility: 'visible', transform: 'none', 'mix-blend-mode': 'normal', stroke: 'none', 'dominant-baseline': 'auto', 'text-anchor': 'start', 'letter-spacing': 'normal'
+};
+
+/** An inline drawing as a picture of its own, with its colours written in. */
+function serialize(svg: SVGSVGElement, box: Box) {
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  const from = [svg, ...svg.querySelectorAll('*')];
+  const to = [copy, ...copy.querySelectorAll('*')];
+  from.forEach((element, i) => {
+    const computed = realm.win.getComputedStyle(element);
+    const inDefs = i > 0 && computed.display === 'none' ? [] : SVG_PAINT;
+    to[i].removeAttribute('class');
+    to[i].setAttribute(
+      'style',
+      inDefs
+        .map((name) => [name, computed.getPropertyValue(name)])
+        .filter(([name, value]) => value && SVG_PLAIN[name] !== value && !(i === 0 && /^(transform|opacity|display|visibility|mix)/.test(name)) && !(name.startsWith('transform-') && computed.transform === 'none') && !(/^(font|text|letter|dominant)/.test(name) && !/^t(ext|span)$/i.test(element.tagName)) && !(name.startsWith('stop') && element.tagName !== 'stop'))
+        .map(([name, value]) => `${name}:${value.replace(/url\("[^"#]*#/g, 'url("#')}`)
+        .join(';')
+    );
+  });
+  // Shapes kept in a sprite elsewhere on the page come along.
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+  const taken = new Set<string>();
+  const bring = (root: Element) => {
+    for (const use of root.querySelectorAll('use')) {
+      const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').split('#')[1];
+      if (!id || taken.has(id) || copy.querySelector(`[id="${CSS.escape(id)}"]`)) continue;
+      const target = realm.doc.getElementById(id);
+      if (!target) continue;
+      taken.add(id);
+      const brought = target.cloneNode(true) as Element;
+      defs.append(brought);
+      bring(brought);
+    }
+  };
+  bring(copy);
+  if (defs.childNodes.length) copy.prepend(defs);
+  if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
+  // Large enough to stay sharp near the bottom of the screen in browsers that rasterize it once.
+  const k = Math.max(1, Math.min(4, 1600 / Math.max(box.w, box.h)));
+  copy.setAttribute('width', String(box.w * k));
+  copy.setAttribute('height', String(box.h * k));
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  copy.style.color = realm.win.getComputedStyle(svg).color;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+}
