@@ -1147,7 +1147,9 @@ class Reader {
     if (style.display === 'contents') return this.inside(element, style, from);
 
     const pages = this.mover ? null : pagesOf(element, style);
-    if ((pages || this.moving.slides.has(element)) && !this.rows.has(element) && this.slide(element, style, from, pages)) return;
+    // The bar at the top that is put away and brought back slides too, but on the sheet it stays.
+    const bar = tops.has(element) && element.matches('header,nav,:has(header,nav)');
+    if ((pages || (this.moving.slides.has(element) && !bar)) && !this.rows.has(element) && this.slide(element, style, from, pages)) return;
     if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from)) return;
     const state = { ...from };
     if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
@@ -1159,6 +1161,17 @@ class Reader {
     const placed = position !== 'static';
     const floating = position === 'absolute' || position === 'fixed';
 
+    // A bar that is part of the page at its top and only held to the window further down, where it may be put away: this is its place.
+    if (placed && position !== 'fixed' && this.scroller.top < 8 && rect.top < 60 && rect.bottom > 4 && rect.height < 180 && rect.width > this.scroller.width * 0.6) tops.set(element, rect.top);
+    // On its way back there it is that much above it.
+    const away = position === 'relative' && style.transform !== 'none' && tops.has(element) ? tops.get(element)! - rect.top - this.scroller.top : 0;
+    if (away > 4 && away <= rect.height + 4) {
+      const y = this.offset.y;
+      this.offset.y += away;
+      this.place(element, style, this.boxOf(rect), state, from, placed, floating);
+      this.offset.y = y;
+      return;
+    }
     if (position === 'fixed' && lane?.hung !== element && !(this.source.first && this.source.last && this.scroller.most < 4 && this.onScreen)) {
       // A bar fixed to the top belongs at the top of the page; anything else floats over it, and stays off.
       if (this.pinned) return this.place(element, style, box, state, from, placed, floating);
@@ -1229,7 +1242,8 @@ class Reader {
 
   /** How far a bar has slid out of the window: many hide as the visitor scrolls down. On the sheet it stays where it is at the top of the page. */
   private tucked(bar: Element, rect: DOMRect) {
-    if (this.scroller.top < 8) tops.set(bar, rect.top);
+    // Back at the top it may still be on its way in.
+    if (this.scroller.top < 8 && (rect.bottom > 4 || !tops.has(bar))) tops.set(bar, rect.top);
     return Math.max(0, (tops.get(bar) ?? rect.top) - rect.top);
   }
 
@@ -2537,6 +2551,8 @@ class Reader {
       // A single row of cards, or a card alone, is what the words above it lead to.
       const card = main.length ? null : marks.filter((m) => m.solid && m.w > width * 0.15 && m.h > 90 && m.y >= from - 2 && m.y + m.h <= end + 30).sort((a, b) => a.y - b.y || a.x - b.x)[0];
       const items = main.length ? main : [card ? reach(card) : item({ x: 0, y: from - 2, w: width, h: end - from })].filter((t) => t !== null);
+      // A directory of hundreds would be nothing but lines.
+      if (opening && word && head?.matches('h1') && items.length > 40) return [reach({ ...word, top: tops.get(word) ?? 0, solid: false })];
       if (!items.length) {
         // One that is all pictures, films or things that slide by. Failing even those, its own title.
         const much = this.raw.filter((op) => (op.kind === 'image' || op.mover) && op.alpha > 0.2 && op.y >= from - 30 && op.y + op.h <= end + 60 && op.x < width * 0.6 && op.w * op.h > 6000).sort((a, b) => b.w * b.h - a.w * a.h)[0];

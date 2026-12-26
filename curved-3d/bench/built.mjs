@@ -88,6 +88,15 @@ const PAGES = {
     html: page(`<main><h1>Hidden parts</h1><svg width="300" height="200"><rect id="shown" width="100" height="100" fill="#2a2"/><g style="display:none"><rect width="300" height="200" fill="#abcdef"/></g></svg>${filler}</main>`),
     good: (now) => { const at = now.pictures.indexOf('abcdef'); return at < 0 || /display[:=]"?\s*none/.test(now.pictures); }
   },
+  // Part of the page at its top, held to the window further down, put away on the way down and brought back on the way up.
+  headroom: {
+    html: page(`<div style="height:80px"><header id="bar" style="position:relative;top:0;left:0;right:0;height:80px;z-index:1;background:#eee;transition:all .2s ease-in-out"><a href="#a">Start</a> <a href="#b">Works</a></header></div><main><h1>A bar that hides</h1>${filler.repeat(6)}</main><script>let last=0;addEventListener('scroll',()=>{const y=scrollY,b=document.getElementById('bar');b.style.position=y>0?'fixed':'relative';b.style.transform=y>0&&y>last?'translateY(-100%)':'none';last=y})</script>`),
+    run: [900, 1800, 1200, 600, 0].flatMap((y) => [(tab) => tab.evaluate((y) => scrollTo(0, y), y), rest(1300), (tab) => tab.evaluate(() => {
+      const { ops } = __curved3d.stage.scan;
+      return ops.flatMap((o) => (o.mover?.ops ? o.mover.ops : [o])).filter((o) => o.kind === 'text' && /Start|Works/.test(o.text)).map((o) => Math.round(o.y));
+    })]),
+    good: (now, all) => all.filter(Array.isArray).length === 5 && all.filter(Array.isArray).every((ys) => ys.length && ys.every((y) => y >= 0 && y < 80))
+  },
   room: {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
     run: [(tab) => tab.evaluate(() => document.documentElement.clientWidth === innerWidth)],
