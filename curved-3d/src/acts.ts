@@ -258,7 +258,12 @@ export class Acts {
     // A frame that took long is made up for by falling a little further behind, not by a leap.
     const lost = Math.max(0, now - this.shown - 34);
     this.shown = now;
-    if (lost && lost < 1000) for (const act of playing) if (act.late && !act.done) act.delay = Math.min(BEHIND_MS, act.delay + lost);
+    if (lost && lost < 1000)
+      for (const act of playing) {
+        if (act.late && !act.done) act.delay = Math.min(BEHIND_MS, act.delay + lost);
+        // Nor has anything had the chance to set off in that time.
+        act.last = Math.min(now, act.last + lost);
+      }
     playing.forEach((act, i) => {
       const rest = act.rest!;
       const at = act.done ? null : this.at(act, now);
