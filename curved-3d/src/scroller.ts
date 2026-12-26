@@ -24,7 +24,7 @@ export class Scroller {
     if (page.scrollHeight > page.clientHeight + 40) return null;
     let best: HTMLElement | null = null;
     for (const element of doc.body.querySelectorAll<HTMLElement>('*')) {
-      if (element.scrollHeight < element.clientHeight + 200 || element.clientHeight < win.innerHeight * 0.6 || element.clientWidth < win.innerWidth * 0.5) continue;
+      if (element.scrollHeight < element.clientHeight + 40 || element.clientHeight < win.innerHeight * 0.6 || element.clientWidth < win.innerWidth * 0.5) continue;
       if (!/auto|scroll/.test(win.getComputedStyle(element).overflowY)) continue;
       if (!best || element.scrollHeight > best.scrollHeight) best = element;
     }

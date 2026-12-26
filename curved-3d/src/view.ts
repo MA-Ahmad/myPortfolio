@@ -171,9 +171,58 @@ export class View {
     this.root.dataset.phase = 'open';
     this.track.focus({ preventScroll: true });
     this.settings.onOpen?.();
+    this.sweeps = 1;
+    void this.sweep();
     this.waits.push(window.setTimeout(this.wake, this.reduced ? 100 : 1600));
     return true;
   }
+
+  /** Whether the page is being gone past at this moment, and how often that may still be done for this one. */
+  private sweeping = false;
+  private sweeps = 0;
+
+  /**
+   * Goes past all of the page in a few frames as soon as it is on the sheet. Many pages have a part come up only
+   * once it is in the window, and on the sheet the next screens are in sight from the start: they would lie empty.
+   */
+  private sweep = async () => {
+    const { scroller, track } = this;
+    if (this.sweeping || this.waking || this.sweeps < 1) return;
+    const step = window.innerHeight * 0.85;
+    if (scroller.most < 40) return;
+    this.sweeps--;
+    this.sweeping = true;
+    hush(1500);
+    let back = scroller.top;
+    let went = false;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    // What is in the window comes first, as on the page.
+    await frame();
+    await frame();
+    if (scroller.top < back - step / 3) back = scroller.top;
+    for (let top = back > step / 2 ? 0 : step, i = 0; i < 15; top += step, i++) {
+      const end = scroller.most;
+      scroller.to(Math.min(top, end));
+      this.put = scroller.top;
+      this.walked = performance.now();
+      await frame();
+      await frame();
+      if (this.abort.signal.aborted) return;
+      // The page went somewhere itself meanwhile, such as to its top.
+      if (Math.abs(scroller.top - this.put) > step / 3) [back, went] = [scroller.top, true];
+      if (top >= end) break;
+    }
+    // Where the visitor is by now, if they have moved on.
+    if (!went && this.root.dataset.phase === 'open') back = Math.min(track.scrollTop, scroller.most);
+    scroller.to(back);
+    this.put = scroller.top;
+    this.walked = performance.now();
+    await frame();
+    this.sweeping = false;
+    if (!went) return;
+    this.jump = back;
+    this.land();
+  };
 
   /** How often the walk below was cut short. */
   private woken = 0;
@@ -188,7 +237,7 @@ export class View {
     const { scroller } = this;
     const start = performance.now();
     // Not under the visitor's hands: it waits for them to rest.
-    if (start - this.moved < 900 || start - this.pressed < 2500) {
+    if (this.sweeping || start - this.moved < 900 || start - this.pressed < 2500) {
       this.waits.push(window.setTimeout(this.wake, 1000));
       return;
     }
@@ -222,12 +271,12 @@ export class View {
       let top = slow ? step : Math.max(step, this.gone);
       for (; top < end + step; top += step) {
         // Never while the visitor is on their way somewhere.
-        if (this.abort.signal.aborted || this.root.dataset.phase !== 'open' || this.stirred > start || performance.now() - start > (slow ? 9000 : 1500)) break;
+        if (this.abort.signal.aborted || this.root.dataset.phase !== 'open' || this.moved > start || this.pressed > start || performance.now() - start > (slow ? 9000 : 1500)) break;
         to(Math.min(top, end));
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         if (!slow) continue;
         await new Promise((done) => setTimeout(done, 320));
-        if (this.stirred > start) break;
+        if (this.moved > start || this.pressed > start) break;
         this.stage.glance();
         this.again(false, true);
       }
@@ -237,7 +286,7 @@ export class View {
     if (this.abort.signal.aborted) return;
     // Cut short by a scroll, it is gone over again at the next long rest.
     if ((this.moved > start || this.gone) && ++this.woken < 6) this.waits.push(window.setTimeout(this.wake, 1500));
-    to(this.stirred > start ? Math.min(this.track.scrollTop, scroller.most) : from);
+    to(this.moved > start ? Math.min(this.track.scrollTop, scroller.most) : from);
     // What was taken away or hidden while it was out of sight needs a moment to come back.
     for (const wait of [500, 1200])
       this.waits.push(
@@ -363,6 +412,8 @@ export class View {
         return this.again(force, soon, 90);
       }
       this.kept = 0;
+      // While it is gone past, the page is not as the visitor would find it.
+      if (this.sweeping) return this.again(force, soon, 40);
       // A carousel on its way is let through: it moves by itself, and a reading would hold it up.
       if (!force && this.held < (this.rides() ? 36 : 12) && this.turns()) {
         this.held++;
@@ -396,12 +447,14 @@ export class View {
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
       if (changed) this.arrange();
       this.land();
+      if (changed && performance.now() - this.went < 5000) void this.sweep();
     }, due - now);
   };
 
   /** Something on the page has set off. On the sheet it does so at once; what is new to it has to be read first. */
   private begin() {
     const { acts, stage } = this;
+    if (this.sweeping) return;
     if (this.waking || this.root.dataset.phase !== 'open') return acts.clear(acts.found);
     const known = acts.found.filter((act) => stage.shows(act.element));
     if (known.length) stage.set(known);
@@ -424,6 +477,7 @@ export class View {
     this.coming = false;
     if (changed) this.arrange();
     this.land();
+    if (performance.now() - this.went < 5000) void this.sweep();
   }
 
   /** Everything that was on its way has come to rest. */
@@ -454,6 +508,7 @@ export class View {
     this.stage.hold();
     this.acts.wake(3000);
     this.overlay.leave();
+    this.sweeps = 3;
     this.rewake();
   }
 
@@ -533,7 +588,7 @@ export class View {
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
     (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
-      if (this.fronts.open || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
+      if (this.fronts.open || this.sweeping || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));

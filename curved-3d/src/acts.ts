@@ -49,6 +49,7 @@ const WAIT_MS = 650;
 const LONG_MS = 4000;
 /** How far behind the page the sheet may be. */
 const BEHIND_MS = 900;
+const CATCH_UP = 0.25;
 
 /** What is being played, for the reader: it lies at its rest there, and what leaves is left out. */
 export const acting = new Set<Element>();
@@ -67,6 +68,8 @@ export class Acts {
   private latest = 0;
   private looked = 0;
   private shown = 0;
+  /** How long a frame takes, by and large. */
+  private usual = 16;
   private seen = new WeakMap<Element, { key: string; at: number; times: number; alone: number }>();
   private habits = new WeakSet<Element>();
   private texture = new DataTexture(new Float32Array(ACTS * 4 * 4), ACTS, 4, RGBAFormat, FloatType);
@@ -256,8 +259,13 @@ export class Acts {
     const data = this.texture.image.data as Float32Array;
     let ended = false;
     // A frame that took long is made up for by falling a little further behind, not by a leap.
-    const lost = Math.max(0, now - this.shown - 34);
+    const past = now - this.shown;
+    // On a device that is slow at every frame none of them is a stall.
+    const lost = Math.max(0, past - Math.max(34, this.usual * 1.6));
+    if (past < 400) this.usual += (past - this.usual) * 0.15;
     this.shown = now;
+    // In quiet moments the sheet goes a little faster than the page, until it has caught up with it.
+    if (!lost) for (const act of playing) if (act.late && act.shots.length > 2) act.delay = Math.max(0, act.delay - past * CATCH_UP);
     if (lost && lost < 1000)
       for (const act of playing) {
         if (act.late && !act.done) act.delay = Math.min(BEHIND_MS, act.delay + lost);

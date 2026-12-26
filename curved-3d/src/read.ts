@@ -2490,9 +2490,26 @@ class Reader {
       });
       return free.length ? { to: spread(free), x: box.x, points: points.includes(rows) } : null;
     };
+    /** A card laid over a list it has nothing to do with, such as an invitation to sign up: it is the card that is meant. */
+    const overlaid = (head: Element, end: number): Target[] | null => {
+      const card = this.solids.filter((s) => s.kind !== 'image' && s.element !== head && s.element.contains(head) && s.w < width * 0.6 && s.h > 90 && s.y + s.h <= end + 30).sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      if (!card) return null;
+      let over: Element | null = card.element;
+      while (over && over !== scope && look(over).position !== 'absolute') over = over.parentElement;
+      const under = marks.filter((m) => m.x < card.x - 8 && m.y + m.h > card.y && m.y < card.y + card.h);
+      if (!over || over === scope || !under.length) return null;
+      // Between the lines of what lies under it.
+      const mid = card.y + Math.min(card.h / 2, 150);
+      const room = (y: number) => Math.min(20, ...under.map((m) => Math.max(m.y - y, y - m.y - m.h)));
+      let y = mid;
+      for (let by = 0; by < card.h / 2 - 12; by += 3) for (const at of [mid + by, mid - by]) if (at > card.y + 12 && at < card.y + card.h - 12 && room(at) > room(y) + 2) y = at;
+      return [{ x: card.x - width / 2, y, h: card.top, pale: paleAt(card.x - 14, y) }];
+    };
     const targets = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
       const found = listed(at, top, end, opening);
       const head = opening ? null : at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
+      const laid = head && overlaid(head, end);
+      if (laid) return laid;
       const own = head && column(head, top, end);
       return own && (own.points || found.some((t) => t.x + width / 2 < own.x - 20)) ? own.to : found;
     };

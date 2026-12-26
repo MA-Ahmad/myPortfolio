@@ -261,6 +261,36 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
   g.restore();
 }
 
+/**
+ * Lays a piece down through its filter. That is done on a sheet of the piece's own size: on the canvas itself every
+ * filter goes over all of it, which for a list of blurred words takes seconds. What is blurred needn't be fine either.
+ */
+function through(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
+  const t = g.getTransform();
+  const blur = Number(/blur\(([\d.]+)px\)/.exec(op.filter)?.[1] ?? 0);
+  const k = blur && !op.filter.includes('drop-shadow') ? 1 / Math.max(1, Math.min(8, (blur * scale) / 6)) : 1;
+  const by = spill(op) + 2;
+  const from = [Math.max(-by * t.a, t.a * (op.x - by) + t.e), Math.max(-by * t.d, t.d * (op.y - by) + t.f)].map(Math.floor);
+  const to = [Math.min(g.canvas.width + by * t.a, t.a * (op.x + op.w + by) + t.e), Math.min(g.canvas.height + by * t.d, t.d * (op.y + op.h + by) + t.f)].map(Math.ceil);
+  const [w, h] = [to[0] - from[0], to[1] - from[1]];
+  if (w <= 0 || h <= 0) return;
+  const sheet = () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.ceil(w * k), height: Math.ceil(h * k) });
+    const c = canvas.getContext('2d')!;
+    settle(c);
+    return c;
+  };
+  const piece = sheet();
+  piece.setTransform(t.a * k, 0, 0, t.d * k, (t.e - from[0]) * k, (t.f - from[1]) * k);
+  if (op.turn) about(piece, op, op.turn);
+  draw(piece, op, scale * k, pictures);
+  const done = sheet();
+  done.filter = op.filter.replace(/(-?[\d.]+)px/g, (_, n) => `${Number(n) * scale * k}px`);
+  done.drawImage(piece.canvas, 0, 0);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(done.canvas, from[0], from[1], done.canvas.width / k, done.canvas.height / k);
+}
+
 /** Paints one piece, inside whatever cuts it off. */
 export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
   if (op.masks?.length) return masked(g, op, scale, pictures);
@@ -275,20 +305,11 @@ export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures
     }
     g.globalAlpha = op.alpha;
     if (op.blend) g.globalCompositeOperation = op.blend as GlobalCompositeOperation;
-    if (op.filter && 'filter' in g) g.filter = op.filter.replace(/(-?[\d.]+)px/g, (_, n) => `${Number(n) * scale}px`);
-    if (op.turn) about(g, op, op.turn);
-    // A glow goes on past its own shape, so that is cut out first and blurred after.
-    const soft = /blur\((?!0px)/.test(op.filter) && 'filter' in g && ((op.kind === 'fill' && op.paint.includes('gradient(')) || (op.kind === 'image' && op.r.some((v) => v > 0))) && op.w > 1 && op.h > 1;
-    if (soft) {
-      const k = Math.min(scale, 640 / Math.max(op.w, op.h));
-      const sheet = document.createElement('canvas');
-      sheet.width = Math.max(1, Math.round(op.w * k));
-      sheet.height = Math.max(1, Math.round(op.h * k));
-      const c = sheet.getContext('2d')!;
-      c.setTransform(sheet.width / op.w, 0, 0, sheet.height / op.h, (-op.x * sheet.width) / op.w, (-op.y * sheet.height) / op.h);
-      draw(c, op, k, pictures);
-      g.drawImage(sheet, op.x, op.y, op.w, op.h);
-    } else draw(g, op, scale, pictures);
+    if (op.filter && 'filter' in g) through(g, op, scale, pictures);
+    else {
+      if (op.turn) about(g, op, op.turn);
+      draw(g, op, scale, pictures);
+    }
   } catch {
     // A colour or shape this browser's canvas doesn't know: that piece alone is left out.
   }

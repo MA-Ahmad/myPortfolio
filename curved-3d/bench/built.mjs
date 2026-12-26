@@ -138,6 +138,36 @@ const PAGES = {
     run: [press('#more'), rest(2600), (tab) => tab.evaluate(() => [__curved3d.acts.all.length, ...__curved3d.stage.scan.ops.filter((o) => /faint/.test(o.text ?? '')).map((o) => Math.round(o.x + __curved3d.stage.scan.left))])],
     good: (now, [[acts, at]]) => acts === 0 && Math.abs(at - 334) < 4
   },
+  // Parts that come up only once they are in the window: on the sheet they are in sight, so they come at once.
+  below: {
+    html: page(`<header style="padding:20px 200px"><a id="on" href="/next">Next</a></header><main id="app"><h1>First</h1>${filler}</main><script>
+      const come=(part)=>{part.style.transition='opacity .5s';part.style.opacity=1};
+      on.onclick=(e)=>{e.preventDefault();history.pushState(0,'','/next');app.innerHTML='<h1>Second</h1>'+[1,2,3,4,5,6].map((n)=>'<article class="card" style="opacity:0;margin:0 0 200px;height:220px"><h3>Part '+n+'</h3></article>').join('');
+      const parts=[...app.querySelectorAll('article')];const seen=new IntersectionObserver((all)=>all.forEach((one)=>one.isIntersecting&&come(one.target)));parts.slice(0,3).forEach((p)=>seen.observe(p));
+      const look=()=>parts.slice(3).forEach((p)=>p.getBoundingClientRect().top<innerHeight&&come(p));addEventListener('scroll',look);look()}</script>`),
+    run: [press('#on'), (tab) => tab.evaluate(async () => {
+      const { acts, stage, track } = __curved3d;
+      const until = async (done) => { for (const from = performance.now(); !done() && performance.now() - from < 8000; ) await new Promise(requestAnimationFrame); };
+      await until(() => acts.playing.length);
+      await until(() => !acts.playing.length);
+      // Once the first of them have come to rest, so have the others.
+      return [[...document.querySelectorAll('article')].filter((part) => getComputedStyle(part).opacity === '1').length, stage.scan.ops.filter((o) => /^Part/.test(o.text ?? '') && o.alpha > 0.9).length, track.scrollTop];
+    })],
+    good: (now, [[there, shown, top]]) => there === 6 && shown === 6 && top === 0
+  },
+  // Little higher than the window, and scrolled in a box: the sheet goes on all the same, and is dotted up to the edges.
+  short: {
+    html: page(`<div id="box" style="height:100vh;overflow:auto"><main style="height:calc(100vh + 120px)"><h1>Short</h1><p>${words}</p></main></div>`, 'html,body{height:100%;overflow:hidden}'),
+    run: [0, 1e6].map((top) => async (tab) => {
+      await tab.evaluate((top) => (__curved3d.track.scrollTop = top), top);
+      await tab.waitForTimeout(1500);
+      return tab.evaluate(() => {
+        const { middle, path, above, below, most } = __curved3d.stage;
+        return { middle, most, up: above.value - middle - path.top, down: below.value - middle - path.bottom };
+      });
+    }),
+    good: (now, [start, end]) => start.most === 120 && end.middle > start.middle + 30 && Math.abs(start.up) < 2 && Math.abs(end.down) < 2
+  },
   room: {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
     run: [(tab) => tab.evaluate(() => document.documentElement.clientWidth === innerWidth)],

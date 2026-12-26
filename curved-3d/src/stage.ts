@@ -475,12 +475,12 @@ export class Stage {
         objects.push(this.mesh(strip(half, from, to), pixelVertex, pixelFragment, { ...base, uPitch, uDot: { value: dot(color) }, ...more }, 0.5, { transparent: true, depthWrite: false }));
       };
       const k = Math.max(1, 1.2 / near);
-      const top = this.path.top + this.view.height / 2 + this.path.lead;
-      if (top < -40) starlight(top - 240, -4, (phone ? 6.5 : 9) * k, topColor, { uTop: { value: top }, uEnd: { value: -4 } });
+      // From one edge of the screen to the page: where that edge is moves with the curve, see `horizon`.
+      starlight(-3200, -4, (phone ? 6.5 : 9) * k, topColor, { uTop: this.above, uEnd: { value: -4 } });
       // The same below the end, the other way up: thickest at the bottom of the screen, where the page has run out.
-      const last = this.most + this.view.height / 2 + this.path.bottom;
       const after = scan.height + 6;
-      if (last - after > 40) starlight(after, last + 240, (phone ? 5 : 6.5) * k, endColor, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
+      starlight(after, scan.height + 3200, (phone ? 5 : 6.5) * k, endColor, { uTop: this.below, uEnd: { value: after }, uSince: this.arrived });
+      this.horizon();
     }
 
     objects.push(...this.strips.build(scan, base, told, moving, floats));
@@ -659,6 +659,7 @@ export class Stage {
     shared.uStart.value = path.start;
     shared.uStep.value = path.step;
     (shared.uRange.value as Vector2).set(path.top, path.bottom);
+    this.horizon();
   }
 
   /** The frames of other sites on it. */
@@ -707,7 +708,7 @@ export class Stage {
     const next = sections[index + 1]?.y ?? Infinity;
     const middle = Math.min(sections[index].y + this.view.height * 0.3, next - current - 12);
     // The lead shrinks on the way down, see `tick`.
-    return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
+    return (middle - this.view.height / 2 - lead) / (1 - this.given / this.most);
   }
 
   /** The part under a point of the screen that scrolls sideways by itself on the page. */
@@ -783,8 +784,22 @@ export class Stage {
   private middleAt() {
     const reached = Math.min(1, Math.max(0, this.scroll / this.most));
     // It starts further along than the flat page and has given that back by the end.
-    this.middle = this.scroll + this.view.height / 2 + this.path.lead * this.open * (1 - reached);
+    this.middle = this.scroll + this.view.height / 2 + (this.path.lead - this.given * reached) * this.open;
     return reached;
+  }
+
+  /** How much of its lead the sheet gives back on the way down: a short page not all of it, or it would run backwards. */
+  private get given() {
+    return Math.min(this.path.lead, this.most * 0.5);
+  }
+
+  /** Where the sheet runs off the top of the screen at the start, and off its bottom at the end. */
+  private above = { value: -1 };
+  private below = { value: 1 };
+  private horizon() {
+    const { path, view, scan, given } = this;
+    this.above.value = Math.min(-44, path.top + view.height / 2 + path.lead);
+    this.below.value = Math.max(scan.height + 46, this.most + view.height / 2 + path.lead - given + path.bottom);
   }
 
   private tick = (now: number) => {
