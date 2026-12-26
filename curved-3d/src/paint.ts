@@ -90,6 +90,7 @@ export class Pictures {
     // Pictures from elsewhere would lock the canvas; without permission they are left out.
     const away = /^https?:/.test(src) && new URL(src).origin !== location.origin;
     const image = (/\.gif($|[?#&])/i.test(src) ? await midway(src) : null) ?? (await loaded(src, away)) ?? (away ? await afresh(src) : null);
+    if (image && (await sizeless(src, image))) unsized.add(image);
     this.found.set(src, image);
     if (!image) this.blocked.add(src.slice(0, 160));
   }
@@ -671,7 +672,30 @@ function draw(g: CanvasRenderingContext2D, drawn: Op, scale: number, pictures: P
   }
 }
 
-const natural = (image: HTMLImageElement, box: Box) => (image.naturalWidth ? { w: image.naturalWidth, h: image.naturalHeight } : { w: box.w, h: box.h });
+const natural = (image: HTMLImageElement, box: Box) => {
+  const { naturalWidth: w, naturalHeight: h } = image;
+  if (!w) return { w: box.w, h: box.h };
+  const k = unsized.has(image) ? Math.min(box.w / w, box.h / h) : 1;
+  return { w: w * k, h: h * k };
+};
+
+/** Drawings that give their shape but no size of their own: laid down, they are as large as fits. */
+const unsized = new WeakSet<HTMLImageElement>();
+
+/** Browsers say 300 or 150 for the side of a drawing that names none; its own words tell the two apart. */
+async function sizeless(src: string, image: HTMLImageElement) {
+  if ((image.naturalWidth !== 300 && image.naturalHeight !== 150) || !/^data:image\/svg|\.svg([?#]|$)|^https?:(?!.*\.(png|jpe?g|webp|avif|gif)([?#]|$))/i.test(src)) return false;
+  const [head, ...rest] = src.startsWith('data:') ? src.split(',') : [];
+  let text: string | null = null;
+  try {
+    text = head ? (/;base64/i.test(head) ? atob(rest.join(',')) : decodeURIComponent(rest.join(','))) : await fetch(src).then((answer) => (answer.ok ? answer.text() : null));
+  } catch {
+    // A stray percent sign, or an address that can be shown but not read.
+    text = head ? rest.join(',') : null;
+  }
+  const root = text && /<svg\b(?:"[^"]*"|'[^']*'|[^>"'])*>/i.exec(text)?.[0];
+  return !!root && /\sviewBox\s*=/.test(root) && !/\s(?:width|height)\s*=\s*["']?\s*[\d.]+(?!\s*[\d.]*%)/i.test(root);
+}
 
 /** Whether a film or canvas may be copied: one that holds something from elsewhere would lock ours. */
 const checked = new WeakMap<Element, boolean>();

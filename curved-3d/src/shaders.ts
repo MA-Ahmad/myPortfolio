@@ -221,10 +221,12 @@ export const cutVertex = /* glsl */ `${COMMON}
     float up = rise(seed.x, seed.y);
     float over = hovered(seed.z);
     float lift = position.z;
-    float h = (slab.x + lift * max(slab.y, 0.0)) * up + (slab.x > 0.0 ? 1.0 : max(slab.y, 0.0)) * over * HOVER;
+    float part = clamp(slab.y, 0.0, 1.0);
+    float h = (slab.x + lift * part) * up + (slab.x > 0.0 ? 1.0 : part) * over * HOVER;
     vec2 p = position.xy;
     if (slab.y < 0.0) {
-      p += vec2(0.62, 0.2) * lift * up;
+      // That of a low one falls further off as it is lifted, and softens.
+      p += slab.y < -1.5 ? vec2(0.4, 0.7) * (lift * up + over * HOVER) : vec2(0.62, 0.2) * lift * up;
       h += 0.25;
     }
     vUv = uv;
@@ -252,14 +254,22 @@ export const cutFragment = /* glsl */ `
   void main() {
     // Its colours come already multiplied by how solid they are.
     vec4 ink = texture(uCuts, vUv);
-    if (ink.a < 0.004) discard;
-    float there = smoothstep(0.0, 0.3, vUp);
+    if (ink.a < 0.004 && vLayer > 0.0) discard;
+    // The topmost is the only print of its words, so it is there from the start.
+    float there = vLayer > 0.99 ? 1.0 : smoothstep(0.0, 0.3, vUp);
     if (vLayer < 0.0) {
-      color = vec4(0.0, 0.0, 0.0, ink.a * uDark * 0.8 * there * uOpen);
+      // So soft that no line of it can be made out, least of all an underline.
+      vec2 off = vec2(5.0, 7.0) / vec2(textureSize(uCuts, 0));
+      float soft = 0.0;
+      for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) soft += textureLod(uCuts, vUv + off * vec2(i, j), 3.0).a / 9.0;
+      color = vec4(0.0, 0.0, 0.0, soft * uDark * (vLayer < -1.5 ? 0.8 : 1.1) * there * uOpen);
       return;
     }
     vec3 ground = textureLod(uMap, vPrint, 6.0).rgb * ink.a;
     vec3 wall = (ink.rgb * 0.36 + ground * 0.34) * (0.72 + 0.4 * vLayer) + 0.03 * ink.a;
+    // Dark letters on a light page have light sides, or the two would run into one another.
+    float light = dot(ground, vec3(0.333)) - dot(ink.rgb, vec3(0.333));
+    wall = mix(wall, mix(ink.rgb, ground, 0.6 - 0.12 * vLayer), smoothstep(0.2, 0.45, light / max(ink.a, 0.01)));
     vec3 c = mix(wall, ink.rgb, step(0.99, vLayer)) * (1.0 + 0.12 * vGlow);
     color = vec4(c * falloff(), ink.a) * there;
   }

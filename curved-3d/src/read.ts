@@ -66,7 +66,7 @@ export type Solid = Box & {
 };
 
 /** Words and see-through pictures: they stand up as their own outline rather than as a box. */
-export type Cut = { op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
+export type Cut = { /** Only its print stands up, over a soft shadow. */ low: boolean; op: Op; lift: number; on: Solid | null; cy: number; delay: number; link: number };
 export type Link = Box & { element: HTMLElement; field: boolean; mover?: Mover };
 /** Where a line ends, and whether what it runs over there is light. */
 export type Target = { x: number; y: number; h: number; pale: boolean };
@@ -109,9 +109,13 @@ export function splitList(value: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let from = 0;
+  let quote = '';
   for (let i = 0; i < value.length; i++) {
     const c = value[i];
-    if (c === '(') depth++;
+    if (c === '\\') i++;
+    else if (quote) quote = c === quote ? '' : quote;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '(') depth++;
     else if (c === ')') depth--;
     else if (c === ',' && !depth) {
       out.push(value.slice(from, i).trim());
@@ -123,7 +127,11 @@ export function splitList(value: string): string[] {
 }
 
 const COLOR = /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)|#[0-9a-f]{3,8}\b/i;
-const urlOf = (value: string) => /^url\((["']?)(.*)\1\)$/s.exec(value)?.[2] ?? null;
+const urlOf = (value: string) => {
+  const inside = /^url\((["']?)(.*)\1\)$/s.exec(value)?.[2];
+  // A drawing written into the style has its quotes escaped there.
+  return inside?.replace(/\\(?:([\da-f]{1,6})\s?|([^]))/gi, (_, code, as) => (code ? String.fromCodePoint(parseInt(code, 16)) : as)) ?? null;
+};
 
 /** Reads the page in its dark colours, without a frame of it showing. */
 function inDark<T>(dark: Settings['dark'], read: () => T): T {
@@ -179,15 +187,18 @@ function span(readers: Reader[], view: number, asked?: number) {
 /** Reads each page and sets them one below the other on a single sheet. */
 export function readPages(sources: Source[], pictures: Pictures): Scan | null {
   const readers: Reader[] = [];
+  const loose = new Map<Reader, Element[]>();
   prune();
   for (const source of sources) {
     enter(source.doc);
     const { dark } = source.settings;
     const moving = sliding(source.doc);
     const reader = inDark(dark, () => {
-      const letGo = unstick(source.scroller);
+      const stuck = sticking(source.scroller);
+      const letGo = unstick(stuck);
       try {
         const made = new Reader(source, pictures, moving);
+        loose.set(made, stuck);
         return made.collect() ? made : null;
       } finally {
         letGo();
@@ -201,9 +212,15 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
   let y = 0;
   const parts = readers.map((reader) => {
     enter(reader.source.doc);
-    const part = reader.finish(width, left, y);
-    y = part.to;
-    return part;
+    // The sections and what they list are looked up where they belong too.
+    const letGo = unstick(loose.get(reader)!);
+    try {
+      const part = reader.finish(width, left, y);
+      y = part.to;
+      return part;
+    } finally {
+      letGo();
+    }
   });
   const all = <K extends keyof Page>(key: K) => parts.flatMap((part) => part[key] as unknown[]) as Page[K];
   const links: Link[] = [];
@@ -242,14 +259,20 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
 
 type Page = Omit<Scan, 'left' | 'width' | 'height' | 'gutter' | 'parts'> & { from: number; to: number; doc: Document; shift: number };
 
-/** Puts sticky pieces back where they belong in the page, for as long as it takes to read it. */
-function unstick(scroller: Scroller) {
+/** The pieces that stick to the window now. */
+function sticking(scroller: Scroller) {
   const atTop = scroller.top < 1;
-  const back: (() => void)[] = [];
-  for (const element of scroller.root.querySelectorAll<HTMLElement>('*')) {
+  return [...scroller.root.querySelectorAll('*')].filter((element) => {
     const style = realm.win.getComputedStyle(element);
     // At the very top only what sticks to the bottom of the window is out of its place.
-    if (style.position !== 'sticky' || (atTop && style.bottom === 'auto')) continue;
+    return style.position === 'sticky' && !(atTop && style.bottom === 'auto');
+  });
+}
+
+/** Puts them back where they belong in the page, for as long as it takes to read it. */
+function unstick(stuck: Element[]) {
+  const back: (() => void)[] = [];
+  for (const element of stuck as HTMLElement[]) {
     const was = element.getAttribute('style');
     element.style.setProperty('position', 'relative', 'important');
     element.style.setProperty('inset', 'auto', 'important');
@@ -257,6 +280,9 @@ function unstick(scroller: Scroller) {
   }
   return () => back.forEach((put) => put());
 }
+
+/** Where the bars at the top of the window are while the page is at its top. */
+const tops = new WeakMap<Element, number>();
 
 /** What is painted in order: an element that makes a stacking context holds what is inside it. */
 class Layer {
@@ -481,7 +507,11 @@ class Reader {
     for (let at: Element = this.scope; at.parentElement && at !== realm.doc.body; at = at.parentElement)
       for (const beside of at.parentElement.children) {
         const box = beside.getBoundingClientRect();
-        if (beside !== at && box.top < 60 && box.height > 8 && box.height < 180 && box.width > 200) this.walk(beside, state);
+        if (beside !== at && box.top < 60 && box.height > 8 && box.height < 180 && box.width > 200) {
+          this.offset.y = this.tucked(beside, box);
+          this.walk(beside, state);
+          this.offset.y = 0;
+        }
       }
     this.offset.y = y;
   }
@@ -757,16 +787,23 @@ class Reader {
 
     if (position === 'fixed' && !(this.source.first && this.source.last && this.scroller.most < 4 && this.onScreen)) {
       // A bar fixed to the top belongs at the top of the page; anything else floats over it, and stays off.
-      if (rect.top > 8 || rect.height > 180 || rect.width < 200 || style.visibility === 'hidden') return;
+      const top = rect.top + this.tucked(element, rect);
+      if (top > 60 || rect.height > 180 || rect.width < 200 || style.visibility === 'hidden') return;
       if (!this.source.first) return;
-      box.y = rect.top;
       const y = this.offset.y;
-      this.offset.y = 0;
+      this.offset.y = this.tucked(element, rect);
+      box.y = rect.top + this.offset.y;
       this.place(element, style, box, state, from, placed, floating);
       this.offset.y = y;
       return;
     }
     this.place(element, style, box, state, from, placed, floating);
+  }
+
+  /** How far a bar has slid out of the window: many hide as the visitor scrolls down. On the sheet it stays where it is at the top of the page. */
+  private tucked(bar: Element, rect: DOMRect) {
+    if (this.scroller.top < 8) tops.set(bar, rect.top);
+    return Math.max(0, (tops.get(bar) ?? rect.top) - rect.top);
   }
 
   /** The menu and footer every page of a site repeats, which one sheet needs only once. */
@@ -837,7 +874,15 @@ class Reader {
     if (visible && size.w > 0 && size.h > 0 && element !== realm.doc.documentElement) {
       const body = element === realm.doc.body && !stacks;
       const into = body ? this.page.own : state.layer.own.length || !(placed || stacks) ? state.layer.flow : state.layer.own;
-      this.paintBox(into, style, size, radii, state, element);
+      // Words with a ground of their own that run over onto another line have one on each.
+      const rows = style.display === 'inline' && !state.turn && !style.backgroundClip.includes('text') ? [...element.getClientRects()].filter((r) => r.width > 0.5) : [];
+      if (rows.length > 1) {
+        for (const [i, row] of rows.entries()) {
+          const [first, last] = [i === 0, i === rows.length - 1];
+          const at = radii.map((r, corner) => ((corner === 0 || corner === 3 ? first : last) ? r : 0)) as unknown as Radii;
+          this.paintBox(into, style, this.boxOf(row), at, state, element);
+        }
+      } else this.paintBox(into, style, size, radii, state, element);
     }
 
     // What the page scrolls in is the window it is seen through, not a cut in the page.
@@ -1001,7 +1046,8 @@ class Reader {
   private raise(element: Element, style: CSSStyleDeclaration, box: Box, radii: Radii, state: State, surface: ReturnType<Reader['surface']>) {
     if (this.mover) return;
     const title = this.pieces.title(element, style);
-    if (title) state.title = title;
+    // A button's label is part of it, even where it is marked up as a heading.
+    if (title && state.solid?.kind !== 'button') state.title = title;
     if (surface.filled && box.w <= 22 && box.h <= 22 && box.w >= 5 && Math.abs(box.w - box.h) < 3 && this.inGrid(element)) return this.cell(element, box, style.backgroundColor, state.alpha, state);
     const found = this.pieces.kind(element, style, box, surface, state.solid);
     if (!found || !this.whole(box, state) || /blur/.test(state.filter)) return;
@@ -1267,7 +1313,10 @@ class Reader {
 
   private cut(op: Op, lift: number, state: State) {
     if (this.mover || op.w * op.h > 600_000 || op.w < 2 || op.h < 2 || !this.whole(op, state) || /blur/.test(state.filter)) return;
-    this.cuts.push({ op, lift, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
+    // Thin letters have no sides, which would read as a second line: links, and small dark titles, whose sides are as dark as they are.
+    const light = (color: string) => toRgb(color, state.behind).reduce((sum, v) => sum + v, 0);
+    const low = op.kind === 'text' && (lift < 2.6 || (op.h < 40 && !op.paint.includes('gradient(') && light(op.paint) < light(state.behind)));
+    this.cuts.push({ op, lift, low, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
   }
 
   private field(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, style: CSSStyleDeclaration, box: Box, state: State) {
@@ -1554,14 +1603,46 @@ class Reader {
       const own = realm.win.getComputedStyle(h);
       return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && !h.closest('nav,footer,dialog,aside');
     };
-    const heads = [...scope.querySelectorAll('h1,h2')].filter(seenHead);
-    const heads3 = [...scope.querySelectorAll('h3,h4,h5,h6')].filter(seenHead);
+    /** Some sites mark a button's label up as a heading. It names no section. */
+    const label = (h: Element) => {
+      const press = h.closest('a,button,[role="button"]') ?? h.querySelector('a,button,[role="button"]');
+      if (!press || press.getBoundingClientRect().height > 72 || wordsOf(press).trim() !== wordsOf(h).trim()) return false;
+      return [press, ...press.querySelectorAll('*')].some((part) => {
+        const [whole, one] = [press.getBoundingClientRect(), part.getBoundingClientRect()];
+        if (one.width < whole.width * 0.9 || one.height < whole.height * 0.9) return false;
+        const own = realm.win.getComputedStyle(part);
+        return !isClear(own.backgroundColor) || own.backgroundImage !== 'none' || own.boxShadow !== 'none' || (parseFloat(own.borderTopWidth) > 0 && parseFloat(own.borderLeftWidth) > 0);
+      });
+    };
+    /** The links of the site's menu that lead to places on this page. One that isn't marked up as a menu is known by being a row of them and little else. */
+    const menuOf = (leads: (link: HTMLAnchorElement) => Element | null) => {
+      const marked = [...realm.doc.querySelectorAll<HTMLAnchorElement>('header a[href*="#"], nav a[href*="#"]')];
+      if (marked.some(leads)) return marked;
+      const loose = [...realm.doc.querySelectorAll<HTMLAnchorElement>('a[href*="#"]')].filter((link) => link.getClientRects().length && link.getBoundingClientRect().height < 72 && leads(link) && wordsOf(link).trim());
+      for (const link of loose) {
+        for (let around = link.parentElement; around && around !== realm.doc.body; around = around.parentElement) {
+          const own = loose.filter((other) => around!.contains(other));
+          if (new Set(own.map(leads)).size < 3) continue;
+          const said = own.reduce((sum, other) => sum + wordsOf(other).trim().length, 0);
+          if (said > wordsOf(around).trim().length * 0.7) return own;
+          break;
+        }
+      }
+      return marked;
+    };
+    /** Level with a part of the page and next to it, as an introduction is that stays beside the work. */
+    const beside = (h: Element, part: Element) => {
+      const [a, b] = [h.getBoundingClientRect(), part.getBoundingClientRect()];
+      return a.top > b.top - 8 && a.bottom < b.bottom + 8 && (a.right <= b.left + 4 || a.left >= b.right - 4);
+    };
+    const heads = [...scope.querySelectorAll('h1,h2')].filter((h) => seenHead(h) && !label(h));
+    const heads3 = [...scope.querySelectorAll('h3,h4,h5,h6')].filter((h) => seenHead(h) && !label(h));
     if (!settings.sections) {
       // The site's own menu knows its sections best.
       const seen = new Set<Element>();
-      for (const link of realm.doc.querySelectorAll<HTMLAnchorElement>('header a[href*="#"], nav a[href*="#"]')) {
-        if (link.pathname !== realm.doc.location.pathname || link.hash.length < 2) continue;
-        const target = realm.doc.getElementById(decodeURIComponent(link.hash.slice(1)));
+      const leads = (link: HTMLAnchorElement) => (link.pathname === realm.doc.location.pathname && link.hash.length > 1 ? realm.doc.getElementById(decodeURIComponent(link.hash.slice(1))) : null);
+      for (const link of menuOf(leads)) {
+        const target = leads(link);
         if (!target || seen.has(target) || !scope.contains(target) || !target.getClientRects().length) continue;
         seen.add(target);
         // The site's name leads to the top of the page, which is called by its title.
@@ -1576,7 +1657,7 @@ class Reader {
         for (const h of heads) {
           const y = topOf(h) - 24;
           const name = neat(titled(h));
-          if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: h });
+          if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target) || beside(h, target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: h });
         }
       } else {
         found = heads.map((h) => ({ name: neat(titled(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
@@ -1602,7 +1683,7 @@ class Reader {
       found.sort((a, b) => a.y - b.y);
       // A line right under the title goes with it.
       found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > (found[i - 1].at?.matches('h1') ? 90 : 60));
-      found = found.filter((s) => s.y >= from - 40 && s.y < height);
+      found = found.filter((s, i) => s.y >= from - 40 && s.y < height && found.findIndex((other) => other.name === s.name) === i);
       if (this.source.name && !(this.source.first && this.source.last)) {
         // Among others, a page is one entry of its own, by the name it was given.
         found = [{ name: this.source.name, y: from }];
@@ -1624,7 +1705,8 @@ class Reader {
       ...words.map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: tops.get(op) ?? 0, solid: false })),
       ...this.raw.filter((op) => op.kind !== 'text' && op.kind !== 'shadow' && op.alpha > 0.2 && uncut(op) && op.w > 3 && op.h > 3 && Math.max(op.w, op.h) < (op.kind === 'image' ? 240 : 48)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })),
       ...this.cuts.filter((cut) => cut.op.kind === 'image' && !cut.on && (cut.op.w >= 48 || cut.op.h >= 48)).map(({ op, lift }) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: lift, solid: true })),
-      ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true }))
+      ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true })),
+      ...this.raw.filter((op) => op.kind === 'fill' && op.pane && uncut(op)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: true }))
     ];
     type Mark = (typeof marks)[number];
     /** Whether the page is light at a point: by the colour laid there, or over a picture by the words on it. */
@@ -1662,10 +1744,18 @@ class Reader {
       return reach(piece && piece.x < row.x - 6 ? piece : row);
     };
     const boxOf = (element: Element) => this.boxOf(element.getBoundingClientRect());
+    /** One that leaves no trace in the layout has no box of its own, only children. */
+    const traceless = (element: Element) => !element.getClientRects().length && realm.win.getComputedStyle(element).display === 'contents';
+    /** The children of an element. Where each is wrapped in one without a trace, what is in the wrappers. */
+    const kids = (within: Element): Element[] => {
+      const all = [...within.children];
+      return all.filter(traceless).length > 2 ? all.flatMap((child) => (traceless(child) ? [...child.children] : [child])) : all;
+    };
     /** The lists of a stretch of the page: children of one kind, one under the other. In a grid, the first of each row. */
     const lists = (within: Element, top: number, end: number): Box[][] => {
       const kinds = new Map<string, Box[]>();
-      for (const child of within.children) {
+      const inner = kids(within);
+      for (const child of inner) {
         if (child.matches('nav,footer,dialog,aside,p,br,script,style,svg,code,span') || within.matches('pre,code') || !child.getClientRects().length) continue;
         const box = boxOf(child);
         if (box.h < 12 || box.w < 60 || box.y < top || box.y + box.h > end + 30 || !marks.some((m) => inBox(m, box))) continue;
@@ -1677,7 +1767,7 @@ class Reader {
       for (const [kind, [box]] of lone) {
         const like = lone.find(([other, [b]]) => other !== kind && kinds.has(other) && other.split(' ')[0] === kind.split(' ')[0] && Math.abs(b.x - box.x) < 6 && Math.abs(b.w - box.w) < 6 && Math.abs(b.h - box.h) < box.h * 0.3);
         if (!like) continue;
-        kinds.get(like[0])!.push(box);
+        kinds.get(like[0])!.push(...kinds.get(kind)!);
         kinds.delete(kind);
       }
       const found: Box[][] = [];
@@ -1693,18 +1783,19 @@ class Reader {
         if (rows.length > 1 && Math.max(...rows.map((r) => r.x)) - Math.min(...rows.map((r) => r.x)) < 40) found.push(rows);
       }
       if (found.length) return found;
-      return [...within.children].flatMap((child) => {
-        if (child.matches('nav,footer,dialog,aside,svg,pre')) return [];
-        // One that leaves no trace in the layout has no box of its own, only children.
-        if (!child.getClientRects().length) return realm.win.getComputedStyle(child).display === 'contents' ? lists(child, top, end) : [];
+      return inner.flatMap((child) => {
+        if (child.matches('nav,footer,dialog,aside,svg,pre') || (!child.getClientRects().length && !traceless(child))) return [];
+        if (traceless(child)) return lists(child, top, end);
         const box = boxOf(child);
         return box.y + box.h < top || box.y > end ? [] : lists(child, top, end);
       });
     };
+    /** A part without a title of its own that starts where its content does. */
+    const bare = (at: Element) => !heads.some((h) => topOf(h) > topOf(at) - 90 && topOf(h) < topOf(at) + 200 && !beside(h, at));
     const targets = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
       const own = at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
       const inside = heads.filter((h) => topOf(h) > top - 30 && topOf(h) < end).sort((a, b) => topOf(a) - topOf(b));
-      const tries = own ? [own] : [inside.find((h) => h.matches('h1')), ...inside].filter((h) => h !== undefined);
+      const tries = own ? [own] : at && !at.contains(scope) && bare(at) ? [] : [inside.find((h) => h.matches('h1')), ...inside].filter((h) => h !== undefined);
       let word: Op | null = null;
       let head: Element | null = null;
       for (const h of tries) {
@@ -1723,6 +1814,15 @@ class Reader {
       // Something further in than the rest, such as the labels on a chart, isn't what the section lists.
       const left = Math.min(...marks.filter((m) => m.y >= from - 2 && m.y + m.h <= end).map((m) => m.x));
       const main = all.filter((rows) => span(rows) > body * 0.2).flat().flatMap((box) => item(box) ?? []).filter((t) => t.x + width / 2 < left + width * 0.2);
+      // Pieces beside a column that stays put, such as a grid of work next to the introduction, are the list even though they start further in.
+      const beyond = own || !at || !bare(at) ? null : all
+        .filter((rows) => span(rows) > body * 0.2)
+        .map((rows) => rows.flatMap((box) => {
+          const to = marks.some((m) => m.solid && m.h > 120 && inBox(m, box)) ? item(box) : null;
+          return to && to.x + width / 2 > box.x - 20 ? [to] : [];
+        }))
+        .find((list) => list.length > 2 && list.length > main.length);
+      if (beyond) return beyond;
       if (!main.length) {
         // A section that is one picture or chart.
         const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.h > 120 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
@@ -1946,14 +2046,61 @@ export function toRgb(color: string, under = '#fff'): Rgb {
 
 const SVG_PAINT = [
   'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
-  'opacity', 'visibility', 'display', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+  'opacity', 'visibility', 'display', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'letter-spacing',
   'transform', 'transform-origin', 'transform-box', 'mix-blend-mode', 'clip-path', 'filter'
 ];
 /** What each is when nothing sets it, so it can be left out. */
 const SVG_PLAIN: Record<string, string> = {
   'fill-opacity': '1', 'fill-rule': 'nonzero', 'stroke-width': '1px', 'stroke-opacity': '1', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter', 'stroke-dasharray': 'none',
-  'stroke-dashoffset': '0px', opacity: '1', visibility: 'visible', transform: 'none', 'mix-blend-mode': 'normal', stroke: 'none', 'clip-path': 'none', filter: 'none', 'dominant-baseline': 'auto', 'text-anchor': 'start', 'letter-spacing': 'normal'
+  'stroke-dashoffset': '0px', opacity: '1', visibility: 'visible', transform: 'none', 'mix-blend-mode': 'normal', stroke: 'none', 'clip-path': 'none', filter: 'none', 'dominant-baseline': 'auto', 'text-anchor': 'start', 'letter-spacing': 'normal', 'font-style': 'normal'
 };
+
+/** A picture has none of the page's fonts, so the ones its words are set in are written into it. */
+function facesOf(words: Element) {
+  const style = realm.win.getComputedStyle(words);
+  const bare = (family: string) => family.trim().replace(/^["']|["']$/g, '').toLowerCase();
+  const wanted = splitList(style.fontFamily).map(bare);
+  const said = [...(words.textContent ?? '')].map((c) => c.codePointAt(0)!);
+  if (!said.length) return [];
+  const found: string[] = [];
+  const look = (rules: CSSRuleList, base: string) => {
+    for (const rule of rules) {
+      if ('cssRules' in rule) look(rule.cssRules as CSSRuleList, base);
+      if (rule.constructor.name !== 'CSSFontFaceRule' || found.length > 3) continue;
+      const face = (rule as CSSFontFaceRule).style;
+      const of = (name: string) => face.getPropertyValue(name);
+      if (!wanted.includes(bare(of('font-family'))) || /italic|oblique/.test(of('font-style')) !== /italic|oblique/.test(style.fontStyle)) continue;
+      const weights = (of('font-weight') || '400').replace('normal', '400').replace('bold', '700').split(' ').map(Number);
+      const weight = Number(style.fontWeight);
+      if (weights.length > 1 ? weight < weights[0] || weight > weights[1] : weight !== weights[0]) continue;
+      const ranges = of('unicode-range').split(',').flatMap((r) => /U\+([\da-f]+)(?:-([\da-f]+))?/i.exec(r)?.slice(1).map((v) => v && parseInt(v, 16)) ?? []) as (number | undefined)[];
+      if (ranges.length && !said.some((c) => ranges.some((from, i) => i % 2 === 0 && c >= from! && c <= (ranges[i + 1] ?? from!)))) continue;
+      const src = /url\((["']?)(.*?)\1\)/.exec(of('src'))?.[2];
+      const own = src && (src.startsWith('data:') ? src : written(new URL(src, base).href));
+      if (own) found.push(`@font-face{font-family:${of('font-family')};font-style:${of('font-style') || 'normal'};font-weight:${of('font-weight') || '400'};src:url(${own})}`);
+    }
+  };
+  for (const sheet of realm.doc.styleSheets) {
+    try {
+      look(sheet.cssRules, sheet.href ?? realm.doc.baseURI);
+    } catch {
+      // From elsewhere and not to be read.
+    }
+  }
+  return found;
+}
+
+/** The shapes in a file of icons, once it is there. */
+function sprite(address: string) {
+  if (!sprites.has(address)) {
+    const own = written(address);
+    if (!own) return null;
+    const text = new TextDecoder().decode(Uint8Array.from(atob(own.split(',')[1]), (c) => c.charCodeAt(0)));
+    sprites.set(address, new DOMParser().parseFromString(text, 'image/svg+xml'));
+  }
+  return sprites.get(address)!;
+}
+const sprites = new Map<string, Document>();
 
 /** An inline drawing as a picture of its own, with its colours written in. */
 function serialize(svg: SVGSVGElement, box: Box) {
@@ -1990,9 +2137,13 @@ function serialize(svg: SVGSVGElement, box: Box) {
   const taken = new Set<string>();
   const bring = (root: Element) => {
     for (const use of root.querySelectorAll('use')) {
-      const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').split('#')[1];
-      if (!id || taken.has(id) || copy.querySelector(`[id="${CSS.escape(id)}"]`)) continue;
-      const target = realm.doc.getElementById(id);
+      const [file, id] = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').split('#');
+      if (!id) continue;
+      // Or they are in a file of their own, shared by all of a site's icons.
+      const away = file ? sprite(new URL(file, realm.doc.baseURI).href) : null;
+      if (file) use.setAttribute('href', `#${id}`);
+      if (taken.has(id) || copy.querySelector(`[id="${CSS.escape(id)}"]`)) continue;
+      const target = (file && new URL(file, realm.doc.baseURI).pathname !== realm.doc.location.pathname ? away : realm.doc)?.getElementById(id);
       if (!target) continue;
       taken.add(id);
       const brought = target.cloneNode(true) as Element;
@@ -2009,6 +2160,8 @@ function serialize(svg: SVGSVGElement, box: Box) {
     if (own) image.setAttribute('href', own);
   }
   if (defs.childNodes.length) copy.prepend(defs);
+  const faces = [...svg.querySelectorAll('text,tspan')].flatMap((words) => facesOf(words));
+  if (faces.length) copy.prepend(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'style'), { textContent: [...new Set(faces)].join('') }));
   if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
   // Large enough to stay sharp near the bottom of the screen in browsers that rasterize it once.
   const k = Math.max(1, Math.min(4, 1600 / Math.max(box.w, box.h)));

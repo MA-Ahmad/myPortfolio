@@ -92,7 +92,7 @@ export class View {
     // Throws where there is no WebGL, and the page simply stays as it is.
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
-    this.panes = new Panes(shadow, this.reduced);
+    this.panes = new Panes(shadow, this.back.parentElement!, this.reduced);
     document.body.append(this.host);
   }
 
@@ -557,7 +557,7 @@ export class View {
     const joined = pagesFor(this.settings).missing;
     return {
       sheet: { width: scan.width, height: scan.height, left: scan.left },
-      sections: scan.sections.map((s) => ({ name: s.name, at: Math.round(s.y) })),
+      sections: scan.sections.map((s) => ({ name: s.name, at: Math.round(s.y), lines: s.targets.map((t) => [Math.round(t.x), Math.round(t.y)]) })),
       raised: { ...count, outlines: scan.cuts.length },
       links: scan.links.length,
       pictures: { blocked: [...pictures.blocked] },

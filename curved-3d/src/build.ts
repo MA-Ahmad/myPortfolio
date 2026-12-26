@@ -193,8 +193,10 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
     const up = layer < 0 ? -1 : (layer + 1) / LAYERS;
     for (const { cut, x, y, pad } of packed.items) {
       const { op } = cut;
-      // A low one needs only a few.
-      if (cut.lift < 2.6 && layer >= 0 && layer % 3 !== 2) continue;
+      // It is only its print, over a soft shadow.
+      const low = cut.low;
+      if (cut.lift < 2.6 && !low && layer >= 0 && layer % 3 !== 2) continue;
+      if (low && layer >= 0 && layer < LAYERS - 1) continue;
       const [x0, x1] = [op.x - pad - half, op.x + op.w + pad - half];
       const tall = op.h + pad * 2;
       const rows = Math.max(1, Math.ceil(tall / 22));
@@ -206,7 +208,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
           position.push(px ? x1 : x0, op.y - pad + py, cut.lift);
           uv.push((x + (px ? op.w + pad * 2 : 0)) / packed.w, (y + py) / packed.h);
           seed.push(cut.cy, cut.delay, id);
-          slab.push(base, up);
+          slab.push(base, low ? (layer < 0 ? -2 : 2) : up);
         }
       }
     }

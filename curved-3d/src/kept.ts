@@ -16,8 +16,15 @@ const inside = (o: Box, box: Box) => {
 /** What a card is made of itself, against what is in it. */
 const shell = (o: Box, box: Box) => Math.abs(o.w - box.w) < 8 && Math.abs(o.h - box.h) < 8;
 
+/** Whether something is far larger than the card, as the page's own ground is, with nothing to cut it down to size. */
+const beyond = (op: Op, box: Box) => {
+  const [y, x] = [Math.max(op.y, ...op.clips.map((c) => c.y)), Math.max(op.x, ...op.clips.map((c) => c.x))];
+  const [b, r] = [Math.min(op.y + op.h, ...op.clips.map((c) => c.y + c.h)), Math.min(op.x + op.w, ...op.clips.map((c) => c.x + c.w))];
+  return b - y > box.h * 1.6 || r - x > box.w * 1.6;
+};
+
 /** Whether any of it shows inside the card: what is cut off elsewhere may reach in unseen. */
-const shows = (op: Op, box: Box) => inside(op, box) && !shell(op, box) && op.clips.every((c) => c.x < op.x + op.w && c.x + c.w > op.x && c.y < Math.min(op.y + op.h, box.y + box.h) && c.y + c.h > Math.max(op.y, box.y));
+const shows = (op: Op, box: Box) => inside(op, box) && !beyond(op, box) && !shell(op, box) && op.clips.every((c) => c.x < op.x + op.w && c.x + c.w > op.x && c.y < Math.min(op.y + op.h, box.y + box.h) && c.y + c.h > Math.max(op.y, box.y));
 
 function moved<T extends Op>(op: T, dx: number, dy: number): T {
   if (!dx && !dy) return op;
@@ -75,8 +82,9 @@ export function keep(scan: Pick<Scan, 'ops' | 'solids' | 'cuts'>) {
     scan.ops.forEach((op, i) => {
       if (inside(op, card) && shell(op, card)) last = i;
     });
-    scan.ops.splice(last + 1 || scan.ops.length, 0, ...was.ops.map((op) => moved(op, dx, dy)));
+    const again = new Map(was.ops.map((op) => [op, moved(op, dx, dy)]));
+    scan.ops.splice(last + 1 || scan.ops.length, 0, ...again.values());
     scan.solids.push(...([...copies.values()] as Solid[]));
-    scan.cuts.push(...was.cuts.map((c) => ({ ...c, op: moved(c.op, dx, dy), cy: c.cy + dy, link: card.link, on: copies.get(c.on) ?? card })));
+    scan.cuts.push(...was.cuts.map((c) => ({ ...c, op: again.get(c.op) ?? moved(c.op, dx, dy), cy: c.cy + dy, link: card.link, on: copies.get(c.on) ?? card })));
   }
 }

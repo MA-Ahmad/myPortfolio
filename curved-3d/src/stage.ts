@@ -222,10 +222,12 @@ export class Stage {
 
     const lines = new Lines();
     const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
+    // What is lifted off the page isn't left printed on it as well.
+    const lifted = new Set(scan.cuts.filter((c) => c.op.kind === 'text').map((c) => c.op));
     for (const [i, { from, to, background, doc }] of cuts.entries()) {
       const { top, end } = reach[i];
       const box: Box = { x: 0, y: top - EDGE, w: scan.width, h: end - top + EDGE * 2 };
-      const ops = scan.ops.filter((op) => reaches(op, box));
+      const ops = scan.ops.filter((op) => reaches(op, box) && !lifted.has(op));
       const own = scan.cuts.filter((c) => c.op.y + c.op.h / 2 >= from && c.op.y + c.op.h / 2 < to);
       const ground = rgb(background, scan);
       const pale = ground[0] * 0.3 + ground[1] * 0.59 + ground[2] * 0.11 > 0.5;
@@ -683,7 +685,7 @@ export class Stage {
   async proof(scale: number) {
     const { scan, pictures } = this;
     const canvas = document.createElement('canvas');
-    paint(canvas, { x: 0, y: 0, w: scan.width, h: Math.min(scan.height, 16000 / scale) }, scale, scan.ops, scan.background, pictures);
+    paint(canvas, { x: 0, y: 0, w: scan.width, h: Math.min(scan.height, 16000 / scale) }, scale, everyOp(scan.ops).filter((op) => !op.mover), scan.background, pictures);
     return canvas.toDataURL('image/png');
   }
 

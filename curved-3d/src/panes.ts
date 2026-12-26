@@ -28,7 +28,7 @@ export const heldBy = (element: Element) => places.get(element);
 export const isLifted = (element: Element) => lifted.has(element);
 
 /** Whether a frame can be laid on the sheet as it is. */
-export const canLift = (frame: HTMLIFrameElement, { w, h }: Box) => frame.ownerDocument === document && 'showPopover' in frame && !frame.hasAttribute('popover') && window.innerWidth >= 768 && w >= 160 && h >= 90;
+export const canLift = (frame: HTMLIFrameElement, { w, h }: Box) => frame.ownerDocument === document && 'showPopover' in frame && !frame.hasAttribute('popover') && w >= 160 && h >= 90;
 
 const ease = (t: number) => 1 - (1 - t) ** 3;
 const smooth = (a: number, b: number, v: number) => {
@@ -60,7 +60,7 @@ export class Panes {
   private last = 0;
   private shade: HTMLElement;
 
-  constructor(private root: ShadowRoot, private reduced: boolean) {
+  constructor(private root: ShadowRoot, /** What stays above them. */ private hud: HTMLElement, private reduced: boolean) {
     this.shade = this.layer('shade');
     this.shade.innerHTML = '<button type="button" class="done">Back to the page</button>';
     this.shade.addEventListener('click', () => this.release());
@@ -118,14 +118,22 @@ export class Panes {
       return this.lower(pane);
     }
     pane.veil.showPopover();
+    this.raise();
     pane.watch.observe(frame);
     this.panes.set(frame, pane);
+  }
+
+  /** On a phone the button that leads back is over the sheet, so it goes above what is laid on that. */
+  private raise() {
+    if (this.hud.matches(':popover-open')) this.hud.hidePopover();
+    if (!this.hud.hasAttribute('popover')) this.hud.setAttribute('popover', 'manual');
+    this.hud.showPopover();
   }
 
   /** The site sets its frame's height as what is in it grows. */
   private measure(pane: Pane) {
     const { offsetWidth: w, offsetHeight: h } = pane.frame;
-    if (!w || !h || (w === pane.w && h === pane.h)) return;
+    if (this.front === pane || !w || !h || (w === pane.w && h === pane.h)) return;
     [pane.w, pane.h] = [w, h];
     pane.place.style.width = `${w}px`;
     pane.place.style.height = `${h}px`;
@@ -158,7 +166,7 @@ export class Panes {
   }
 
   /** Brings a frame to the front, flat and in reach. */
-  bring(frame: HTMLIFrameElement) {
+  bring(frame: HTMLIFrameElement, view = { width: window.innerWidth, height: window.innerHeight }) {
     const pane = this.panes.get(frame);
     if (!pane || this.front) return;
     this.front = pane;
@@ -168,10 +176,20 @@ export class Panes {
     frame.hidePopover();
     frame.showPopover();
     this.set(pane, 'pointer-events', 'auto');
+    // One much taller than the screen is shown a screen at a time.
+    const k = this.fit(pane, view);
+    if (pane.h * k > view.height - 88) this.set(pane, 'height', `${(view.height - 88) / k}px`);
+  }
+
+  /** How large a frame is shown in front. */
+  private fit({ w, h }: Pane, view: { width: number; height: number }) {
+    const across = Math.min(1.15, (view.width - (view.width < 768 ? 16 : 96)) / w);
+    return Math.max(Math.min(across, (view.height - 150) / h), view.width < 768 ? across : Math.min(across, 0.8));
   }
 
   release() {
     if (!this.front) return;
+    this.set(this.front, 'height', `${this.front.h}px`);
     this.set(this.front, 'pointer-events', 'none');
     this.shade.classList.remove('on');
     this.leaving = true;
@@ -184,8 +202,7 @@ export class Panes {
     const dt = Math.min(50, now - this.last);
     this.last = now;
     if (!held.length && !this.panes.size) return;
-    // On a phone they would cover the button that leads back.
-    const found = new Map(view.width < 768 ? [] : held.map((one) => [one.frame, one]));
+    const found = new Map(held.map((one) => [one.frame, one]));
     for (const pane of [...this.panes.values()]) if (!pane.frame.isConnected || !pane.place.isConnected || !found.has(pane.frame)) {
       if (this.front === pane) {
         this.front = null;
@@ -225,8 +242,8 @@ export class Panes {
       let quad: P[] = [at(box.x, y0), at(box.x + box.w, y0), at(box.x + box.w, y1), at(box.x, y1)];
       const [part, tall] = [((y0 - box.y) / box.h) * pane.h, ((y1 - y0) / box.h) * pane.h];
       if (front) {
-        const k = Math.min(1.15, (view.width - 96) / pane.w, (view.height - 150) / pane.h);
-        const [x, y] = [(view.width - pane.w * k) / 2, (view.height - pane.h * k) / 2 + 22];
+        const k = this.fit(pane, view);
+        const [x, y] = [(view.width - pane.w * k) / 2, Math.max(72, (view.height - pane.h * k) / 2 + 22)];
         const flat = [[0, part], [pane.w, part], [pane.w, part + tall], [0, part + tall]];
         const t = ease(this.near);
         quad = quad.map((p, i) => ({ x: p.x + (x + flat[i][0] * k - p.x) * t, y: p.y + (y + flat[i][1] * k - p.y) * t }));
