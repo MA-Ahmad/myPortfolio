@@ -452,7 +452,7 @@ export class View {
     this.went = performance.now();
     this.busy = 0;
     this.stage.hold();
-    this.acts.wake();
+    this.acts.wake(3000);
     this.overlay.leave();
     this.rewake();
   }
@@ -634,6 +634,8 @@ export class View {
         this.press(overlay.noteAt(point)?.link ?? stage.pick(point).link, event);
       }, { signal });
     }
+    // A link pressed with the keyboard, or by a script, sets off the same.
+    document.addEventListener('click', () => this.acts.wake(), { signal, capture: true });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
     document.addEventListener('focusin', (event) => {
       if (this.host.contains(event.target as Node)) return;

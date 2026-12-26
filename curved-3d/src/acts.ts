@@ -26,7 +26,7 @@ export type Act = {
   clip: Box | null;
   /** How far the sheet is behind the page. */
   delay: number;
-  /** A jump that is only believed once it is seen twice: a script may put things back a moment before it takes them away. */
+  /** Coming back at once is only believed if it lasts: a script may put things back a moment before it takes them away. */
   doubt: Shot | null;
   /** On its way off the page. */
   leaving: boolean;
@@ -62,8 +62,8 @@ const keyOf = ({ style }: HTMLElement) => `${style.transform}|${style.translate}
 export class Acts {
   all: Act[] = [];
   private awake = 0;
-  private looked = 0;
-  private seen = new WeakMap<Element, { key: string; at: number; times: number }>();
+  private latest = 0;
+  private seen = new WeakMap<Element, { key: string; at: number; times: number; alone: number }>();
   private habits = new WeakSet<Element>();
   private texture = new DataTexture(new Float32Array(ACTS * 4 * 4), ACTS, 4, RGBAFormat, FloatType);
   readonly uniforms = { uActs: { value: this.texture }, uActing: { value: 0 } };
@@ -79,9 +79,10 @@ export class Acts {
     this.texture.generateMipmaps = false;
   }
 
-  /** Looks out for a while: the visitor pressed something, or the page put in something new. */
+  /** Looks out for a while, since the visitor pressed something or another page has come. */
   wake(ms = 1500) {
     this.awake = Math.max(this.awake, performance.now() + ms);
+    if (ms > 1000) this.latest = this.awake + 4000;
   }
 
   /** Whether something is on its way that a reading would hold up. */
@@ -107,16 +108,19 @@ export class Acts {
     const was = this.seen.get(element);
     if (was?.key === key) return;
     const times = was && now - was.at < 220 ? was.times + 1 : 0;
-    this.seen.set(element, { key, at: now, times });
-    if (times < 1) return;
-    // A script that only moves something is a carousel or the like, unless the page has just changed.
-    if (now < this.awake) this.add(element);
+    // One that a script moves again and again without being asked to is part of how the page lives.
+    const alone = (was?.alone ?? 0) + (times === 1 && now > this.awake ? 1 : 0);
+    this.seen.set(element, { key, at: now, times, alone });
+    if (alone > 1) this.habits.add(element);
+    if (times > 0 && now < this.awake) this.add(element);
   }
 
   /** Something was put into the page. */
   enter(nodes: Iterable<Node>) {
-    if (this.quiet) return;
-    this.wake(1200);
+    const now = performance.now();
+    // What a page puts in on its own account, time and again, is no entrance.
+    if (this.quiet || now > this.awake) return;
+    this.awake = Math.max(this.awake, Math.min(this.latest, now + 1200));
     for (const node of nodes) {
       if (!(node instanceof HTMLElement) || node === this.host || !node.isConnected) continue;
       for (const element of [node, ...node.querySelectorAll<HTMLElement>('[style]')]) {
@@ -142,6 +146,8 @@ export class Acts {
   found: Act[] = [];
 
   private fits(element: HTMLElement) {
+    // Nor is what only decorates the page behind it.
+    if (element.closest('[aria-hidden="true"]')) return false;
     if (this.host.contains(element) || element === document.body || element === document.documentElement || inCarousel(element) || patchOf(element)) return false;
     const { width, height, top, bottom } = element.getBoundingClientRect();
     if (width * height < 40 || bottom < -innerHeight || top > innerHeight * 4) return false;
@@ -173,8 +179,6 @@ export class Acts {
 
   /** Follows the page. Called in every frame, before the sheet is drawn. */
   follow(now: number) {
-    const quick = now - this.looked < 40;
-    this.looked = now;
     if (now < this.awake) {
       for (const animation of document.getAnimations()) {
         const { target, pseudoElement } = (animation.effect ?? {}) as KeyframeEffect;
@@ -191,8 +195,9 @@ export class Acts {
         act.leaving = true;
         continue;
       }
-      if (quick && act.shots.length > 2 && Math.abs(shot.alpha - last.alpha) > 0.3 && !(act.doubt && Math.abs(act.doubt.alpha - shot.alpha) < 0.2)) {
-        act.doubt = shot;
+      const before = act.shots[act.shots.length - 2];
+      if ((act.leaving || (before && last.alpha < before.alpha - 0.05)) && shot.alpha > last.alpha + 0.3 && !(act.doubt && now - act.doubt.t > 300)) {
+        act.doubt ??= shot;
         continue;
       }
       act.doubt = null;

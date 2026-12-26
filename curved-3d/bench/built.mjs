@@ -12,6 +12,29 @@ const page = (body, more = '') => `<!DOCTYPE html><meta charset="utf-8"><title>B
 const filler = `<h2>More</h2><p>${words}</p><h2>Rest</h2><p>${words}</p><p>${words}</p>`;
 const card = (title) => `<article class="card"><h3>${title}</h3><p>${words.slice(0, 80)}</p></article>`;
 
+// A small site of two pages whose parts a script moves, as animation libraries do. `go` is how it leaves a page.
+const site = (go) => `<script>
+const app=document.getElementById('app'),soft=(t)=>1-(1-t)**3;
+const move=(el,o,at,wait,ms)=>{const put=(e)=>{el.style.opacity=o+(1-o)*e;el.style.transform=e<1?at(1-e):'none'};put(0);const from=performance.now()+wait;const step=(now)=>{const k=Math.min(1,Math.max(0,(now-from)/ms));put(soft(k));if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)};
+const show=()=>{const name=location.pathname==='/blog'?'Blog':'Start';const el=document.createElement('div');el.innerHTML='<header style="padding:20px 200px"><a href="/">Home</a> <a href="/blog">Letters</a></header><main><h1>'+name+'</h1>'+[1,2,3,4,5,6].map((n)=>'<article class="card" style="margin:0 0 20px"><h3>'+name+' '+n+'</h3><p>Some words about it.</p></article>').join('')+'</main>';app.append(el);move(el,1,(k)=>'translateX('+k*100+'%)',0,400);el.querySelectorAll('h1,article').forEach((part,i)=>move(part,0,(k)=>'translateY('+k*60+'px)',200+i*80,500));scrollTo(0,0)};
+addEventListener('click',(e)=>{const a=e.target.closest('a');if(!a)return;e.preventDefault();history.pushState(0,'',a.href);${go}});show()</script>`;
+/** Presses a link of the page and notes what the sheet shows in every frame of what that sets off. */
+const film = (to) => (tab) => tab.evaluate(async (to) => {
+  const { stage, acts } = __curved3d;
+  const seen = [];
+  document.querySelector(`a[href="${to}"]`).click();
+  for (const from = performance.now(); performance.now() - from < (acts.playing.length ? 6000 : 2200); await new Promise(requestAnimationFrame)) {
+    const data = acts.uniforms.uActs.value.image;
+    const row = (n, i) => data.data.slice((n * data.width + i) * 4, (n * data.width + i) * 4 + 4);
+    const first = acts.playing.length ? [row(1, 0), row(3, 0)] : null;
+    seen.push({ width: stage.scan.width, parts: acts.playing.length, off: first ? Math.hypot(first[0][0], first[0][1]) : 0, there: first ? first[1][0] : 1, leaving: acts.playing.some((a) => a.leaving), ys: stage.scan.ops.filter((o) => o.kind === 'text' && /Blog/.test(o.text)).map((o) => Math.round(o.y)).join() });
+  }
+  // It has come to rest by itself.
+  return acts.playing.length ? [] : seen;
+}, to);
+/** It was seen on its way, came to rest by itself, and neither the sheet nor what is printed on it jumped. */
+const moved = (seen) => new Set(seen.map((f) => f.width)).size === 1 && seen.some((f) => f.off > 5) && new Set(seen.map((f) => f.ys).filter(Boolean)).size === 1;
+
 const scan = () => {
   const { scan } = __curved3d.stage;
   return {
@@ -96,6 +119,24 @@ const PAGES = {
       return ops.flatMap((o) => (o.mover?.ops ? o.mover.ops : [o])).filter((o) => o.kind === 'text' && /Start|Works/.test(o.text)).map((o) => Math.round(o.y));
     })]),
     good: (now, all) => all.filter(Array.isArray).length === 5 && all.filter(Array.isArray).every((ys) => ys.length && ys.every((y) => y >= 0 && y < 80))
+  },
+  // Another page of the site comes in from the side, and its parts one after the other.
+  enter: {
+    html: page('<div id="app"></div>' + site('app.innerHTML="";show()')),
+    run: [film('/blog'), rest(1200)],
+    good: (now, [seen]) => moved(seen) && seen.some((f) => f.parts > 5) && /Blog/.test(now.words) && !/Start/.test(now.words)
+  },
+  // The page goes up and away before the next one comes in.
+  leave: {
+    html: page('<div id="app"></div>' + site('const old=app.firstElementChild;old.animate([{opacity:1,transform:"none"},{opacity:0,transform:"translateY(-100px)"}],{duration:300,fill:"forwards"}).finished.then(()=>{old.remove();show()})')),
+    run: [film('/blog'), rest(1200)],
+    good: (now, [seen]) => moved(seen) && seen.some((f) => f.leaving && f.there < 0.7) && /Blog/.test(now.words) && !/Start/.test(now.words)
+  },
+  // Put in faint and beside its place, and meant to be so.
+  stays: {
+    html: page(`<main><h1>Put in later</h1><button id="more">More</button><div id="to"></div>${filler}</main><script>more.onclick=()=>{to.innerHTML='<p style="opacity:.5;transform:translateX(120px)">A faint line</p>'}</script>`),
+    run: [press('#more'), rest(2600), (tab) => tab.evaluate(() => [__curved3d.acts.all.length, ...__curved3d.stage.scan.ops.filter((o) => /faint/.test(o.text ?? '')).map((o) => Math.round(o.x + __curved3d.stage.scan.left))])],
+    good: (now, [[acts, at]]) => acts === 0 && Math.abs(at - 334) < 4
   },
   room: {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
