@@ -1,3 +1,4 @@
+import { Acts, acting } from './acts';
 import { zoomOf } from './look';
 import { Overlay } from './overlay';
 import { everyOp, linkBox, noteSlide, runs, settleSlides, slides, turning } from './movers';
@@ -11,7 +12,7 @@ import { Twins } from './twins';
 import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
-import type { Op } from './read';
+import { type Op, held } from './read';
 import type { Settings } from './settings';
 import { Stage } from './stage';
 import { CSS_TEXT } from './style';
@@ -81,6 +82,7 @@ export class View {
   private back: HTMLButtonElement;
   private canvas = document.createElement('canvas');
   private stage: Stage;
+  private acts: Acts;
   private overlay: Overlay;
   private panes: Panes;
   private fronts: Fronts;
@@ -120,7 +122,8 @@ export class View {
     find('.stage').append(this.canvas);
     // Throws where there is no WebGL, and the page simply stays as it is.
     if (settings.debug) Object.assign(window, { __curved3d: this });
-    this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
+    this.acts = new Acts(this.host, () => this.scroller.top, this.reduced);
+    this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced, this.acts);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
     this.twins = new Twins(find('.twins'), pictures, this.reduced);
     this.fronts = new Fronts(this.host);
@@ -157,12 +160,14 @@ export class View {
     overlay.onActive = (index) => {
       this.list.querySelectorAll('button').forEach((button, i) => (i === index ? button.setAttribute('aria-current', 'true') : button.removeAttribute('aria-current')));
     };
+    stage.onAct = (what) => (what === 'done' ? this.finish() : this.begin());
     stage.onClosed = () => {
       this.root.dataset.phase = 'gone';
       setTimeout(() => this.remove(), 200);
     };
     this.listen();
-    stage.start();
+    await stage.start();
+    if (this.abort.signal.aborted || this.root.dataset.phase !== 'loading') return false;
     this.root.dataset.phase = 'open';
     this.track.focus({ preventScroll: true });
     this.settings.onOpen?.();
@@ -274,6 +279,8 @@ export class View {
     this.fronts.dispose();
     this.hovers.dispose();
     this.stage.dispose();
+    this.acts.dispose();
+    held.at = null;
     this.host.remove();
     this.unbar();
     pages?.is.close();
@@ -350,6 +357,12 @@ export class View {
     this.due = due;
     this.timer = window.setTimeout(async () => {
       this.timer = 0;
+      // Nor is anything read while a part of the page comes or goes.
+      if (!force && (this.coming || this.acts.busy) && this.kept < 50) {
+        this.kept++;
+        return this.again(force, soon, 90);
+      }
+      this.kept = 0;
       // A carousel on its way is let through: it moves by itself, and a reading would hold it up.
       if (!force && this.held < (this.rides() ? 36 : 12) && this.turns()) {
         this.held++;
@@ -382,8 +395,67 @@ export class View {
       this.cost = this.lastRead - began;
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
       if (changed) this.arrange();
+      this.land();
     }, due - now);
   };
+
+  /** Something on the page has set off. On the sheet it does so at once; what is new to it has to be read first. */
+  private begin() {
+    const { acts, stage } = this;
+    if (this.waking || this.root.dataset.phase !== 'open') return acts.clear(acts.found);
+    const known = acts.found.filter((act) => stage.shows(act.element));
+    if (known.length) stage.set(known);
+    // What comes in the place of something waits until that is gone.
+    if (acts.found.length && !acts.leaves) void this.arrive();
+  }
+
+  private coming = false;
+  /** Reads the page with what waits to come in, and lets that come. */
+  private async arrive() {
+    if (this.coming) return;
+    this.coming = true;
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.changed = false;
+    const reading = this.stage.refresh();
+    this.watch?.takeRecords();
+    const changed = await reading;
+    this.lastRead = performance.now();
+    this.coming = false;
+    if (changed) this.arrange();
+    this.land();
+  }
+
+  /** Everything that was on its way has come to rest. */
+  private finish() {
+    // What left is still printed there, and only gone from sight until the page is read without it.
+    if (this.acts.all.some((act) => act.leaving)) return void this.arrive();
+    this.acts.clear();
+    this.stage.act();
+    this.again(false, true);
+  }
+
+  /** Where another page of the site begins, once that is on the sheet. */
+  private jump = -1;
+  private land() {
+    if (this.jump < 0) return;
+    this.track.scrollTo({ top: this.jump, behavior: 'instant' });
+    this.jump = -1;
+  }
+  /** When the address last changed. */
+  private went = -1e4;
+  private moveOn() {
+    if (this.address === location.href) return;
+    const [was, is] = [new URL(this.address), location];
+    this.address = location.href;
+    if (was.pathname === is.pathname && was.search === is.search) return;
+    this.went = performance.now();
+    this.busy = 0;
+    this.stage.hold();
+    this.acts.wake();
+    this.overlay.leave();
+    this.rewake();
+  }
 
   /** Takes what changed by itself for a part to be drawn apart, if it is one. True when that is all there is to do. */
   private settle(target: Element) {
@@ -395,14 +467,16 @@ export class View {
   }
 
   /** After a press: at once, and again as whatever it set off comes to rest. */
-  private answer() {
+  private answer(leads = false) {
     hush(1500);
+    this.acts.wake();
     this.pressed = performance.now();
     this.waking = false;
     this.busy = 0;
     // Before the first frame of a carousel's way, so that nothing is left to do while it moves.
     if (this.root.dataset.phase === 'open' && this.turns() && !this.rides()) this.now();
-    this.again(false, true);
+    // The page a link leads to says by itself when it is there.
+    if (!leads) this.again(false, true);
     const { scan } = this.stage;
     const had = new Set(scan.ops.map(wordOf));
     this.waits.push(
@@ -413,7 +487,7 @@ export class View {
         if (fresh.length > 3) this.rewake();
       }, 1100)
     );
-    for (const wait of [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
+    for (const wait of leads ? [900, 1600] : [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
   }
   private waits: number[] = [];
   private turns = () => this.stage.scan.ops.some((op) => op.mover && turning(op.mover));
@@ -435,6 +509,7 @@ export class View {
     });
     this.watch?.takeRecords();
   }
+  private kept = 0;
   /** How often reading has just been put off for a carousel. */
   private held = 0;
   private watch?: MutationObserver;
@@ -463,6 +538,14 @@ export class View {
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
       if (by <= 1 || now - this.hands < 300) return;
+      this.moveOn();
+      // Another page begins where it begins: nothing glides there, and not before it can be seen.
+      if (now - this.went < 1200) {
+        if (this.acts.leaves) return track.scrollTo({ top: scroller.top, behavior: 'instant' });
+        this.jump = scroller.top;
+        this.waits.push(window.setTimeout(() => this.land(), 1500));
+        return;
+      }
       // A page that jumps is followed at an even pace; one that glides there by itself is kept up with.
       if (by > 140) this.gliding = now + 900;
       track.scrollTo({ top: scroller.top, behavior: now < this.gliding && !this.reduced ? 'smooth' : 'instant' });
@@ -585,11 +668,19 @@ export class View {
     grown.observe(scroller.root);
     if (!scroller.inner) grown.observe(document.documentElement);
     const changed = new MutationObserver((all) => {
+      this.moveOn();
+      if (this.root.dataset.phase === 'open' && !this.waking) {
+        for (const r of all) {
+          if (this.host.contains(r.target) || this.fronts.own(r)) continue;
+          if (r.addedNodes.length) this.acts.enter(r.addedNodes);
+          else if (r.attributeName === 'style' && !this.follows.has(r.target as Element)) this.acts.note(r.target as Element);
+        }
+      }
       // A script moving something a little every frame is no change to the page: the strip follows it by itself.
       const records = all.filter((r) => {
         if (this.panes.own(r) || this.fronts.own(r)) return false;
         if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
-        if (this.host.contains(r.target) || nudged(r.target as Element)) return false;
+        if (this.host.contains(r.target) || nudged(r.target as Element) || acting.has(r.target as Element)) return false;
         if (patchOf(r.target as Element)) return true;
         if (this.follows.has(r.target as Element)) return false;
         if (noteSlide(r.target as Element)) this.again(false, true);
@@ -600,13 +691,8 @@ export class View {
         return !this.settle(r.type === 'childList' ? (target.firstElementChild ?? target) : target);
       });
       if (records.some((r) => !this.host.contains(r.target) && !(r.target as Element).closest?.('[data-curved-3d-ignore]'))) {
-        // Another page of the site opened in place of this one.
-        if (this.address !== location.href) {
-          this.address = location.href;
-          this.busy = 0;
-          this.rewake();
-        }
-        this.again();
+        // Another page of the site opened in place of this one: at once, as on the page itself.
+        this.again(false, performance.now() - this.went < 1200 && records.some((r) => r.type === 'childList'));
       }
     });
     this.watch = changed;
@@ -625,6 +711,7 @@ export class View {
       scroller.root.addEventListener(type, (event) => {
         if (this.host.contains(event.target as Node)) return;
         if (patchOf(event.target as Element)) return;
+        this.acts.wake(200);
         if (event instanceof TransitionEvent && this.follows.has(event.target as Element) && /transform|translate|scale|opacity/.test(event.propertyName)) return;
         if (event instanceof TransitionEvent && !/transform|translate|height|opacity|display/.test(event.propertyName)) return;
         this.again(false, true);
@@ -683,7 +770,8 @@ export class View {
       return copy.remove();
     }
     this.tap(element, event);
-    this.answer();
+    const anchor = element.closest<HTMLAnchorElement>('a[href]');
+    this.answer(!!anchor && anchor.origin === location.origin && anchor.pathname !== location.pathname);
   }
 
   /** The whole of a press as the page would see it: some menus open as the button goes down, not as it comes up. */

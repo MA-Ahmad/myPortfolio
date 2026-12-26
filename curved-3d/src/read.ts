@@ -4,6 +4,7 @@ import { canLift, heldBy, isLifted } from './panes';
 import { type Row, carouselOf, restOf, straighten } from './carousels';
 import { MOVERS, type Mover, pagesOf, slideOf, sliding } from './movers';
 import { written } from './written';
+import { leaving } from './acts';
 import { isPatch, prune } from './patches';
 import { type Kind, Pieces } from './pieces';
 import type { Pictures } from './paint';
@@ -177,6 +178,9 @@ export type Source = {
 };
 
 /** The strip of the screen that goes on the sheet: as wide as the widest page's content, with a margin. */
+/** How wide the sheet was for the page before this one: another page of the same site doesn't make it jump. */
+export const held: { at: { left: number; width: number; view: number } | null } = { at: null };
+
 function span(readers: Reader[], view: number, asked?: number) {
   const from = Math.min(...readers.map((reader) => reader.reach.from));
   const to = Math.max(...readers.map((reader) => reader.reach.to));
@@ -187,7 +191,10 @@ function span(readers: Reader[], view: number, asked?: number) {
   if (asked) return { left: Math.round(middle - Math.min(view, asked) / 2), width: Math.min(view, asked) };
   if (view < 768) return { left: parts ? Math.round(middle - view / 2) : 0, width: view };
   const width = Math.min(view, Math.max(360, Math.ceil(Math.max(middle - from, to - middle) + 40) * 2));
-  return { left: Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2))), width };
+  const left = Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2)));
+  if (parts || held.at?.view !== view) return { left, width };
+  const first = Math.min(left, held.at.left);
+  return { left: first, width: Math.max(left + width, held.at.left + held.at.width) - first };
 }
 
 /** Reads each page and sets them one below the other on a single sheet. */
@@ -1139,7 +1146,7 @@ class Reader {
   }
 
   private walk(element: Element, from: State) {
-    if (isLifted(element)) return;
+    if (isLifted(element) || leaving.has(element)) return;
     if (element.matches(NONE) || (this.settings.skip && element.matches(this.settings.skip))) return;
     if (!(this.source.first && this.source.last) && this.furniture(element)) return;
     const style = this.styleOf(element);

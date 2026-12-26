@@ -1,6 +1,24 @@
 import { BufferAttribute, BufferGeometry } from 'three';
-import type { Box, Cut, Solid } from './read';
+import type { Box, Cut, Op, Solid } from './read';
 import { thingId } from './things';
+
+/** A piece, and its vertices from the first to the last. */
+export type Run = { of: Op | Solid; from: number; to: number };
+
+/** None of it belongs to a part of the page in motion, until it does (`Stage.act`). */
+function owned(geometry: BufferGeometry, runs: Run[]) {
+  geometry.setAttribute('act', new BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(-1), 1));
+  geometry.userData.runs = runs;
+  return geometry;
+}
+
+/** Says of each piece which of the parts in motion it goes along with. */
+export function assign(geometry: BufferGeometry, ownerOf: (piece: Op | Solid) => number) {
+  const act = geometry.attributes.act as BufferAttribute;
+  (act.array as Float32Array).fill(-1);
+  for (const { of, from, to } of geometry.userData.runs as Run[]) (act.array as Float32Array).fill(ownerOf(of), from, to);
+  act.needsUpdate = true;
+}
 
 /** Collects triangles in page space: x from the sheet's middle, y down the page, z off the sheet. */
 export class Triangles {
@@ -8,6 +26,8 @@ export class Triangles {
   uv: number[] = [];
   shade: number[] = [];
   seed: number[] = [];
+  /** Which vertices belong to which piece. */
+  runs: Run[] = [];
 
   vertex(x: number, y: number, z: number, u: number, v: number, light: number, page: number, seed: readonly number[]) {
     this.position.push(x, y, z);
@@ -22,7 +42,7 @@ export class Triangles {
     geometry.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2));
     geometry.setAttribute('shade', new BufferAttribute(new Float32Array(this.shade), 2));
     geometry.setAttribute('seed', new BufferAttribute(new Float32Array(this.seed), 3));
-    return geometry;
+    return owned(geometry, this.runs);
   }
 }
 
@@ -37,6 +57,7 @@ export class Lines {
   seed: readonly number[] = [-9999, 0, -1];
   strength = 1;
   private things = 0;
+  runs: Run[] = [];
 
   /** What is drawn next belongs to a thing of its own (`things.ts`), standing at `y`. */
   thing(y: number, delay: number) {
@@ -67,7 +88,7 @@ export class Lines {
     geometry.setAttribute('alpha', new BufferAttribute(new Float32Array(this.alpha), 1));
     geometry.setAttribute('seed', new BufferAttribute(new Float32Array(this.seeds), 3));
     geometry.setAttribute('spin', new BufferAttribute(new Float32Array(this.spins), 4));
-    return geometry;
+    return owned(geometry, this.runs);
   }
 }
 
@@ -99,6 +120,7 @@ export function addSolid(into: Triangles, lines: Lines, solid: Solid, half: numb
   // comes away from it to show its own print underneath.
   const foot = [seed[0], seed[1], -1] as const;
   const list = rows(solid, solid.r);
+  const [first, firstLine] = [into.position.length / 3, lines.position.length / 3];
   const x0 = solid.x - half;
   const x1 = x0 + solid.w;
   const { top, base } = solid;
@@ -156,6 +178,8 @@ export function addSolid(into: Triangles, lines: Lines, solid: Solid, half: numb
       lines.segment([x, solid.y + solid.h - solid.r * 0.3, base], [x, solid.y + solid.h - solid.r * 0.3, top], 0.3);
     }
   }
+  into.runs.push({ of: solid, from: first, to: into.position.length / 3 });
+  lines.runs.push({ of: solid, from: firstLine, to: lines.position.length / 3 });
 }
 
 /** How many copies of a word stand one above the other: enough that they read as solid. */
@@ -190,6 +214,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
   const uv: number[] = [];
   const seed: number[] = [];
   const slab: number[] = [];
+  const runs: Run[] = [];
   for (let layer = -1; layer < LAYERS; layer++) {
     const up = layer < 0 ? -1 : (layer + 1) / LAYERS;
     for (const { cut, x, y, pad } of packed.items) {
@@ -203,6 +228,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
       const rows = Math.max(1, Math.ceil(tall / 22));
       const base = cut.on?.top ?? 0;
       const id = idOf(cut);
+      const first = position.length / 3;
       for (let r = 0; r < rows; r++) {
         const [a, b] = [(tall * r) / rows, (tall * (r + 1)) / rows];
         for (const [px, py] of [[0, a], [0, b], [1, b], [0, a], [1, b], [1, a]]) {
@@ -213,6 +239,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
           if (spanOf) spans.push(...spanOf(cut));
         }
       }
+      runs.push({ of: op, from: first, to: position.length / 3 });
     }
   }
   const geometry = new BufferGeometry();
@@ -221,5 +248,5 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
   geometry.setAttribute('seed', new BufferAttribute(new Float32Array(seed), 3));
   geometry.setAttribute('slab', new BufferAttribute(new Float32Array(slab), 2));
   if (spanOf) geometry.setAttribute('span', new BufferAttribute(new Float32Array(spans), 4));
-  return geometry;
+  return owned(geometry, runs);
 }

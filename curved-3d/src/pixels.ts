@@ -25,6 +25,7 @@ export const pixelFragment = /* glsl */ `
   uniform float uPitch;
   uniform vec3 uDot;
   uniform float uHalf;
+  uniform float uWide;
   uniform float uTop;
   uniform float uEnd;
   /** The mouse on the sheet, and how much it is there. */
@@ -62,7 +63,7 @@ export const pixelFragment = /* glsl */ `
     float down = (mid.y - uTop) / (uEnd - uTop);
     // Filled in from the edge as the sheet comes up, its front edge hot.
     float front = uSince * 1.17 - down;
-    if (front < 0.0 || abs(mid.x) > uHalf - uPitch * 0.4) discard;
+    if (front < 0.0 || abs(mid.x) > min(uHalf, uWide) - uPitch * 0.4) discard;
 
     float drift = noise(vec3(q / 9.0 + vec2(uTime * 0.05, 0.0), uTime * 0.1));
     float fine = noise(vec3(q / 3.2, uTime * 0.3 + 9.0));

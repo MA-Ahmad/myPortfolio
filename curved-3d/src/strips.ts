@@ -139,7 +139,7 @@ export class Strips {
       uStand: { value: new Vector4(on?.top ?? 0, on?.cy ?? 0, on?.delay ?? 0, on ? on.link : -1) },
       ...placeOf(rides, half),
       uFade: { value: strip.fade },
-      uFaded: { value: strip.fade ? 1 : 0 },
+      uFaded: { value: strip.fade ? 1 : 0 }, uActOf: { value: -1 },
       uNear: { value: mover ? 0.00003 : 0.00004 }
     };
     const [across, down] = again ? [1, 1] : [Math.max(1, Math.ceil((ends.r - ends.x) / CHUNK)), Math.max(1, Math.ceil((ends.b - ends.y) / CHUNK))];
@@ -197,7 +197,7 @@ export class Strips {
         ...base,
         uBox: { value: new Vector4(box.x - half, box.y, box.w, box.h) },
         uStand: { value: new Vector4(on?.top ?? 0, on?.cy ?? 0, on?.delay ?? 0, on ? on.link : -1) },
-        ...placeOf(rides, half), uFade: { value: strip.fade }, uFaded: { value: strip.fade ? 1 : 0 }, uNear: { value: 0.00004 },
+        ...placeOf(rides, half), uFade: { value: strip.fade }, uFaded: { value: strip.fade ? 1 : 0 }, uActOf: { value: -1 }, uNear: { value: 0.00004 },
         uMap: { value: map }, uArea: { value: new Vector4(area.x - half, area.y, area.w, area.h) }, uPad: { value: 0 }
       }
     });
@@ -318,6 +318,14 @@ export class Strips {
     chunk.mesh.visible = true;
     const now = performance.now();
     strip.next = Math.max(strip.next, now + (now - began) * SHARE - 14);
+  }
+
+  /** Says of each strip which of the parts in motion it goes along with (`Stage.act`). */
+  assign(ownerOf: (element: Element | undefined) => number) {
+    for (const { mover, rides, ops, chunks } of this.all) {
+      const own = ownerOf((mover ?? rides)?.element ?? ops[0]?.element);
+      for (const { mesh } of chunks) mesh.material.uniforms.uActOf.value = own;
+    }
   }
 
   /** A picture has come in that some of them show. */

@@ -38,6 +38,15 @@ export class Overlay {
   private g: CanvasRenderingContext2D;
   private strength: number[] = [];
   /** Where the lines of each section end now, on their way to where they should. */
+  /** Until when the lines keep back while another page comes. */
+  private hush = 0;
+
+  /** Another page takes the place of this one: its lines go, and those of the new one draw themselves out once it is there. */
+  leave() {
+    this.hush = performance.now() + 700;
+    this.picked = -1;
+  }
+
   private ends = new Map<string, { at: Target[]; since: number }>();
   private last = 0;
   private areas: (Box & { note: Note })[] = [];
@@ -165,7 +174,7 @@ export class Overlay {
     }
   }
 
-  private wires({ scan, path, scroll, ahead, view, track, things }: Frame, seen: number) {
+  private wires({ scan, path, scroll, ahead, view, track, things, acting }: Frame, seen: number) {
     const { g, dots } = this;
     // Short last sections never climb to where the others light up, so near the end the mark goes down to them.
     // Likewise a short first one is where the page starts, whatever else is already in view.
@@ -183,8 +192,11 @@ export class Overlay {
     }
     things.wire = [];
     if (!dots.length) return;
+    if (acting && this.hush) this.hush = Math.max(this.hush, performance.now() + 60);
+    const still = this.hush > performance.now();
+    if (!still) this.hush = 0;
     scan.sections.forEach((_, i) => {
-      this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
+      this.strength[i] = (this.strength[i] ?? 0) + ((i === active && !still ? 1 : 0) - (this.strength[i] ?? 0)) * (still ? 0.3 : 0.12);
     });
     const edge = -(scan.width / 2 + scan.gutter);
     const now = performance.now();

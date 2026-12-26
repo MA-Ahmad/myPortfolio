@@ -1,3 +1,4 @@
+import { acting } from './acts';
 import { zoomOf } from './look';
 import { type Ride, carried, riding } from './carousels';
 import type { Box, Link, Mask, Op, Solid } from './read';
@@ -109,7 +110,8 @@ export function sliding(doc: Document) {
   const ends = new Map<Element, Record<string, string>>();
   for (const animation of doc.getAnimations?.() ?? []) {
     const effect = animation.effect as KeyframeEffect | null;
-    if (!runs(animation) || !effect?.target || effect.pseudoElement) continue;
+    // What comes in or goes is read where it will lie (`acts.ts`).
+    if (!runs(animation) || !effect?.target || effect.pseudoElement || acting.has(effect.target)) continue;
     const frames = effect.getKeyframes();
     if ('transitionProperty' in animation) {
       for (const [name, value] of Object.entries(frames[frames.length - 1] ?? {})) if (/color$|^boxShadow$/i.test(name)) ends.set(effect.target, { ...ends.get(effect.target), [name]: String(value) });
@@ -124,7 +126,7 @@ export function sliding(doc: Document) {
     if (moves && plain && (lasting || 'transitionProperty' in animation)) slides.add(effect.target);
     else if (lasting) idle.add(effect.target);
   }
-  for (const element of driven.keys()) if (element.ownerDocument === doc) slides.add(element);
+  for (const element of driven.keys()) if (element.ownerDocument === doc && !acting.has(element)) slides.add(element);
   return { slides, idle, ends };
 }
 

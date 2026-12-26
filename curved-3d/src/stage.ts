@@ -1,25 +1,28 @@
 import {
   AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, Group, type IUniform,
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
-  PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, WebGLRenderer
+  PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
 } from 'three';
 import { carried, topOf } from './carousels';
 import { framesOf, type Held } from './panes';
-import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
+import type { Act, Acts } from './acts';
+import { Lines, type Packed, Triangles, addSolid, assign, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
 import { type Mover, everyOp, linkBox, turning } from './movers';
 import { type Pictures, paint, printCuts, reaches } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
-import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts } from './read';
+import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held } from './read';
 import type { Scroller } from './scroller';
 import type { Settings } from './settings';
-import { cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
+import { actFragment, actVertex, cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 import { type Label, buildShapes } from './shapes';
 import { arrivals } from './written';
 import { Strips } from './strips';
 import { type Rect, THINGS, Things, measure } from './things';
 
+/** Frames drawn before it bends. */
+const FIRST = 4;
 const OPEN_MS = 1450;
 const CLOSE_MS = 1000;
 /** How quickly the sheet catches up with the scroll position. */
@@ -32,6 +35,8 @@ const NEAR = 7;
 const PATIENCE_MS = 1600;
 /** How quickly a piece comes up under the pointer. */
 const HOVER_PULL = 15;
+/** How long the sheet takes to unroll for a wider page. */
+const WIDEN_MS = 520;
 /** How long the old picture of a part that changed takes to give way. */
 const SWAP_MS = 260;
 
@@ -39,7 +44,7 @@ type Uniforms = Record<string, IUniform>;
 export type Hit = { link: number; solid: Solid | null };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; hit: Hit; view: View; time: number; /** Whether a good part of the page is on its way. */ acting: boolean; track: { x: number; y: number; done: number } };
 
 /** A length of the page with a picture of its own, painted when it is about to be seen. */
 type Tile = Box & {
@@ -57,11 +62,14 @@ type Tile = Box & {
   /** What it showed before the page changed, while that fades out. */
   was: Texture | null;
   stale: boolean;
+  /** What lies under the parts of the page in motion, while there are any. */
+  clean: Texture | null;
 };
 
 const NOTHING: Hit = { link: -1, solid: null };
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const easeOpen = (t: number) => 1 - Math.pow(1 - t, 2.6);
+/** Sets off softly, while the flat page still fades under it. */
+const easeOpen = (t: number) => 1 - Math.pow(1 - Math.pow(t, 1.35), 2.6);
 
 /** Draws the page as a sheet of its own and runs it: opening, following the scroll, and closing. */
 export class Stage {
@@ -104,6 +112,12 @@ export class Stage {
   private hovers: { id: number; amount: number; speed: number }[] = [];
   private density = 2;
   private signature = '';
+  /** The geometry of what stands up, and of the lines on it, and the prints of what is in motion. */
+  private standing: BufferGeometry[] = [];
+  private prints: Mesh[] = [];
+  private widened = { from: 0, at: -1e4 };
+  /** Something set off on the page, or all of it has come to rest. */
+  onAct: (what: 'new' | 'done') => void = () => {};
   private dead = false;
 
   constructor(
@@ -112,7 +126,8 @@ export class Stage {
     private scroller: Scroller,
     private pages: Pages,
     private pictures: Pictures,
-    private reduced: boolean
+    private reduced: boolean,
+    private acts: Acts
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
     // Colours are written as the page has them, so the flat sheet matches it exactly.
@@ -134,7 +149,11 @@ export class Stage {
       uDone: { value: 0 },
       uThings: { value: this.things.shown },
       uSince: { value: 0 },
-      uTouch: { value: new Vector3() }
+      uTouch: { value: new Vector3() },
+      uWide: { value: 0 },
+      uClean: { value: null },
+      uCleaned: { value: 0 },
+      ...acts.uniforms
     };
   }
 
@@ -163,10 +182,12 @@ export class Stage {
 
   /** Reads the page again after it changed under us. True when there was something new, null when `busy` said not to go on. */
   async refresh(force = false, busy = () => false) {
-    let scan = this.pages.read(this.scroller, this.pictures);
-    if (await arrivals(700)) {
+    // While something waits to come in only what is at hand is waited for; the rest is filled in.
+    const patience = this.acts.all.length ? 90 : 700;
+    let scan = this.read();
+    if (await arrivals(patience)) {
       if (busy()) return null;
-      scan = this.pages.read(this.scroller, this.pictures);
+      scan = this.read();
     }
     if (!scan || this.dead) return false;
     if (!force && sign(scan) === this.signature) {
@@ -174,14 +195,118 @@ export class Stage {
       this.scan.links = scan.links;
       this.follow(scan);
       this.frames = framesOf(scan);
+      this.scan.ops.forEach((op, i) => (op.element = scan.ops[i]?.element));
+      this.scan.solids.forEach((solid, i) => (solid.element = scan.solids[i]?.element ?? solid.element));
+      this.enter();
       return false;
     }
-    await this.pictures.load(everyOp(scan.ops), 700, this.late);
+    await this.pictures.load(everyOp(scan.ops), patience, this.late);
     if (this.dead) return false;
     // The visitor may have moved on while its pictures came.
     if (busy()) return null;
     this.build(scan);
+    this.enter();
     return true;
+  }
+
+  private read() {
+    return this.acts.rested(() => this.pages.read(this.scroller, this.pictures));
+  }
+
+  /** Whether an element of the page, or something in it, is on the sheet. */
+  shows(element: Element) {
+    return this.scan.ops.some((op) => op.alpha > 0.02 && op.element && element.contains(op.element));
+  }
+
+  /** Keeps the sheet as wide as it is, for another page of the site. */
+  hold() {
+    const { left, width } = this.scan;
+    held.at = { left, width, view: this.scroller.width };
+  }
+
+  /** The page has been read with what was waiting to come in: that sets off now. What was leaving is gone. */
+  private enter() {
+    const { acts } = this;
+    if (!acts.all.length) return;
+    acts.clear(acts.all.filter((act) => act.leaving || (act.fresh && (!act.rest || !this.shows(act.element)))));
+    acts.play(acts.all.filter((act) => act.fresh), true);
+    this.act();
+  }
+
+  /** Parts of the page that are on the sheet already set off. */
+  set(off: Act[]) {
+    this.acts.rested(() => {}, off);
+    this.acts.play(off.filter((act) => act.rest), false);
+    this.act();
+  }
+
+  /** Has everything that is in motion drawn apart from the rest: its print by itself, what stands on it along with it. */
+  act() {
+    const { acts, scan } = this;
+    for (const print of this.prints) {
+      this.root.remove(print);
+      print.geometry.dispose();
+      (print.material as RawShaderMaterial).dispose();
+    }
+    this.prints = [];
+    const half = scan.width / 2;
+    const { shift } = scan.parts[0];
+    const within = (act: Act, element: Element | undefined) => !!element && act.element.contains(element);
+    const lies = ({ rest }: Act): Box => ({ x: rest!.l - scan.left, y: rest!.top + shift, w: rest!.r - rest!.l, h: rest!.b - rest!.top });
+    // One on a card that is itself on its way comes along with that.
+    const tied = acts.playing.filter((act) => acts.playing.some((other) => {
+      if (other === act || !other.element.contains(act.element)) return false;
+      const box = lies(act);
+      return scan.ops.some((op) => (op.kind === 'fill' || op.kind === 'image') && !op.mover && within(other, op.element) && !within(act, op.element) && op.x <= box.x + 1 && op.y <= box.y + 1 && op.x + op.w >= box.x + box.w - 1 && op.y + op.h >= box.y + box.h - 1);
+    }));
+    if (tied.length) acts.clear(tied);
+    const { playing } = acts;
+    const ownerOf = (element: Element | undefined) => {
+      for (let i = playing.length - 1; i >= 0; i--) if (within(playing[i], element)) return i;
+      return -1;
+    };
+    for (const geometry of this.standing) assign(geometry, (piece) => (playing.length ? ownerOf(piece.element) : -1));
+    this.strips.assign(ownerOf);
+    // All that is painted for it, which may stand out of it a little.
+    for (const [i, act] of playing.entries()) {
+      const box = lies(act);
+      let [l, t, r, b] = [box.x, box.y, box.x + box.w, box.y + box.h];
+      for (const op of scan.ops) {
+        if (op.mover || op.kind === 'shadow' || ownerOf(op.element) !== i) continue;
+        [l, t] = [Math.min(l, Math.max(op.x - 2, box.x - OVER)), Math.min(t, Math.max(op.y - 2, box.y - OVER))];
+        [r, b] = [Math.max(r, Math.min(op.x + op.w + 2, box.x + box.w + OVER)), Math.max(b, Math.min(op.y + op.h + 2, box.y + box.h + OVER))];
+      }
+      act.room = { x: l - half, y: t, w: r - l, h: b - t };
+    }
+    for (const tile of this.tiles) {
+      const mine = playing.filter(({ room }) => room!.y < tile.to && room!.y + room!.h > tile.from);
+      tile.clean?.dispose();
+      tile.clean = null;
+      tile.uniforms.uCleaned.value = mine.length ? 1 : 0;
+      tile.uniforms.uClean.value = null;
+      if (!mine.length) continue;
+      const canvas = tile.doc.createElement('canvas');
+      const under = tile.ops.filter((op) => ownerOf(op.element) < 0);
+      // Where nothing but plain ground lies under them it needn't be fine; else it has to be just as the print is.
+      const plain = !under.some((op) => !(op.kind === 'fill' && op.w > scan.width * 0.9) && mine.some(({ room }) => reaches(op, { ...room!, x: room!.x + half })));
+      paint(canvas, tile, plain ? 0.5 : this.fine(tile), under, tile.background, this.pictures);
+      tile.uniforms.uClean.value = tile.clean = this.texture(canvas, false);
+      for (const act of mine) {
+        const { x, y, w, h } = act.room!;
+        const [from, to] = [Math.max(y, tile.from), Math.min(y + h, tile.to)];
+        const on = scan.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && !within(act, s.element) && ownerOf(s.element) < 0 && x + half >= s.x - 2 && y >= s.y - 2 && x + half + w <= s.x + s.w + 2 && y + h <= s.y + s.h + 2 ? s : best), null);
+        const material = new RawShaderMaterial({
+          glslVersion: GLSL3, vertexShader: actVertex, fragmentShader: actFragment, side: DoubleSide, transparent: true, depthWrite: false,
+          blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+          uniforms: { ...tile.uniforms, uActOf: { value: playing.indexOf(act) }, uStand: { value: new Vector4(on?.top ?? 0, on?.cy ?? 0, on?.delay ?? 0, on ? on.link : -1) } }
+        });
+        const print = new Mesh(length(x, x + w, from, to), material);
+        print.frustumCulled = false;
+        print.renderOrder = (on ? 3.2 : 0.6) + playing.indexOf(act) * 0.002;
+        this.prints.push(print);
+      }
+    }
+    if (this.prints.length) this.root.add(...this.prints);
   }
 
   /** Has the carousels go by the elements that make them up now, where the page has made new ones that look the same. */
@@ -218,7 +343,9 @@ export class Stage {
   };
 
   private build(scan: Scan) {
+    const wide = this.scan?.width;
     const before = { tiles: this.tiles, trash: this.trash, objects: [...this.root.children] };
+    this.standing = [];
     this.trash = [];
     this.tiles = [];
     this.scan = scan;
@@ -227,13 +354,14 @@ export class Stage {
     this.resize();
     const { shared, pictures } = this;
     const half = scan.width / 2;
-    const wide = scan.width + scan.gutter * 2;
+    const across = scan.width + scan.gutter * 2;
+    if (wide && wide < scan.width && this.open > 0.9 && !this.reduced) this.widened = { from: wide, at: performance.now() };
     const base: Uniforms = { ...shared, uHalf: { value: half }, uGutter: { value: scan.gutter }, uShadow: { value: 0 } };
     const objects: (Mesh | LineSegments)[] = [];
 
     const near = this.path.near;
     const limit = Math.min(this.renderer.capabilities.maxTextureSize, 3600);
-    this.density = Math.min(3, Math.max(1.5, this.renderer.getPixelRatio() * near), limit / wide);
+    this.density = Math.min(3, Math.max(1.5, this.renderer.getPixelRatio() * near), limit / across);
     this.strips.density = this.density;
 
     const cuts = cutTiles(scan);
@@ -273,19 +401,21 @@ export class Stage {
         uMapped: { value: 0 },
         uWas: { value: null },
         uMix: { value: 1 },
+        uClean: { value: null },
+        uCleaned: { value: 0 },
         uDark: { value: pale ? 0.26 : 0.5 },
         uTile: { value: new Vector3(box.w, box.y, box.h) }
       };
       const packed = own.length ? pack(own, Math.min(2000, limit / this.density)) : null;
       const key = `${from} ${to} ${box.y} ${box.h} ${scan.width} ${this.density} ${background} ${told(ops)} ${own.length}`;
-      const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, was: null, stale: false };
+      const tile: Tile = { ...box, from, to, background, doc, ops, key, packed, uniforms, meshes: [], map: null, cuts: null, was: null, stale: false, clean: null };
       const kept = old.get(key);
       if (kept && !kept.stale) {
         // Nothing on it changed, so its picture is as good as new.
         [tile.map, tile.cuts] = [kept.map, kept.cuts];
         [kept.map, kept.cuts] = [null, null];
         this.dress(tile);
-      } else if (!this.reduced && this.open > 0.9 && !ops.some((op) => op.mover)) {
+      } else if (!this.reduced && this.open > 0.9 && !this.acts.all.length && !ops.some((op) => op.mover)) {
         // Changed where it is: the old picture gives way to the new one.
         const last = before.tiles.find((t) => t.map && !t.was && t.from === from && t.to === to && t.w === box.w && t.y === box.y && t.h === box.h && !t.ops.some((op) => op.mover));
         if (last) {
@@ -304,6 +434,7 @@ export class Stage {
       for (const solid of scan.solids) if (solid.y + solid.h / 2 >= from && solid.y + solid.h / 2 < to) addSolid(solids, lines, solid, half, solid.link);
       if (solids.position.length) {
         const geometry = solids.geometry();
+        this.standing.push(geometry);
         tile.meshes.push(add(geometry, solidVertex, solidFragment, uniforms, 3));
         // Flattened onto the sheet; the stencil keeps overlapping parts from darkening twice.
         tile.meshes.push(add(geometry, solidVertex, solidFragment, { ...uniforms, uShadow: { value: 1 } }, 1, {
@@ -312,6 +443,7 @@ export class Stage {
       }
       if (packed) {
         const geometry = buildCuts(packed, half, (cut: Cut) => (cut.on && cut.on.link >= 0 ? cut.on.link : cut.link));
+        this.standing.push(geometry);
         tile.meshes.push(add(geometry, cutVertex, cutFragment, uniforms, 4, {
           transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor
         }));
@@ -354,12 +486,15 @@ export class Stage {
     objects.push(...this.strips.build(scan, base, told, moving, floats));
     this.labels = buildShapes(lines, scan, phone, this.settings.shapes);
     this.things.set(measure(lines));
-    objects.push(this.mesh(lines.geometry(), lineVertex, lineFragment, base, 5, { transparent: true, depthWrite: false }, true));
+    const drawn = lines.geometry();
+    this.standing.push(drawn);
+    objects.push(this.mesh(drawn, lineVertex, lineFragment, base, 5, { transparent: true, depthWrite: false }, true));
 
     // The new sheet is in place before the old one goes, so nothing has to be compiled again.
     this.root.add(...objects);
     this.renderer.compile(this.scene, this.camera);
     this.root.remove(...before.objects);
+    this.prints = this.prints.filter((print) => (print.geometry.dispose(), (print.material as RawShaderMaterial).dispose(), false));
     for (const item of before.trash) item.dispose();
     for (const tile of before.tiles) {
       this.strip(tile);
@@ -412,6 +547,8 @@ export class Stage {
   }
 
   private strip(tile: Tile) {
+    tile.clean?.dispose();
+    tile.clean = tile.uniforms.uClean.value = null;
     tile.map?.dispose();
     tile.cuts?.dispose();
     tile.map = tile.cuts = null;
@@ -449,12 +586,14 @@ export class Stage {
     }
   }
 
+  private fine = (tile: Tile) => Math.min(this.density, Math.min(this.renderer.capabilities.maxTextureSize, 4096) / tile.h);
+
   private paint(tile: Tile) {
     this.strip(tile);
     tile.stale = false;
     this.cost.tiles++;
     const { pictures } = this;
-    const density = Math.min(this.density, Math.min(this.renderer.capabilities.maxTextureSize, 4096) / tile.h);
+    const density = this.fine(tile);
     // Letters are drawn with the fonts of the document they come from.
     const sheet = tile.doc.createElement('canvas');
     paint(sheet, tile, density, tile.ops, tile.background, pictures);
@@ -491,6 +630,7 @@ export class Stage {
     if (this.path) this.path.fit(view, shape);
     else this.path = new Path(view, shape);
     const { path, camera, shared } = this;
+    this.widen(performance.now());
     camera.fov = (Math.atan(view.height / 2 / path.distance) * 360) / Math.PI;
     camera.aspect = view.width / view.height;
     camera.near = path.distance * 0.08;
@@ -505,6 +645,22 @@ export class Stage {
     (shared.uRange.value as Vector2).set(path.top, path.bottom);
   }
 
+  /** Lets the sheet out to the sides, and the camera back, when a wider page has come. */
+  private widen(now: number) {
+    const { path, view, scan, shared, widened } = this;
+    const k = Math.min(1, (now - widened.at) / WIDEN_MS);
+    const by = 1 - (1 - k) ** 3;
+    const width = widened.from + (scan.width - widened.from) * by;
+    const to = k < 1 ? width : scan.width;
+    if (shared.uWide.value === to / 2) return;
+    shared.uWide.value = to / 2;
+    path.fit(view, shapeFor(view, to + scan.gutter * 2));
+    shared.uPath.value = path.table;
+    shared.uStart.value = path.start;
+    shared.uStep.value = path.step;
+    (shared.uRange.value as Vector2).set(path.top, path.bottom);
+  }
+
   /** The frames of other sites on it. */
   frames: Held[] = [];
   /** When a tile was last painted. */
@@ -512,7 +668,12 @@ export class Stage {
   /** When the visitor last scrolled. */
   moved = -1e4;
 
+  private drawn = 0;
+  private out = () => {};
+
+  /** Begins to draw; done when the sheet is ready to bend. */
   start() {
+    const ready = new Promise<void>((done) => (this.out = done));
     this.wanted = 1;
     this.scroll = this.position();
     this.done = 0;
@@ -522,6 +683,7 @@ export class Stage {
       this.last = this.started = performance.now();
       this.frame = requestAnimationFrame(this.tick);
     }
+    return ready;
   }
 
   /** Parts of the screen that the things beside the sheet keep clear of. */
@@ -530,6 +692,7 @@ export class Stage {
   }
 
   close() {
+    this.out();
     this.wanted = 0;
   }
 
@@ -627,11 +790,16 @@ export class Stage {
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     const began = performance.now();
+    this.acts.follow(began);
+    if (this.acts.found.length) this.onAct('new');
+    this.widen(began);
     const dt = Math.min(50, now - this.last);
     this.last = now;
 
     const pace = this.reduced ? 1 : this.wanted ? dt / OPEN_MS : -dt / CLOSE_MS;
-    this.progress = this.reduced ? this.wanted : Math.min(1, Math.max(0, this.progress + pace));
+    // The first pictures take a graphics card longest, so it lies flat on the page until they are out.
+    if (this.drawn < FIRST && ++this.drawn === FIRST) this.out();
+    else this.progress = this.reduced ? this.wanted : Math.min(1, Math.max(0, this.progress + (this.drawn < FIRST ? 0 : pace)));
     this.open = this.wanted ? easeOpen(this.progress) : easeInOut(this.progress);
     const target = this.position();
     const follow = this.reduced ? 1 : 1 - Math.exp(-dt / FOLLOW_MS);
@@ -680,6 +848,7 @@ export class Stage {
     touch.z += ((under ? 1 : 0) - touch.z) * settling;
     shared.uDone.value = this.done * this.scan.height;
     shared.uScroll.value = this.middle;
+    if (this.acts.playing.length && this.acts.show(now, this.scan.left + this.scan.width / 2, this.scan.parts[0].shift)) this.onAct('done');
     this.renderer.render(this.scene, this.camera);
     this.onFrame({
       scan: this.scan,
@@ -693,6 +862,7 @@ export class Stage {
       hit: this.hit,
       view: this.view,
       time: now - this.started,
+      acting: this.acts.playing.length > 0 && this.acts.large,
       track: { x: this.track, y: this.done * this.scan.height, done: this.done }
     });
     const took = performance.now() - began;
@@ -765,6 +935,8 @@ function rgb(color: string, scan: Scan): Rgb {
   return [data[0] / 255, data[1] / 255, data[2] / 255];
 }
 
+/** How far what is painted for a part may stand out of it. */
+const OVER = 40;
 const EDGE = 24;
 const LIMIT = 1100;
 
@@ -802,13 +974,14 @@ function cutTiles(scan: Scan) {
 }
 
 /** A length of the sheet, cut fine enough down the page to bend smoothly. */
-function strip(half: number, from: number, to: number) {
+const strip = (half: number, from: number, to: number) => length(-half, half, from, to);
+function length(left: number, right: number, from: number, to: number) {
   const cuts = Math.max(1, Math.ceil((to - from) / 16));
   const position = new Float32Array(cuts * 18);
   for (let i = 0; i < cuts; i++) {
     const a = from + ((to - from) * i) / cuts;
     const b = from + ((to - from) * (i + 1)) / cuts;
-    position.set([-half, a, 0, -half, b, 0, half, b, 0, -half, a, 0, half, b, 0, half, a, 0], i * 18);
+    position.set([left, a, 0, left, b, 0, right, b, 0, left, a, 0, right, b, 0, right, a, 0], i * 18);
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(position, 3));

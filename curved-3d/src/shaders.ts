@@ -18,6 +18,27 @@ export const COMMON = /* glsl */ `
   uniform float uOpen;
   uniform vec2 uRange;
   uniform vec2 uHover[HOVERS];
+  /** What the page has in motion (acts.ts): where each lies at rest, where it is now, what cuts it off, how solid it is. */
+  uniform highp sampler2D uActs;
+  uniform float uActing;
+
+  vec4 actOf(float id, int row) {
+    return texelFetch(uActs, ivec2(int(id + 0.5), row), 0);
+  }
+  bool acts(float id) {
+    return id > -0.5 && id < uActing - 0.5;
+  }
+  /** Where a point is while its part of the page is on its way, and how much of it is there. */
+  vec3 acted(vec2 p, float id) {
+    if (!acts(id)) return vec3(p, 1.0);
+    vec4 at = actOf(id, 1);
+    vec4 more = actOf(id, 3);
+    return vec3(more.yz + (p - more.yz) * at.zw + at.xy, more.x);
+  }
+  // A piece comes up as it becomes solid.
+  float actUp(float there) {
+    return smoothstep(0.0, 0.9, there);
+  }
 
   float leanAt(float s) {
     float at = clamp((s - uStart) / uStep, 0.0, ${(SAMPLES - 1).toFixed(1)});
@@ -53,6 +74,48 @@ export const COMMON = /* glsl */ `
     for (int i = 0; i < HOVERS; i++) if (id == uHover[i].x) by += uHover[i].y;
     return by;
   }
+`;
+
+/** For what is printed where parts of the page come and go. */
+const ACTS_OVER = /* glsl */ `
+  uniform highp sampler2D uActs;
+  uniform float uActing;
+  uniform float uHalf;
+  uniform sampler2D uClean;
+  uniform float uCleaned;
+  // Whether something that lies here at rest is drawn apart, as one of those after \`own\`.
+  bool hole(vec2 p, float own) {
+    for (int i = int(own + 1.5); i < int(uActing + 0.5); i++) {
+      vec4 rest = texelFetch(uActs, ivec2(i, 0), 0);
+      if (p.x > rest.x && p.y > rest.y && p.x < rest.z && p.y < rest.w) return true;
+    }
+    return false;
+  }
+  // Seen through the same window as on the page, and never beyond the sheet.
+  void cutOff(vec2 at, float id) {
+    if (id < -0.5 || id > uActing - 0.5) return;
+    vec4 room = texelFetch(uActs, ivec2(int(id + 0.5), 2), 0);
+    if (at.x < room.x || at.y < room.y || at.x > room.z || at.y > room.w || abs(at.x) > uHalf) discard;
+  }
+`;
+
+/** Which of them something belongs to: all of a carousel to one, on the sheet each piece by itself. */
+const OWN = /* glsl */ `
+#ifdef RIDE
+  uniform float uActOf;
+  #define ACT uActOf
+#else
+  in float act;
+  #define ACT act
+#endif
+  flat out float vAct;
+  out vec2 vNow;
+  out float vThere;
+`;
+const OWN_OVER = /* glsl */ `
+  flat in float vAct;
+  in vec2 vNow;
+  in float vThere;
 `;
 
 /** For what stands on the slides of a carousel. */
@@ -126,7 +189,7 @@ const BESIDE = /* glsl */ `
   }
 `;
 
-export const solidVertex = /* glsl */ `${COMMON}${RIDES}
+export const solidVertex = /* glsl */ `${COMMON}${RIDES}${OWN}
   in vec3 position;
   in vec2 uv;
   in vec2 shade;
@@ -135,6 +198,9 @@ export const solidVertex = /* glsl */ `${COMMON}${RIDES}
   uniform float uShadow;
   out vec2 vUv;
   out vec2 vShade;
+#ifndef RIDE
+  out float vLean;
+#endif
   out float vGlow;
   out float vUp;
   void main() {
@@ -156,12 +222,18 @@ export const solidVertex = /* glsl */ `${COMMON}${RIDES}
 #else
     h = mix(h, 0.25, uShadow);
 #endif
-    vec3 at = bend(p.x, p.y - uScroll, h);
+    vec3 now = acted(p, ACT);
+    vAct = ACT;
+    vNow = now.xy;
+    vThere = now.z;
+    if (acts(ACT)) h *= mix(actUp(now.z), 1.0, uShadow);
+    vec3 at = bend(now.x, now.y - uScroll, h);
 #ifdef RIDE
     vSeen = p;
     vUv = uv;
 #else
     vUv = vec2(uv.x / uTile.x + 0.5, (uv.y - uTile.y) / uTile.z);
+    vLean = leanAt(now.y - uScroll);
 #endif
     vShade = shade;
     vGlow = over;
@@ -185,6 +257,15 @@ export const FALLOFF = /* glsl */ `
   }
 `;
 
+const LIT = /* glsl */ `
+  // Light from above and behind: it pools where the sheet turns up towards it.
+  vec3 lit(vec3 page, float lean, float pale) {
+    float light = exp(-pow((lean - 0.52) / 0.36, 2.0));
+    vec3 there = page + vec3(0.026, 0.026, 0.031) + vec3(0.048, 0.049, 0.056) * light;
+    return mix(page, mix(there, page * (0.9 + 0.09 * light), pale), uOpen);
+  }
+`;
+
 export const solidFragment = /* glsl */ `
   precision highp float;
   uniform sampler2D uMap;
@@ -197,8 +278,13 @@ export const solidFragment = /* glsl */ `
   in float vGlow;
   in float vUp;
   out vec4 color;
-  ${FALLOFF}${RIDES_OVER}
+  ${FALLOFF}${LIT}${RIDES_OVER}${ACTS_OVER}${OWN_OVER}
+#ifndef RIDE
+  uniform vec3 uTile;
+  in float vLean;
+#endif
   void main() {
+    cutOff(vNow, vAct);
 #ifdef RIDE
     seen();
     vec2 at = (vUv - uArea.xy + uPad) / (uArea.zw + uPad * 2.0);
@@ -206,17 +292,28 @@ export const solidFragment = /* glsl */ `
     vec2 at = vUv;
 #endif
     if (uShadow > 0.5) {
-      color = vec4(0.0, 0.0, 0.0, uDark * vUp * uOpen);
+      color = vec4(0.0, 0.0, 0.0, uDark * vUp * uOpen * vThere);
       return;
     }
     // A wall takes the colour of the piece's own edge, never quite black, so its form still reads.
     float wall = 1.0 - step(0.999, vShade.x);
     vec3 page = mix(pageAt(uMap, at, -1.0), pageAt(uMap, at, 4.0), wall);
     if (uMix < 1.0) page = mix(pageAt(uWas, at, -1.0), page, uMix);
+#ifndef RIDE
+    if (uCleaned > 0.5 && hole(vec2((at.x - 0.5) * uTile.x, at.y * uTile.z + uTile.y), vAct)) page = texture(uClean, at).rgb;
+#endif
     float pale = smoothstep(0.35, 0.75, dot(page, vec3(0.3, 0.59, 0.11)));
     vec3 top = page + mix(0.045, 0.0, pale) * vUp * uOpen;
     vec3 side = max(page, vec3(0.13)) * mix(vShade.x, 0.42 + 0.62 * vShade.x, pale) + 0.02;
     vec3 c = mix(top, side, wall) * (1.0 + mix(0.16, 0.05, pale) * vGlow);
+#ifndef RIDE
+    if (vThere < 1.0) {
+      if (vThere < 0.004) discard;
+      // What it comes up from is the sheet as it is under it now.
+      vec3 bare = texture(uClean, clamp(vec2(vNow.x / uTile.x + 0.5, (vNow.y - uTile.y) / uTile.z), 0.0, 1.0)).rgb;
+      c = mix(lit(bare, vLean, smoothstep(0.35, 0.65, dot(bare, vec3(0.3, 0.59, 0.11)))), c, vThere);
+    }
+#endif
     color = vec4(c * falloff(), 1.0);
   }
 `;
@@ -242,24 +339,27 @@ export const groundFragment = /* glsl */ `
   uniform sampler2D uWas;
   uniform float uMix;
   uniform float uMapped;
-  uniform float uHalf;
   uniform float uGutter;
+  uniform float uWide;
   uniform vec3 uGround;
   in vec2 vPage;
   in vec2 vUv;
   in float vLean;
   out vec4 color;
-  ${FALLOFF}
+  ${FALLOFF}${LIT}${ACTS_OVER}
   float hair(float at, float width) {
     float w = max(fwidth(at), 0.0001);
     return clamp((width * 0.5 - abs(at)) / w + 0.5, 0.0, 1.0) * min(1.0, 1.0 / w);
   }
   void main() {
     float side = abs(vPage.x);
+    // Growing wider for another page, it unrolls to either side.
+    if (side > uWide + uGutter + 0.5) discard;
     float inside = step(side, uHalf);
     // Beyond the column the page's own edge runs on, whatever colour it is there.
     vec3 page = mix(uGround, texture(uMap, vUv).rgb, uMapped);
     if (uMix < 1.0) page = mix(texture(uWas, vUv).rgb, page, uMix);
+    if (uCleaned > 0.5 && hole(vPage, -1.0)) page = texture(uClean, vUv).rgb;
     if (inside < 0.5 && uMapped > 0.5) page = textureLod(uMap, vec2(vUv.x < 0.5 ? 0.002 : 0.998, vUv.y), 3.0).rgb;
     float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));
     vec3 line = page + mix(vec3(0.085, 0.085, 0.095), vec3(-0.13), pale);
@@ -270,16 +370,12 @@ export const groundFragment = /* glsl */ `
     page = mix(page, line, hair(side - uHalf + 0.5, 1.0) * uOpen);
     float edge = hair(side - (uHalf + uGutter) + 0.75, 1.5);
     page = mix(page, mix(line, vec3(0.62), 1.0 - pale), edge * uOpen);
-    // Light from above and behind: it pools where the sheet turns up towards it.
-    float light = exp(-pow((vLean - 0.52) / 0.36, 2.0));
-    vec3 lit = page + vec3(0.026, 0.026, 0.031) + vec3(0.048, 0.049, 0.056) * light;
-    page = mix(page, mix(lit, page * (0.9 + 0.09 * light), pale), uOpen);
-    color = vec4(page * falloff(), 1.0);
+    color = vec4(lit(page, vLean, pale) * falloff(), 1.0);
   }
 `;
 
 /** Words and drawings that stand up as their own outline: copies of the print, one above the other. */
-export const cutVertex = /* glsl */ `${COMMON}${RIDES}
+export const cutVertex = /* glsl */ `${COMMON}${RIDES}${OWN}
   in vec3 position;
   in vec2 uv;
   in vec3 seed;
@@ -324,7 +420,12 @@ export const cutVertex = /* glsl */ `${COMMON}${RIDES}
     if (slab.y < 1.0) vUp *= k;
 #endif
     vGlow = over;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uScroll, h), 1.0);
+    vec3 now = acted(p, ACT);
+    vAct = ACT;
+    vNow = now.xy;
+    vThere = now.z;
+    if (acts(ACT)) h *= actUp(now.z);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(now.x, now.y - uScroll, h), 1.0);
     gl_Position.z -= 0.00006 * gl_Position.w;
   }
 `;
@@ -340,8 +441,9 @@ export const cutFragment = /* glsl */ `
   in float vUp;
   in float vGlow;
   out vec4 color;
-  ${FALLOFF}${RIDES_OVER}
+  ${FALLOFF}${RIDES_OVER}${ACTS_OVER}${OWN_OVER}
   void main() {
+    cutOff(vNow, vAct);
 #ifdef RIDE
     seen();
     vec2 print = (vPrint - uArea.xy + uPad) / (uArea.zw + uPad * 2.0);
@@ -358,7 +460,7 @@ export const cutFragment = /* glsl */ `
       vec2 off = vec2(5.0, 7.0) / vec2(textureSize(uCuts, 0));
       float soft = 0.0;
       for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) soft += textureLod(uCuts, vUv + off * vec2(i, j), 3.0).a / 9.0;
-      color = vec4(0.0, 0.0, 0.0, soft * uDark * (vLayer < -1.5 ? 0.8 : 1.1) * there * uOpen);
+      color = vec4(0.0, 0.0, 0.0, soft * uDark * (vLayer < -1.5 ? 0.8 : 1.1) * there * uOpen * vThere);
       return;
     }
     vec3 ground = pageAt(uMap, print, 6.0) * ink.a;
@@ -367,14 +469,14 @@ export const cutFragment = /* glsl */ `
     float light = dot(ground, vec3(0.333)) - dot(ink.rgb, vec3(0.333));
     wall = mix(wall, mix(ink.rgb, ground, 0.6 - 0.12 * vLayer), smoothstep(0.2, 0.45, light / max(ink.a, 0.01)));
     vec3 c = mix(wall, ink.rgb, step(0.99, vLayer)) * (1.0 + 0.12 * vGlow);
-    color = vec4(c * falloff(), ink.a) * there;
+    color = vec4(c * falloff(), ink.a) * there * vThere;
 #ifdef RIDE
     color *= uSolid;
 #endif
   }
 `;
 
-export const lineVertex = /* glsl */ `${COMMON}${BESIDE}${RIDES}
+export const lineVertex = /* glsl */ `${COMMON}${BESIDE}${RIDES}${OWN}
   in vec3 position;
   in float alpha;
   in vec3 seed;
@@ -403,7 +505,13 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}${RIDES}
       vAlpha *= mix(0.22, 1.15, smoothstep(-1.0, 0.9, p.y / abs(spin.w)));
       p += spin.xy;
     }
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uScroll, h), 1.0);
+    vec3 now = acted(p, ACT);
+    vAct = ACT;
+    vNow = now.xy;
+    vThere = now.z;
+    if (acts(ACT)) h *= actUp(now.z);
+    vAlpha *= now.z;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(now.x, now.y - uScroll, h), 1.0);
     vFloor = step(seed.x, -9000.0);
     vAlpha *= there;
     gl_Position.z -= 0.00004 * gl_Position.w;
@@ -416,8 +524,9 @@ export const lineFragment = /* glsl */ `
   in float vAlpha;
   in float vFloor;
   out vec4 color;
-  ${FALLOFF}${RIDES_OVER}
+  ${FALLOFF}${RIDES_OVER}${ACTS_OVER}${OWN_OVER}
   void main() {
+    cutOff(vNow, vAct);
 #ifdef RIDE
     seen();
 #endif
@@ -493,16 +602,22 @@ export const stripVertex = /* glsl */ `${COMMON}
   /** Height of what it lies on, that piece's middle and delay, and the link it answers to. */
   uniform vec4 uStand;
   uniform float uNear;
+  uniform float uActOf;
+  out vec2 vNow;
+  out float vThere;
   out vec2 vPage;
   out vec2 vIn;
   out float vLean;
   void main() {
-    float s = position.y - uScroll;
+    vec3 now = acted(position.xy, uActOf);
+    vNow = now.xy;
+    vThere = now.z;
+    float s = now.y - uScroll;
     float h = uStand.x > 0.0 ? uStand.x * rise(uStand.y, uStand.z) + hovered(uStand.w) * HOVER : 0.0;
     vPage = position.xy;
     vIn = (position.xy - uBox.xy) / uBox.zw;
     vLean = leanAt(s);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(position.x, s, h), 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(now.x, s, h * (acts(uActOf) ? actUp(now.z) : 1.0)), 1.0);
     gl_Position.z -= uNear * gl_Position.w;
   }
 `;
@@ -521,14 +636,18 @@ export const stripFragment = /* glsl */ `
   in vec2 vPage;
   in vec2 vIn;
   in float vLean;
+  in vec2 vNow;
+  in float vThere;
+  uniform float uActOf;
   out vec4 color;
-  ${FALLOFF}
+  ${FALLOFF}${ACTS_OVER}
   void main() {
+    cutOff(vNow, uActOf);
     vec2 at = (vPage - uPlace.xy - uOrigin) / uPlace.zw + uOrigin - uArea.xy;
     vec4 ink = texture(uMap, (at + uPad) / (uArea.zw + uPad * 2.0));
     if (at.x < 0.0 || at.y < 0.0 || at.x >= uArea.z || at.y >= uArea.w || ink.a < 0.003) discard;
     if (uFaded > 0.5) ink *= texture(uFade, vIn).a;
-    ink *= uAlpha;
+    ink *= uAlpha * vThere;
     // Lit as what it lies on is.
     vec3 page = ink.rgb / max(ink.a, 0.004);
     float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));
@@ -537,5 +656,59 @@ export const stripFragment = /* glsl */ `
     vec3 flat_ = mix(lit, page * (0.9 + 0.09 * light), pale);
     page = mix(page, uStand.x > 0.0 ? page + 0.045 * (1.0 - pale) : flat_, uOpen);
     color = vec4(page * falloff() * ink.a, ink.a);
+  }
+`;
+
+/** A part of the page on its way: its print, lifted off the sheet and laid down where the page has it now. */
+export const actVertex = /* glsl */ `${COMMON}
+  in vec3 position;
+  uniform vec3 uTile;
+  uniform float uActOf;
+  uniform vec4 uStand;
+  out vec2 vPage;
+  out vec2 vUv;
+  out vec2 vNow;
+  out float vThere;
+  out float vLean;
+  void main() {
+    vec3 now = acted(position.xy, uActOf);
+    vPage = position.xy;
+    vNow = now.xy;
+    vThere = now.z;
+    vUv = vec2(position.x / uTile.x + 0.5, (position.y - uTile.y) / uTile.z);
+    float s = now.y - uScroll;
+    float h = uStand.x > 0.0 ? uStand.x * rise(uStand.y, uStand.z) + hovered(uStand.w) * HOVER : 0.0;
+    vLean = leanAt(s);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(now.x, s, h), 1.0);
+    gl_Position.z -= 0.00002 * gl_Position.w;
+  }
+`;
+
+export const actFragment = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uMap;
+  uniform vec4 uStand;
+  uniform float uActOf;
+  in vec2 vPage;
+  in vec2 vUv;
+  in vec2 vNow;
+  in float vThere;
+  in float vLean;
+  out vec4 color;
+  ${FALLOFF}${ACTS_OVER}
+  void main() {
+    if (vThere < 0.004) discard;
+    cutOff(vNow, uActOf);
+    if (hole(vPage, uActOf)) discard;
+    vec3 page = texture(uMap, vUv).rgb;
+    // Only what it adds to the ground it lies on goes along.
+    vec3 off = abs(page - texture(uClean, vUv).rgb);
+    float a = smoothstep(0.0, 0.012, max(off.r, max(off.g, off.b))) * vThere;
+    if (a < 0.003) discard;
+    float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));
+    float light = exp(-pow((vLean - 0.52) / 0.36, 2.0));
+    vec3 lit = page + vec3(0.026, 0.026, 0.031) + vec3(0.048, 0.049, 0.056) * light;
+    page = mix(page, uStand.x > 0.0 ? page + 0.045 * (1.0 - pale) : mix(lit, page * (0.9 + 0.09 * light), pale), uOpen);
+    color = vec4(page * falloff() * a, a);
   }
 `;
