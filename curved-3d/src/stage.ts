@@ -26,6 +26,8 @@ const CLOSE_MS = 1000;
 const FOLLOW_MS = 85;
 /** The head of the progress line glides after that. */
 const GLIDE_MS = 170;
+/** How far beside a small link a press still counts for it, in pixels of the page. */
+const NEAR = 7;
 /** How long to wait for pictures before the page bends without them. */
 const PATIENCE_MS = 1600;
 /** How quickly a piece comes up under the pointer. */
@@ -597,6 +599,15 @@ export class Stage {
     this.scan.links.forEach((link, i) => {
       const l = linkBox(link);
       if (l.w * l.h < least && l.w > 0 && p.x >= l.x && p.x <= l.x + l.w && p.y >= l.y && p.y <= l.y + l.h) [best, least] = [i, l.w * l.h];
+    });
+    if (best >= 0) return best;
+    // Small words lie flat and far on the sheet: just beside them is near enough.
+    let near = NEAR;
+    this.scan.links.forEach((link, i) => {
+      const l = linkBox(link);
+      if (l.w <= 0 || l.h > 32 || l.w > 200) return;
+      const off = Math.hypot(Math.max(l.x - p.x, 0, p.x - l.x - l.w), Math.max(l.y - p.y, 0, p.y - l.y - l.h));
+      if (off < near) [best, near] = [i, off];
     });
     return best;
   }

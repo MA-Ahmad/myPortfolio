@@ -113,6 +113,9 @@ export function sliding(doc: Document) {
     const frames = effect.getKeyframes();
     if ('transitionProperty' in animation) {
       for (const [name, value] of Object.entries(frames[frames.length - 1] ?? {})) if (/color$|^boxShadow$/i.test(name)) ends.set(effect.target, { ...ends.get(effect.target), [name]: String(value) });
+      // What fades to nothing or to its full strength counts as there already, so that two panels taking turns are never read on top of one another.
+      const fade = parseFloat(String(frames[frames.length - 1]?.opacity ?? ''));
+      if (fade < 0.02 || fade > 0.98) ends.set(effect.target, { ...ends.get(effect.target), opacity: String(fade) });
     }
     const moves = frames.some((frame) => 'transform' in frame || 'translate' in frame);
     const plain = !frames.some((frame) => 'scale' in frame || 'rotate' in frame || /scale|rotate|skew/.test(String(frame.transform ?? '')));

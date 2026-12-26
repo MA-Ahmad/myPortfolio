@@ -293,27 +293,33 @@ const APART = 72;
  */
 function sideways(scroller: Scroller): Lane | null {
   const { width, view } = scroller;
-  if (scroller.inner || scroller.most < view * 1.2) return null;
+  if (scroller.inner) return null;
+  // Or the window itself scrolls across, and hardly down.
+  const { documentElement: html, body } = scroller.root.ownerDocument;
+  const wide = scroller.most < view * 0.3 && html.scrollWidth > width * 1.8 && ![html, body].some((one) => /hidden|clip/.test(look(one).overflowX));
+  if (!wide && scroller.most < view * 1.2) return null;
   // Once known it stays one, wherever its row has been moved to.
   const had = lanes.get(scroller.root);
   if (had && had.hung.isConnected && had.panels.every((one) => one.isConnected)) return had;
-  for (const hung of scroller.root.querySelectorAll<HTMLElement>('*')) {
+  for (const hung of wide ? [body] : scroller.root.querySelectorAll<HTMLElement>('*')) {
     const { position } = look(hung);
-    if (position !== 'fixed' && position !== 'sticky') continue;
-    const all: { one: HTMLElement; left: number }[] = [];
-    let size: DOMRect | null = null;
-    for (const one of hung.querySelectorAll<HTMLElement>('div,section,article,li,a,main,figure')) {
+    if (!wide && position !== 'fixed' && position !== 'sticky') continue;
+    const boxes = [...hung.querySelectorAll<HTMLElement>('div,section,article,li,a,main,figure')].flatMap((one) => {
       const box = one.getBoundingClientRect();
-      if (box.width < width * 0.3 || box.height < view * 0.4 || box.width > width * 1.02 || box.height > view * 1.02 || isSvg(one)) continue;
-      size ??= box;
-      if (Math.abs(box.width - size.width) > size.width * 0.1 || Math.abs(box.height - size.height) > size.height * 0.1 || Math.abs(box.top - size.top) > 4) continue;
-      all.push({ one, left: Math.round(box.left) });
-    }
+      return box.width < width * 0.3 || box.height < view * (wide ? 0.15 : 0.4) || box.width > width * 1.02 || box.height > view * 1.02 || isSvg(one) ? [] : [{ one, box, left: Math.round(box.left) }];
+    });
+    // The size most of them have: what holds them may be of another.
+    const like = (a: DOMRect, b: DOMRect) => Math.abs(a.width - b.width) <= b.width * 0.1 && Math.abs(a.height - b.height) <= b.height * 0.1 && Math.abs(a.top - b.top) <= 4;
+    const places = (size: DOMRect) => new Set(boxes.filter(({ box }) => like(box, size)).map(({ left }) => left)).size;
+    let [size, most] = [null as DOMRect | null, 0];
+    for (const { box } of boxes.slice(0, 40)) if (places(box) > most) [size, most] = [box, places(box)];
+    if (!size || most < 3) continue;
+    const all = boxes.filter(({ box }) => like(box, size!));
     // The outermost at each place that holds none of its neighbours.
     const row = new Map<number, HTMLElement>();
     for (const { one, left } of all) if (!row.has(left) && !all.some((other) => other.left !== left && one.contains(other.one))) row.set(left, one);
     const panels = [...row].sort(([a], [b]) => a - b).map(([, one]) => one);
-    if (panels.length < 3 || !size) continue;
+    if (panels.length < 3) continue;
     const steps = panels.slice(1).map((one, i) => one.getBoundingClientRect().left - panels[i].getBoundingClientRect().left);
     if (steps.some((step) => step < size!.width * 0.9 || step > size!.width * 1.6) || Math.max(...steps) * panels.length < width * 1.8) continue;
     // Told by what is outside it too: a page with much else is an ordinary one with such a part in it.
@@ -332,7 +338,10 @@ function stack(row: Lane, scroller: Scroller) {
   const back: (() => void)[] = [];
   // Many draw the whole row smaller while it moves.
   const small = row.panels[0].getBoundingClientRect().width / (row.panels[0].offsetWidth * zoomOf(row.panels[0]) || 1);
-  if (Math.abs(small - 1) > 0.002 && small > 0.05) {
+  // Unless that is how they fit the window at all, as on a phone.
+  const fits = row.panels[0].offsetWidth * zoomOf(row.panels[0]) <= scroller.width * 1.02;
+  const by = fits ? 1 : small || 1;
+  if (fits && Math.abs(small - 1) > 0.002 && small > 0.05) {
     const was = row.hung.getAttribute('style');
     row.hung.style.setProperty('scale', String(1 / small), 'important');
     back.push(() => (was === null ? row.hung.removeAttribute('style') : row.hung.setAttribute('style', was)));
@@ -347,7 +356,7 @@ function stack(row: Lane, scroller: Scroller) {
     // A name hung above a panel needs its own room.
     const above = Math.max(0, ...[...panel.children].map((one) => one.getBoundingClientRect()).filter((one) => one.width).map((one) => box.top - one.top));
     y += above;
-    panel.style.setProperty('translate', `${(scroller.width - box.width) / 2 - box.left}px ${y - scroller.top - box.top}px`, 'important');
+    panel.style.setProperty('translate', `${((scroller.width - box.width) / 2 - box.left) / by}px ${(y - scroller.top - box.top) / by}px`, 'important');
     y += box.height + APART;
     back.push(() => (was === null ? panel.removeAttribute('style') : panel.setAttribute('style', was)));
   });
@@ -382,6 +391,9 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
     letGo();
   };
 }
+
+/** The bars held to the top of the window that have been read. */
+const bars = new WeakSet<Element>();
 
 /** Where the bars at the top of the window are while the page is at its top. */
 const tops = new WeakMap<Element, number>();
@@ -835,6 +847,7 @@ class Reader {
       const only: Clip = { x: -10, y: from, w: width + 20, h: to - from, r: FLAT, turn: null };
       for (const op of ops) if (op.y < from || op.y + op.h > to) op.clips = [...op.clips, only];
     }
+    this.under();
     this.level(width, from, to);
     return {
       from,
@@ -1034,6 +1047,35 @@ class Reader {
   }
   private folded = (y: number) => y;
 
+  /** What lies under something the page has laid over it, such as a menu that is open, doesn't stand up through that. */
+  private under() {
+    const order = new Map(this.raw.map((op, i) => [op, i]));
+    const veils = this.raw.filter((op) => op.kind === 'fill' && !op.mover && op.w * op.h > 4000 && op.alpha > 0.9 && !op.turn && opaque(op.paint));
+    if (!veils.length) return;
+    const covered = (box: Box, at: number, part: number, not?: Element) =>
+      veils.some((veil) => {
+        if (order.get(veil)! <= at || (not && (!veil.element || not.contains(veil.element)))) return false;
+        let [x, y, right, bottom] = [veil.x, veil.y, veil.x + veil.w, veil.y + veil.h];
+        for (const c of veil.clips) [x, y, right, bottom] = [Math.max(x, c.x), Math.max(y, c.y), Math.min(right, c.x + c.w), Math.min(bottom, c.y + c.h)];
+        const w = Math.min(right, box.x + box.w) - Math.max(x, box.x);
+        const h = Math.min(bottom, box.y + box.h) - Math.max(y, box.y);
+        return w > 0 && h > 0 && w * h > box.w * box.h * part;
+      });
+    this.cuts = this.cuts.filter((cut) => cut.ride || !covered(cut.op, order.get(cut.op) ?? Infinity, 0.4));
+    // A piece may hold such a surface itself, so that has to be of another part of the page.
+    const first = new Map<Element, number>();
+    this.raw.forEach((op, i) => op.element && !first.has(op.element) && first.set(op.element, i));
+    const own = new Map(this.solids.map((solid) => [solid, null as Element | null]));
+    for (const element of first.keys()) {
+      const solid = this.solidOf.get(element);
+      if (solid && own.get(solid) === null) own.set(solid, element);
+    }
+    this.solids = this.solids.filter((solid) => {
+      const element = own.get(solid);
+      return solid.ride || !element || !covered(solid, first.get(element)!, 0.85, element);
+    });
+  }
+
   /** Settles the heights once it is known what stands on what. */
   private level(width: number, from: number, to: number) {
     const whole = (s: Box & { ride?: Mover }) => !!s.ride || s.x >= -1 && s.x + s.w <= width + 1 && s.y >= from - 1 && s.y + s.h <= to + 1;
@@ -1132,8 +1174,23 @@ class Reader {
       const top = rect.top + this.tucked(element, rect);
       // A logo or a button that stays by itself in a corner at the top is part of the bar there.
       const mark = rect.width >= 16 && rect.height >= 16 && rect.height <= 120 && style.pointerEvents !== 'none' && (element.matches('a,button,img,svg') || !!element.querySelector('a,button')) && rect.left >= 0 && rect.right <= this.scroller.width;
-      if (top > 60 || rect.height > 180 || (rect.width < 200 && !mark) || style.visibility === 'hidden') return;
+      // A list that drops down from a button hangs from that on the page, though it is held to the window: under one of the bar at the top it goes along with the bar.
+      if (element.matches(DROPS) || (element.childElementCount < 3 && element.querySelector(`:scope>:is(${DROPS})`))) {
+        if (rect.width < 8 || rect.height > this.scroller.view * 0.9) return;
+        const y = this.offset.y;
+        const bar = [...realm.doc.querySelectorAll('[aria-expanded=true]')].some((button) => {
+          for (let at: Element | null = button; at; at = at.parentElement) if (look(at).position === 'fixed') return true;
+          return false;
+        });
+        if (bar) this.offset.y = 0;
+        this.place(element, style, this.boxOf(rect), state, from, placed, floating);
+        this.offset.y = y;
+        return;
+      }
+      // One that has unfolded a menu is still the bar it was.
+      if (top > 60 || (rect.height > 180 && !bars.has(element)) || (rect.width < 200 && !mark) || style.visibility === 'hidden') return;
       if (!this.source.first) return;
+      bars.add(element);
       const y = this.offset.y;
       this.offset.y = this.tucked(element, rect);
       box.y = rect.top + this.offset.y;
@@ -1193,7 +1250,7 @@ class Reader {
 
   private place(element: Element, style: CSSStyleDeclaration, box: Box, state: State, from: State, placed: boolean, floating: boolean) {
     state.element = element;
-    let opacity = parseFloat(style.opacity);
+    let opacity = parseFloat((!this.mover && this.moving.ends.get(element)?.opacity) || style.opacity);
     // The opening fades as the page comes over it, which on the sheet it never does.
     const arriving = opacity < 0.98 && (openings.get(realm.doc) === element || this.arriving(element, style, opacity, floating));
     if (arriving || element === this.alone) opacity = 1;
@@ -2542,6 +2599,8 @@ class Reader {
 }
 
 /** How far apart two colours look, 0 to 1. */
+/** Nothing under a colour shows through it. */
+const opaque = (paint: Paint) => !/gradient\(|url\(/.test(paint) && !isClear(paint) && toRgb(paint, '#000').every((v, i) => Math.abs(v - toRgb(paint, '#fff')[i]) < 0.06);
 const over = (color: string, under: string) => `rgb(${toRgb(color, under).map((v) => Math.round(v * 255)).join(', ')})`;
 
 /** What an element says, with a space wherever there is a gap between two parts of it. */
@@ -2676,6 +2735,9 @@ export const forgetFonts = (doc: Document) => realms.get(doc)?.metrics.clear();
 
 type Tags = { IMG: HTMLImageElement; PICTURE: HTMLPictureElement; CANVAS: HTMLCanvasElement; VIDEO: HTMLVideoElement; IFRAME: HTMLIFrameElement; INPUT: HTMLInputElement; TEXTAREA: HTMLTextAreaElement; SELECT: HTMLSelectElement; SLOT: HTMLSlotElement };
 // By name, since an element of another document is no instance of this one's classes.
+/** What hangs from a button once it is pressed. */
+const DROPS = '[role=menu],[role=listbox],[data-radix-popper-content-wrapper]';
+
 const is = <T extends keyof Tags>(element: Element, tag: T): element is Tags[T] => element.tagName === tag;
 const isSvg = (element: Element): element is SVGSVGElement => element.tagName === 'svg';
 

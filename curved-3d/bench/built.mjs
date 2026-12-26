@@ -1,0 +1,125 @@
+/**
+ * Small pages, each built in a way that once came out wrong on the sheet, and what has to be there. What moves or
+ * loads is in `cases.mjs`; here it is how a page is put together, and what it lays over itself.
+ *   node bench/built.mjs [name…]
+ */
+import { launch, wire } from './shared.mjs';
+
+const only = process.argv.slice(2);
+const css = '*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif;background:#fff;color:#111}main{width:800px;margin:0 auto;padding:40px 0}h1{font-size:44px}h2{font-size:28px;margin:60px 0 16px}.card{border:1px solid #ccc;border-radius:12px;padding:20px}.row{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}';
+const words = 'Some words that say what this is about, long enough to fill a line or two of the page. '.repeat(3);
+const page = (body, more = '') => `<!DOCTYPE html><meta charset="utf-8"><title>Built</title><style>${css}${more}</style>${body}`;
+const filler = `<h2>More</h2><p>${words}</p><h2>Rest</h2><p>${words}</p><p>${words}</p>`;
+const card = (title) => `<article class="card"><h3>${title}</h3><p>${words.slice(0, 80)}</p></article>`;
+
+const scan = () => {
+  const { scan } = __curved3d.stage;
+  return {
+    width: scan.width,
+    height: scan.height,
+    words: scan.ops.filter((o) => o.kind === 'text').map((o) => o.text).join(' '),
+    raised: scan.cuts.filter((c) => c.op.kind === 'text').map((c) => c.op.text).join(' '),
+    pictures: scan.ops.filter((o) => o.kind === 'image').map((o) => decodeURIComponent(o.src.slice(0, 4000))).join(' '),
+    solids: scan.solids.length,
+    links: scan.links.filter((l) => l.w > 0).map((l) => l.element.textContent.trim()),
+    sections: scan.sections.map((s) => [s.name, s.targets.length])
+  };
+};
+const press = (selector) => (tab) => tab.evaluate((selector) => {
+  const view = __curved3d;
+  view.press(view.stage.scan.links.findIndex((l) => l.element.matches(selector)), new MouseEvent('click'));
+}, selector);
+const rest = (ms) => (tab) => tab.waitForTimeout(ms);
+const hover = (on) => (tab) => tab.evaluate((on) => {
+  const view = __curved3d;
+  view.stage.setPointer(null);
+  const at = on ? view.stage.scan.links.findIndex((l) => l.element.matches(on)) : -1;
+  // As if the mouse stayed there.
+  Object.defineProperty(view.stage, 'hit', { configurable: true, get: () => ({ link: at, solid: null }), set() {} });
+}, on);
+
+const PAGES = {
+  window: {
+    html: page(`<main><h1>A window</h1><button id="open">Open it</button>${filler}</main><script>open=document.getElementById('open');open.onclick=()=>{const w=document.createElement('div');w.id='w';w.style.cssText='position:fixed;inset:0;background:#0008';w.innerHTML='<div role=dialog style="position:absolute;left:30%;top:20%;width:40%;background:#fff;padding:20px">Hello <button id=shut>Shut</button></div>';w.querySelector('button').onclick=()=>w.remove();document.body.append(w)}</script>`),
+    run: [press('#open'), rest(600), (tab) => tab.evaluate(() => {
+      const w = document.getElementById('w');
+      const box = w.getBoundingClientRect();
+      return { up: w.matches(':popover-open'), whole: box.width === innerWidth && box.height === innerHeight, bare: getComputedStyle(w).borderTopWidth === '0px' };
+    }), (tab) => tab.click('#shut'), rest(500)],
+    good: (now, [seen]) => seen.up && seen.whole && seen.bare && /Rest/.test(now.words)
+  },
+  bar: {
+    html: page(`<div id="bar" style="position:fixed;top:0;left:0;width:100%;height:60px;background:#eee"><button id="open">Menu</button><nav id="n" style="display:none;position:fixed;inset:0;background:#000c;color:#fff"><a href="#x">Works</a><button id="shut" style="position:absolute;top:300px">Shut</button></nav></div><main><h1>A bar with a menu in it</h1>${filler}</main><script>const n=document.getElementById('n');open=document.getElementById('open');open.onclick=()=>n.style.display='block';document.getElementById('shut').onclick=()=>n.style.display='none'</script>`),
+    run: [press('#open'), rest(600), (tab) => tab.evaluate(() => document.getElementById('bar').matches(':popover-open')), (tab) => tab.click('#shut'), rest(600), (tab) => tab.evaluate(() => document.getElementById('bar').hasAttribute('popover') || !!document.getElementById('bar').style.border)],
+    good: (now, [up, left]) => up && !left && /Menu/.test(now.words)
+  },
+  hover: {
+    html: page(`<header style="padding:20px"><ul style="display:flex;gap:30px;list-style:none"><li><a href="/a">Home</a></li><li class="has" style="position:relative"><button>Writing</button><ul class="drop"><li><a href="/b">Letters</a></li><li><a href="/c">Notes</a></li></ul></li></ul></header><main><h1>A menu under the mouse</h1>${filler}</main>`, '.drop{position:absolute;top:100%;left:0;background:#fff;border:1px solid #ccc;padding:10px;opacity:0;visibility:hidden;transition:all .2s}.has:hover .drop{opacity:1;visibility:visible}'),
+    run: [hover('.has button'), rest(900), (tab) => tab.evaluate(scan), hover(null), rest(1500)],
+    good: (now, [open]) => /Letters/.test(open.words) && !/Letters/.test(now.words)
+  },
+  turns: {
+    html: page(`<main><h1>Two panels</h1><button id="two">Second</button><div style="position:relative;height:100px;overflow:hidden"><div class="p on"><p>Alpha ${words}</p></div><div class="p"><p>Bravo ${words}</p></div></div>${filler}</main><script>document.getElementById('two').onclick=()=>document.querySelectorAll('.p').forEach((p,i)=>p.classList.toggle('on',i===1))</script>`, '.p{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .9s,visibility .9s}.p.on{opacity:1;visibility:visible}'),
+    run: [press('#two'), rest(450), (tab) => tab.evaluate(scan), rest(1600)],
+    good: (now, [half]) => !(/Alpha/.test(half.words) && /Bravo/.test(half.words)) && /Bravo/.test(now.words) && !/Alpha/.test(now.words)
+  },
+  over: {
+    html: page(`<header style="position:relative;z-index:5;height:60px"><button id="open">Menu</button><div id="n" style="display:none;position:absolute;top:60px;left:0;width:100%;height:260px;background:#fff"><a href="#a">Works</a></div></header><main><h1>Covered title</h1><p>${words}</p>${filler}</main><script>open=document.getElementById('open');open.onclick=()=>document.getElementById('n').style.display='block'</script>`),
+    run: [(tab) => tab.evaluate(scan), press('#open'), rest(1500)],
+    good: (now, [was]) => /Covered/.test(was.raised) && !/Covered/.test(now.raised) && /More/.test(now.raised)
+  },
+  sideways: {
+    html: page(`<div style="height:4000px"><div style="position:sticky;top:0;height:100vh;overflow:hidden"><div style="display:flex;gap:40px;padding:60px 40px">${['One', 'Two', 'Three', 'Four'].map((n) => `<section style="flex:none;width:900px;height:500px;background:#def"><h2>${n}</h2></section>`).join('')}</div></div></div>`),
+    good: (now) => now.sections.length >= 4 && ['One', 'Two', 'Three', 'Four'].every((n) => now.words.includes(n)) && now.height > 2000
+  },
+  across: {
+    html: page(`<div style="display:flex;gap:40px;padding:60px 40px;width:4000px">${['One', 'Two', 'Three', 'Four'].map((n) => `<section style="flex:none;width:900px;height:460px;background:#def"><h2>${n}</h2></section>`).join('')}</div>`),
+    good: (now) => ['One', 'Two', 'Three', 'Four'].every((n) => now.words.includes(n)) && now.height > 1800
+  },
+  cards: {
+    html: page(`<main><h1>Titles on cards</h1><p>${words}</p><h2>Projects</h2><div class="row">${card('Apple')}${card('Pear')}${card('Plum')}</div><h2>About</h2><p>${words}</p></main><footer style="padding:40px"><p>Made by hand</p></footer>`),
+    good: (now) => !now.sections.some(([name]) => /Apple|Pear|Plum/.test(name)) && now.sections.some(([name]) => name === 'Projects')
+  },
+  corner: {
+    html: page(`<a href="/" style="position:fixed;top:20px;left:220px;width:40px;height:40px"><svg width="40" height="40"><circle cx="20" cy="20" r="18" fill="#e22"/></svg></a><main style="padding-top:100px"><h1>A mark in the corner</h1>${filler}</main>`),
+    good: (now) => /circle/.test(now.pictures)
+  },
+  drawing: {
+    html: page(`<main><h1>Hidden parts</h1><svg width="300" height="200"><rect id="shown" width="100" height="100" fill="#2a2"/><g style="display:none"><rect width="300" height="200" fill="#abcdef"/></g></svg>${filler}</main>`),
+    good: (now) => { const at = now.pictures.indexOf('abcdef'); return at < 0 || /display[:=]"?\s*none/.test(now.pictures); }
+  },
+  room: {
+    html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
+    run: [(tab) => tab.evaluate(() => document.documentElement.clientWidth === innerWidth)],
+    good: (now, [full]) => full
+  }
+};
+
+const browser = await launch();
+let bad = 0;
+const check = async (name) => {
+  const { html, run = [], good } = PAGES[name];
+  const tab = await browser.newPage({ viewport: { width: 1200, height: 760 }, bypassCSP: true });
+  await wire(tab);
+  await tab.route('https://built.test/**', (route) => (new URL(route.request().url()).pathname.startsWith('/__curved') ? route.fallback() : route.fulfill({ contentType: 'text/html', body: html })));
+  await tab.goto('https://built.test/', { waitUntil: 'load' });
+  await tab.addScriptTag({ type: 'module', content: `import { curved3d } from '/__curved/curved-3d.js'; window.view = curved3d({ stars: false, shapes: [], debug: true }); window.opened = view.open();` });
+  await tab.waitForFunction(() => window.opened);
+  await tab.evaluate(() => window.opened);
+  await tab.waitForTimeout(3500);
+  const seen = [];
+  for (const step of run) {
+    const out = await step(tab);
+    if (out !== undefined && out !== null && typeof out !== 'string') seen.push(out);
+  }
+  const now = await tab.evaluate(scan);
+  const ok = good(now, seen);
+  if (!ok) bad++;
+  console.log(`${ok ? 'ok   ' : 'WRONG'} ${name.padEnd(9)}${ok ? '' : JSON.stringify([seen, now]).slice(0, 1500)}`);
+  await tab.close();
+};
+const names = Object.keys(PAGES).filter((name) => !only.length || only.includes(name));
+while (names.length) await Promise.all(names.splice(0, 4).map((name) => check(name).catch((error) => { bad++; console.log(`WRONG ${name} ${error.message.slice(0, 300)}`); })));
+await browser.close();
+console.log(bad ? `${bad} wrong` : 'all right');
+process.exit(bad ? 1 : 0);

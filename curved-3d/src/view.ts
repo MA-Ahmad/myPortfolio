@@ -4,6 +4,8 @@ import { everyOp, linkBox, noteSlide, runs, settleSlides, slides, turning } from
 import { inCarousel, noteFade, noteScroll, riding } from './carousels';
 import { nudged } from './live';
 import { Pages } from './pages';
+import { Fronts } from './fronts';
+import { Hovers } from './hovers';
 import { Panes } from './panes';
 import { Twins } from './twins';
 import { hush, patchOf, stir } from './patches';
@@ -81,6 +83,8 @@ export class View {
   private stage: Stage;
   private overlay: Overlay;
   private panes: Panes;
+  private fronts: Fronts;
+  private hovers: Hovers;
   private twins: Twins;
   private scroller: Scroller;
   private abort = new AbortController();
@@ -119,6 +123,12 @@ export class View {
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
     this.twins = new Twins(find('.twins'), pictures, this.reduced);
+    this.fronts = new Fronts(this.host);
+    this.hovers = new Hovers(() => {
+      this.pressed = performance.now();
+      this.again(false, true);
+      this.waits.push(window.setTimeout(() => this.again(false, true), 320));
+    });
     this.panes = new Panes(shadow, this.back.parentElement!, this.reduced);
     document.body.append(this.host);
     // On a page that is zoomed the view itself is not.
@@ -141,6 +151,7 @@ export class View {
       overlay.draw(frame);
       this.twins.draw(frame);
       this.panes.draw(frame, stage.frames);
+      if (this.root.dataset.phase === 'open') this.hovers.over(stage.scan.links[frame.hit.link]?.element ?? null);
       this.root.toggleAttribute('data-hot', frame.hit.link >= 0 || (!!this.over && !!this.panes.at(this.over)));
     };
     overlay.onActive = (index) => {
@@ -260,6 +271,8 @@ export class View {
     this.observers.forEach((o) => o.disconnect());
     this.twins.dispose();
     this.panes.dispose();
+    this.fronts.dispose();
+    this.hovers.dispose();
     this.stage.dispose();
     this.host.remove();
     this.unbar();
@@ -445,7 +458,7 @@ export class View {
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
     (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
-      if (Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
+      if (this.fronts.open || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
@@ -495,6 +508,7 @@ export class View {
     // A browser busy drawing now and then drops a key it should scroll by, so they are answered here.
     let goal = 0;
     let last = 0;
+    window.addEventListener('keydown', () => this.fronts.expect(), { signal, capture: true });
     window.addEventListener('keydown', (event) => {
       const button = (this.root.getRootNode() as ShadowRoot).activeElement?.matches('button');
       if (!/^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(event.key) && (event.key !== ' ' || button)) return;
@@ -547,7 +561,8 @@ export class View {
       if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
     window.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // What is open over the page goes first, and that is the page's own to close.
+      if (event.key !== 'Escape' || event.defaultPrevented || this.fronts.open) return;
       if (this.panes.inFront) this.panes.release();
       else this.close();
     }, { signal });
@@ -572,7 +587,7 @@ export class View {
     const changed = new MutationObserver((all) => {
       // A script moving something a little every frame is no change to the page: the strip follows it by itself.
       const records = all.filter((r) => {
-        if (this.panes.own(r)) return false;
+        if (this.panes.own(r) || this.fronts.own(r)) return false;
         if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
         if (this.host.contains(r.target) || nudged(r.target as Element)) return false;
         if (patchOf(r.target as Element)) return true;
@@ -673,6 +688,7 @@ export class View {
 
   /** The whole of a press as the page would see it: some menus open as the button goes down, not as it comes up. */
   private tap(element: HTMLElement, { ctrlKey, metaKey, shiftKey, altKey, button }: MouseEvent) {
+    this.fronts.expect();
     const box = element.getBoundingClientRect();
     const how = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
     const pointer = { ...how, pointerId: 1, pointerType: 'mouse', isPrimary: true };
