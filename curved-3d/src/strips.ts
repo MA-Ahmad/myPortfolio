@@ -6,7 +6,7 @@ import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './buil
 import { carried, footOf, topOf, whereOf } from './carousels';
 import { Films, type Film } from './films';
 import { type Mover, everyOp } from './movers';
-import { type Pictures, clean, printCuts, put, reaches, settle } from './paint';
+import { type Pictures, clean, printCuts, put, putAll, reaches, settle } from './paint';
 import { changing, touch } from './patches';
 import type { Box, Cut, Op, Scan, Solid } from './read';
 import { cutFragment, cutVertex, lineFragment, lineVertex, solidFragment, solidVertex, stripFragment, stripVertex } from './shaders';
@@ -43,6 +43,9 @@ type Chunk = {
   cuts: Texture | null;
 };
 type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number };
+
+/** What is blended with what lies under it needs that to be right: by itself it would cover it. */
+const blended = (op: Op) => !!op.blend || !!op.group;
 
 /** The sliding parts of a sheet, and whatever the page lays over them. */
 export class Strips {
@@ -81,7 +84,7 @@ export class Strips {
     const raised = new Set(scan.cuts.map((cut) => cut.op));
     scan.ops.forEach((op, i) => {
       const { mover } = op;
-      const over = (box: Box, on: Solid | null) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
+      const over = (box: Box, on: Solid | null) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && !blended(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
       if (!mover) {
         if (!moving.has(op)) return;
         // It lies on the highest piece that holds all of it that shows: one may be larger than the card that cuts it to size.
@@ -312,7 +315,7 @@ export class Strips {
     const g = pen(canvas, wide);
     g.clearRect(wide.x, wide.y, wide.w, wide.h);
     g.translate(at!.x - x, at!.y - y);
-    for (const op of ops) put(g, op, scale, this.pictures);
+    putAll(g, ops, scale, this.pictures);
     if (chunk.map) chunk.map.needsUpdate = true;
     else chunk.mesh.material.uniforms.uMap.value = chunk.map = this.texture(canvas, true);
     chunk.mesh.visible = true;
@@ -340,7 +343,7 @@ export class Strips {
     const scale = Math.min(strip.rides?.slides ? this.density : SHARP, 4096 / wide.w, 4096 / wide.h);
     const canvas = canvasOf(wide, scale);
     const g = pen(canvas, wide);
-    for (const op of strip.ops) if (reaches(op, wide)) put(g, op, scale, this.pictures);
+    putAll(g, strip.ops.filter((op) => reaches(op, wide)), scale, this.pictures);
     chunk.map = this.texture(canvas);
     chunk.mesh.material.uniforms.uMap.value = chunk.map;
     if (!chunk.packed) return;

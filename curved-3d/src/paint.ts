@@ -55,6 +55,26 @@ async function midway(src: string) {
   }
 }
 
+/**
+ * Very large pictures, brought down to what the sheet can show. Drawn as they are, each stops the page for up to a
+ * second, once for every tile it is on.
+ */
+const lesser = new WeakMap<HTMLImageElement, ImageBitmap>();
+const [LARGE, WIDEST] = [6e6, 3200];
+async function lessen(src: string, image: HTMLImageElement) {
+  const { naturalWidth: w, naturalHeight: h } = image;
+  if (w * h < LARGE || !/^(https?|blob):/.test(src)) return;
+  const k = Math.min(1, WIDEST / Math.max(w, h));
+  try {
+    // From the file, as that is done beside the page and not in its way.
+    const answer = await fetch(src, { mode: 'cors', credentials: 'omit', cache: 'force-cache' });
+    if (answer.ok) lesser.set(image, await createImageBitmap(await answer.blob(), { resizeWidth: Math.round(w * k), resizeHeight: Math.round(h * k), resizeQuality: 'high' }));
+  } catch {
+    // Drawn as it is, then.
+  }
+}
+const drawable = (image: HTMLImageElement) => lesser.get(image) ?? image;
+
 /** Every picture the display list needs, loaded once and kept. */
 export class Pictures {
   /** Addresses of pictures that couldn't be used, for whoever sets the site up. */
@@ -93,6 +113,7 @@ export class Pictures {
     const away = /^https?:/.test(src) && new URL(src).origin !== location.origin;
     const image = (/\.gif($|[?#&])/i.test(src) ? await midway(src) : null) ?? (await loaded(src, away)) ?? (away ? await afresh(src) : null);
     if (image && (await sizeless(src, image))) unsized.add(image);
+    if (image) await lessen(image.src, image);
     this.found.set(src, image);
     if (image) return void this.blocked.delete(src.slice(0, 160));
     this.blocked.add(src.slice(0, 160));
@@ -162,7 +183,7 @@ export class Pictures {
     const g = canvas.getContext('2d', { willReadFrequently: true })!;
     let clear = false;
     try {
-      g.drawImage(image, 0, 0, n, n);
+      g.drawImage(drawable(image), 0, 0, n, n);
       const { data } = g.getImageData(0, 0, n, n);
       const at = (x: number, y: number) => data[(y * n + x) * 4 + 3] < 128;
       const colors = [0, n - 1].flatMap((y) => [0, n - 1].map((x) => [...data.slice((y * n + x) * 4, (y * n + x) * 4 + 4)]));
@@ -204,8 +225,32 @@ export function paint(canvas: HTMLCanvasElement, area: Box, scale: number, ops: 
   g.setTransform(canvas.width / area.w, 0, 0, canvas.height / area.h, 0, 0);
   g.translate(-area.x, -area.y);
   settle(g);
-  for (const op of ops) if (reaches(op, area)) put(g, op, scale, pictures);
+  putAll(g, ops.filter((op) => reaches(op, area)), scale, pictures);
 }
+
+/** Paints pieces one over the other. Those that are blended in together are first laid down on a sheet of their own. */
+export function putAll(g: CanvasRenderingContext2D, ops: Op[], scale: number, pictures: Pictures) {
+  for (let i = 0; i < ops.length; i++) {
+    const { group } = ops[i];
+    if (!group) {
+      put(g, ops[i], scale, pictures);
+      continue;
+    }
+    const sheet = Object.assign(document.createElement('canvas'), { width: g.canvas.width, height: g.canvas.height }).getContext('2d')!;
+    settle(sheet);
+    sheet.setTransform(g.getTransform());
+    for (; ops[i]?.group === group; i++) put(sheet, ops[i], scale, pictures);
+    i--;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = mode(group.blend);
+    g.drawImage(sheet.canvas, 0, 0);
+    g.restore();
+  }
+}
+
+/** A way of blending by the name a canvas has for it. */
+const mode = (blend: string) => (blend === 'plus-lighter' ? 'lighter' : blend) as GlobalCompositeOperation;
 
 export function settle(g: CanvasRenderingContext2D) {
   g.imageSmoothingQuality = 'high';
@@ -244,7 +289,7 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
       const image = mask.src ? pictures.get(mask.src) : null;
       if (mask.src && !image) return;
       try {
-        lay(c, mask, image ? natural(image, mask) : null, mask.fit, scale, (one, at) => (image ? one.drawImage(image, at.x, at.y, at.w, at.h) : flood(one, mask.paint!, at, at)));
+        lay(c, mask, image ? natural(image, mask) : null, mask.fit, scale, (one, at) => (image ? one.drawImage(drawable(image), at.x, at.y, at.w, at.h) : flood(one, mask.paint!, at, at)));
       } catch {
         // A gradient this canvas can't make: better the whole piece than none of it.
         continue;
@@ -256,7 +301,7 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
   }
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  if (op.blend) g.globalCompositeOperation = op.blend as GlobalCompositeOperation;
+  if (op.blend) g.globalCompositeOperation = mode(op.blend);
   g.drawImage(piece.canvas, x, y);
   g.restore();
 }
@@ -304,7 +349,7 @@ export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures
       g.clip(shapeOf(c));
     }
     g.globalAlpha = op.alpha;
-    if (op.blend) g.globalCompositeOperation = op.blend as GlobalCompositeOperation;
+    if (op.blend) g.globalCompositeOperation = mode(op.blend);
     if (op.filter && 'filter' in g) through(g, op, scale, pictures);
     else {
       if (op.turn) about(g, op, op.turn);
@@ -714,7 +759,7 @@ function draw(g: CanvasRenderingContext2D, drawn: Op, scale: number, pictures: P
       rounded(g, op, op.r);
       g.clip();
       const own = op.live ? { w: (op.live as HTMLVideoElement).videoWidth || op.live.width, h: (op.live as HTMLVideoElement).videoHeight || op.live.height } : natural(image as HTMLImageElement, op);
-      return lay(g, op, own, op.fit, scale, (c, at) => c.drawImage(image, at.x, at.y, at.w, at.h));
+      return lay(g, op, own, op.fit, scale, (c, at) => c.drawImage(op.live ? image : drawable(image as HTMLImageElement), at.x, at.y, at.w, at.h));
     }
 
     case 'text': {

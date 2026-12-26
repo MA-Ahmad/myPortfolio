@@ -13,7 +13,10 @@ const given = (live: Live) => performance.now() - (empty.get(live) ?? -1e6) < AG
 export const nudged = (element: Element) => [element, ...element.children].some((one) => looking.has(one as Live));
 
 /** What to copy a film or canvas from. */
-export const still = (live: Live) => stills.get(live) ?? live;
+export const still = (live: Live) => {
+  const last = lasts.get(live as HTMLCanvasElement);
+  return stills.get(live) ?? (last && blank(live) ? last : live);
+};
 
 /** How long the view waits for them, and how long it goes on looking after that. */
 const HOLD_MS = 420;
@@ -30,6 +33,25 @@ function blank(live: Live) {
   } catch {
     return false;
   }
+}
+
+const lasts = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+/**
+ * Pages clear a canvas once it is scrolled out of the window, where on the sheet it is still in sight.
+ * So it is copied while the window has it, and that is what is shown for as long as it is empty.
+ */
+export function kept(canvas: HTMLCanvasElement, seen: boolean) {
+  const area = canvas.width * canvas.height;
+  if (!area || stills.has(canvas) || looking.has(canvas)) return canvas;
+  const had = lasts.get(canvas);
+  if (!seen) return had && blank(canvas) ? had : canvas;
+  if (area > 4e6 || blank(canvas)) return canvas;
+  const copy = had && had.width === canvas.width && had.height === canvas.height ? had : Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
+  const g = copy.getContext('2d')!;
+  g.clearRect(0, 0, copy.width, copy.height);
+  g.drawImage(canvas, 0, 0);
+  lasts.set(canvas, copy);
+  return canvas;
 }
 
 const looks = new WeakMap<Live, string>();

@@ -36,7 +36,7 @@ function round({ x, y, w, h }: Box, radii: readonly number[]) {
 
 /** Whether a picture shows on the page and can't be painted. */
 function barred(op: Op, pictures: Pictures): op is Shown {
-  if (op.kind !== 'image' || op.w < 24 || op.h < 24 || op.alpha < 0.5 || op.turn || op.blend || op.masks) return false;
+  if (op.kind !== 'image' || op.w < 24 || op.h < 24 || op.alpha < 0.5 || op.turn || op.blend || op.group || op.masks) return false;
   const { live } = op;
   if (!live) return /^https?:/.test(op.src) && pictures.has(op.src) && !pictures.get(op.src);
   if (live.tagName !== 'VIDEO') return false;

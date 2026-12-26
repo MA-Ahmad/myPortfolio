@@ -174,7 +174,8 @@ export class Stage {
     if (this.dead) return false;
     // Read once more now it is known which pictures have a shape of their own.
     if (more || everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
-    if (more) await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
+    // It may hold drawings that had to wait for what is in them.
+    await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
     if (this.dead) return false;
     this.build(scan);
     return true;

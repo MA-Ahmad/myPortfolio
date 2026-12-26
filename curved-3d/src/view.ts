@@ -12,7 +12,7 @@ import { Twins } from './twins';
 import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
-import { type Op, held } from './read';
+import { type Op, held, sight } from './read';
 import type { Settings } from './settings';
 import { Stage } from './stage';
 import { CSS_TEXT } from './style';
@@ -207,6 +207,7 @@ export class View {
       this.walked = performance.now();
       await frame();
       await frame();
+      sight(scroller);
       if (this.abort.signal.aborted) return;
       // The page went somewhere itself meanwhile, such as to its top.
       if (Math.abs(scroller.top - this.put) > step / 3) [back, went] = [scroller.top, true];
@@ -274,6 +275,7 @@ export class View {
         if (this.abort.signal.aborted || this.root.dataset.phase !== 'open' || this.moved > start || this.pressed > start || performance.now() - start > (slow ? 9000 : 1500)) break;
         to(Math.min(top, end));
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        sight(scroller);
         if (!slow) continue;
         await new Promise((done) => setTimeout(done, 320));
         if (this.moved > start || this.pressed > start) break;
