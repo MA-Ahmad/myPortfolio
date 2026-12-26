@@ -520,10 +520,11 @@ export class Stage {
   private edgeColor(scan: Scan, y: number): Rgb {
     const canvas = document.createElement('canvas');
     // One row of its picture, as tall as a pixel of that is wide.
-    const h = scan.width / 24;
+    // At the top less will do: a bar for news is seldom taller than a line.
+    const h = y > 0 ? scan.width / 24 : Math.min(24, scan.width / 24);
     // Not the very last of it, where a fill ends partway through a pixel.
     const at = y > 0 ? Math.max(0, y + 1 - h * 1.5) : 0;
-    paint(canvas, { x: 0, y: at, w: scan.width, h }, 24 / scan.width, scan.ops.filter((op) => (op.kind === 'fill' || (op.kind === 'image' && op.alpha > 0.5)) && !op.mover && op.w > scan.width * 0.9 && op.y <= at + 1 && op.y + op.h >= at + h - 1), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
+    paint(canvas, { x: 0, y: at, w: scan.width, h }, 1 / h, scan.ops.filter((op) => (op.kind === 'fill' || (op.kind === 'image' && op.alpha > 0.5)) && !op.mover && op.w > scan.width * 0.9 && op.y <= at + 1 && op.y + op.h >= at + h - 1), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
     if (!canvas.width || !canvas.height) return scan.ground;
     const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, 1);
     const mean = (from: number) => data.reduce((sum, v, i) => (i % 4 === from ? sum + v : sum), 0) / canvas.width / 255;

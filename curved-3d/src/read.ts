@@ -279,13 +279,28 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
 type Page = Omit<Scan, 'left' | 'width' | 'height' | 'gutter' | 'parts'> & { from: number; to: number; doc: Document; shift: number };
 
 /** The pieces that stick to the window now. */
+let scenes: Element[] = [];
 function sticking(scroller: Scroller) {
+  scenes = [];
   const atTop = scroller.top < 1;
   return [...scroller.root.querySelectorAll('*')].filter((element) => {
     const style = look(element);
     // At the very top only what sticks to the bottom of the window is out of its place.
-    return style.position === 'sticky' && !(atTop && style.bottom === 'auto');
+    return style.position === 'sticky' && !(atTop && style.bottom === 'auto') && !(pinned(element, scroller) && scenes.push(element));
   });
+}
+
+/**
+ * A scene that holds still while a long empty stretch goes by, and plays as it does. Put back at the
+ * start of its stretch it would leave the rest of it bare, so it stays where the window has it.
+ */
+function pinned(element: Element, scroller: Scroller) {
+  const box = element.getBoundingClientRect();
+  if (box.height < scroller.view * 0.7 || box.width < scroller.width * 0.6) return false;
+  const stretch = element.parentElement!.getBoundingClientRect().height;
+  if (stretch < box.height + scroller.view * 1.2) return false;
+  const beside = [...element.parentElement!.children].filter((one) => one !== element && !/absolute|fixed/.test(look(one).position));
+  return beside.reduce((sum, one) => sum + one.getBoundingClientRect().height, box.height) < stretch * 0.6;
 }
 
 const loosened = new Set<Element>();
@@ -1005,7 +1020,7 @@ class Reader {
    */
   private across() {
     const view = this.scroller.width;
-    if (this.scroller.most < 4 && this.onScreen) return { from: 0, to: view };
+    if ((this.scroller.most < 4 && this.onScreen) || this.staged) return { from: 0, to: view };
     let spans: { from: number; to: number; y: number; much: number; text: boolean; op: Op; off: boolean }[] = [];
     for (const op of this.raw) {
       if (op.alpha < 0.25 || op.w > view * 0.9 || op.y + op.h <= 0) continue;
@@ -1080,6 +1095,9 @@ class Reader {
       const says = spans.filter((span) => span.text && span.from >= op.x && span.to <= op.x + op.w && span.y >= op.y && span.y <= op.y + op.h).length;
       if (says > 3) [from, to] = [Math.min(from, op.x), Math.max(to, op.x + op.w)];
     }
+    // A drawing of the site's own across the foot, such as its name in large letters, isn't cut at the edges either.
+    if (to - from < view * 0.98)
+      this.banner.push(...this.raw.filter((op) => op.kind === 'image' && !!op.live && !this.banner.includes(op) && op.live.tagName === 'CANVAS' && op.w > view * 0.95 && op.h < this.scroller.view * 0.9 && op.y + op.h > this.scroller.height - 160 && !read.some((span) => span.y > op.y && span.y < op.y + op.h)));
     const left = this.anchor();
     return { from: Math.max(0, from) - left, to: Math.min(view, to) - left };
   }
@@ -1087,13 +1105,44 @@ class Reader {
   /** Whether something fixed to the window is as much part of the page as the rest: on one that never scrolls all of it is, but for windows opened over it. */
   private stays(element: Element) {
     if (element === this.scroller.root || element === carrierOf(this.scroller)) return true;
-    if (!this.source.first || this.scroller.most >= 4) return false;
+    if (!this.source.first || (this.scroller.most >= 4 && !this.staged)) return false;
     if (this.source.last && this.onScreen) return true;
     return !element.matches(OVER) && !element.querySelector(`:scope>:is(${OVER})`);
   }
 
   /** Whether the page is a single screen under one picture, like a desktop: all that is fixed to the window is part of it. */
   private get onScreen(): boolean {
+    return this.wholly();
+  }
+
+  /**
+   * Whether the page is one scene fixed to the window that plays as the visitor scrolls, over a long
+   * stretch with nothing on it. It is shown where the window is, as it stands there.
+   */
+  private get staged(): boolean {
+    return (this.scene ??= (() => {
+      const { scroller } = this;
+      if (scroller.inner || scroller.most < scroller.view || !this.source.last) return false;
+      const walker = realm.doc.createTreeWalker(this.scope, 1, (node) => (look(node as Element).position === 'fixed' || look(node as Element).display === 'none' ? 2 : 1));
+      let seen = 0;
+      for (let at = walker.nextNode() as Element | null, i = 0; at; at = walker.nextNode() as Element | null) {
+        const says = at.matches('img,video,canvas,svg,iframe') || [...at.childNodes].some((node) => node.nodeType === 3 && (node as Text).data.trim());
+        if (says && !at.matches('script,style,noscript,template')) {
+          const { width, height } = at.getBoundingClientRect();
+          if (width > 4 && height > 4 && ++seen > 4) return false;
+        }
+        if (++i > 4000) return false;
+      }
+      return [...this.scope.querySelectorAll('*')].some((one) => {
+        if (look(one).position !== 'fixed') return false;
+        const { width, height } = one.getBoundingClientRect();
+        return width > scroller.width * 0.9 && height > scroller.view * 0.9 && !!one.textContent!.trim();
+      });
+    })());
+  }
+  private scene?: boolean;
+
+  private wholly(): boolean {
     return (this.desk ??= [...this.scope.querySelectorAll('*')].slice(0, 60).some((element) => {
       const { width, height } = element.getBoundingClientRect();
       if (width < this.scroller.width * 0.97 || height < this.scroller.view * 0.9) return false;
@@ -1349,7 +1398,7 @@ class Reader {
    * the layer the title is in. It is told by how it stands before anyone scrolls, and lies at the top of the sheet.
    */
   private opening(): Element | null {
-    if (!this.source.first) return null;
+    if (!this.source.first || this.staged) return null;
     const { scroller } = this;
     const doc = realm.doc;
     if (scroller.top < 8 && !openings.get(doc)) {
@@ -2255,7 +2304,12 @@ class Reader {
   private sections(scope: Element, width: number, from: number, height: number): Section[] {
     const { settings } = this;
     let found: { name: string; y: number; at?: Element }[] = [];
-    const topOf = (element: Element) => this.lies(element).y;
+    // What a scene that holds still says is a part from where its stretch begins, wherever the scene is now.
+    const topOf = (element: Element) => {
+      const { y } = this.lies(element);
+      const scene = scenes.find((one) => one !== element && one.contains(element));
+      return scene ? y - this.lies(scene).y + this.lies(scene.parentElement!).y : y;
+    };
     const neat = (text: string) => {
       // A number says nothing on its own.
       if (!/\p{L}/u.test(text)) return '';
@@ -2263,10 +2317,10 @@ class Reader {
       const plain = text.replace(/[\u200b#¶]/g, '').replace(/\s+/g, ' ').trim().replace(/^(?![0-9])\p{Nd}+\s+/u, '');
       // Dashes round it are ornament. Said several times over, as for letters that roll when pointed at, it is one name.
       const bare = plain.replace(/^[-–—•·|/\\]+\s+|\s+[-–—•·|/\\]+$/g, '');
-      const line = /^(.{3,}?)(?:\s*\1)+$/u.exec(bare)?.[1].trim() ?? bare;
+      const line = bare.replace(/(?<=^|[\s.!?])(\S.{2,}?\S)(?:\s*\1)+(?=$|[\s\p{Lu}])/gu, '$1').trim();
       if (line.length <= 18) return line;
       const cut = line.slice(0, 18);
-      return `${(cut.lastIndexOf(' ') > 7 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).trim()}…`;
+      return `${(cut.lastIndexOf(' ') > 7 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s.,;:…]+$/, '')}…`;
     };
     if (this.lane && !settings.sections) {
       // Each panel is a part of its own, by the name it goes by.
@@ -2332,7 +2386,12 @@ class Reader {
       const [a, b] = [h.getBoundingClientRect(), part.getBoundingClientRect()];
       return a.top > b.top - 8 && a.bottom < b.bottom + 8 && (a.right <= b.left + 4 || a.left >= b.right - 4);
     };
-    let heads = [...scope.querySelectorAll('h1,h2')].filter((h) => seenHead(h) && !label(h));
+    /** Marked up as a heading, but a paragraph by its size and length. */
+    const prose = (h: Element) => {
+      const size = parseFloat(look(h).fontSize);
+      return size < 22 && h.getBoundingClientRect().height > size * 2.2 && wordsOf(h).trim().length > 60;
+    };
+    let heads = [...scope.querySelectorAll('h1,h2')].filter((h) => seenHead(h) && !label(h) && !prose(h));
     // In a column at the side of a longer one, it is a title of that column and none of the page's.
     heads = heads.filter((h) => {
       const own = h.getBoundingClientRect();
@@ -2368,6 +2427,42 @@ class Reader {
     if (heads.filter((h) => !carded(h)).length > 1) heads = heads.filter((h) => !carded(h));
     heads = heads.filter((h) => !under(h));
     const heads3 = [...scope.querySelectorAll('h3,h4,h5,h6')].filter((h) => seenHead(h) && !label(h));
+    /**
+     * The parts of a page that has no headings, or only a few, but sections that each start with a few
+     * words by themselves: what stands first on their first line.
+     */
+    const spoken = (known: { y: number; at?: Element }[]) => {
+      const few = known.length < 3;
+      /** A title drawn letter by letter often says the whole of it once, unseen, for those who listen. */
+      const spelt = (at: Element) => at.querySelector('[class*="sr-only"],[class*="visually-hidden"]')?.textContent?.trim() || null;
+      /** What a section stands in, past wrappers with nothing else in them. */
+      const around = (part: Element) => {
+        let at = part.parentElement;
+        while (at?.parentElement && at.childElementCount === 1) at = at.parentElement;
+        return at;
+      };
+      const beside = new Set(known.flatMap(({ at }) => (at?.closest('section') ? around(at.closest('section')!) : null) ?? []));
+      let named = [...scope.querySelectorAll('section,[id]')].flatMap((part) => {
+        const box = part.getBoundingClientRect();
+        if (box.height < 100 || box.width < 200 || heads.some((h) => part.contains(h)) || part.closest('nav,footer,aside,dialog,header') || (!part.matches('section') && box.height < 240)) return [];
+        const leaves = [...part.querySelectorAll('*')].filter((one) => [...one.childNodes].some((node) => node.nodeType === 3 && (node as Text).data.trim())).map((at) => ({ at, box: at.getBoundingClientRect() })).filter(({ at, box: own }) => own.height > 6 && own.width > 6 && own.left < this.scroller.width && look(at).visibility === 'visible');
+        const line = Math.min(...leaves.map((leaf) => leaf.box.top));
+        const one = leaves.filter((leaf) => leaf.box.top < line + 40).sort((a, b) => a.box.left - b.box.left)[0];
+        if (!one || line > box.top + 140) return [];
+        const press = one.at.closest('a,button,li,label,[role=tab]');
+        // Words set apart from each other to be moved are still one title.
+        for (let at: Element | null = one.at; at && at !== part && at.getBoundingClientRect().height < 48; at = at.parentElement) if (spelt(at)) one.at = at;
+        while (one.at.parentElement !== part && part.contains(one.at.parentElement) && one.at.parentElement!.getBoundingClientRect().height < 48 && (spelt(one.at.parentElement!) || wordsOf(one.at.parentElement!).trim().length <= 30)) one.at = one.at.parentElement!;
+        const whole = spelt(one.at) ?? titled(one.at);
+        const [said, name] = [whole.trim(), neat(whole)];
+        if (!name || said.length > 30 || one.box.height > 48 || one.box.left > Math.min(...leaves.map((leaf) => leaf.box.left)) + 60 || (press && part.contains(press) && !(press.matches('a') && part.matches('section')))) return [];
+        return [{ name, y: topOf(part) - 24, at: part as Element }];
+      });
+      named = named.filter((one, i) => !named.some((other, j) => j < i && (Math.abs(other.y - one.y) < 90 || (other.name === one.name && other.at.contains(one.at)))) && !known.some((s) => Math.abs(s.y - one.y) < 90));
+      if (new Set(named.map((one) => one.name)).size < named.length) return [];
+      if (named.length > 2 && (few || named.length >= known.length - 1)) return named;
+      return named.filter((one) => one.at.matches('section') && beside.has(around(one.at)!));
+    };
     if (!settings.sections) {
       // The site's own menu knows its sections best.
       const seen = new Set<Element>();
@@ -2394,6 +2489,7 @@ class Reader {
         }
       } else {
         found = heads.map((h) => ({ name: neat(titled(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
+        if (found.length < 3) found.push(...spoken(found));
         // A page of few headings is told by its next smaller ones, as long as they don't sit in a grid of many alike.
         let best: typeof found = [];
         const reachOf = (list: typeof found) => (list.length ? list[list.length - 1].y - list[0].y + 1 : 0);
@@ -2453,24 +2549,21 @@ class Reader {
           if (!found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: part });
         }
       }
-      // Others have no headings at all, only sections that each start with a few words by themselves.
-      if (found.length < 3) {
-        const named = [...scope.querySelectorAll('section')].flatMap((part) => {
-          const box = part.getBoundingClientRect();
-          if (box.height < 100 || box.width < 200 || part.querySelector('section,h1,h2,h3,h4,h5,h6') || part.closest('nav,footer,aside,dialog')) return [];
-          let one: Element = part;
-          for (let next: Element | undefined; (next = [...one.children].find((child) => child.getClientRects().length && wordsOf(child).trim())); ) one = next;
-          const [own, name] = [one.getBoundingClientRect(), neat(titled(one))];
-          const said = wordsOf(one).trim();
-          return one !== part && name && said.length < 30 && own.height < 48 && own.top < box.top + 48 && own.left < box.left + 40 && !one.closest('a,button,li') ? [{ name, y: topOf(part) - 24, at: part as Element }] : [];
-        });
-        if (named.length > 2 && new Set(named.map((one) => one.name)).size === named.length) found.push(...named.filter((one) => !found.some((s) => Math.abs(s.y - one.y) < 90)));
-      }
+      if (found.length >= 3) found.push(...spoken(found));
       found.sort((a, b) => a.y - b.y);
       // A line right under the title goes with it.
       found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > (found[i - 1].at?.matches('h1') ? 90 : 60));
-      found = found.filter((s, i) => s.y >= from - 40 && s.y < height && found.findIndex((other) => other.name === s.name) === i);
-      if (this.source.name && !(this.source.first && this.source.last)) {
+      found = found.filter((s) => s.y >= from - 40 && s.y < height);
+      // Said twice, it is the first, unless that is a short list on the first screen of what comes in full further down.
+      const reachOf = (i: number) => (found[i + 1]?.y ?? height) - found[i].y;
+      const told = new Map<string, number>();
+      found.forEach((s, i) => {
+        const had = told.get(s.name);
+        if (had === undefined || (found[had].y - from < this.scroller.view && reachOf(i) > reachOf(had) * 1.5)) told.set(s.name, i);
+      });
+      found = found.filter((s, i) => told.get(s.name) === i);
+      if (this.staged) found = [{ name: scope.querySelector('h1') ? neat(titled(scope.querySelector('h1')!)) || 'Top' : 'Top', y: from }];
+      else if (this.source.name && !(this.source.first && this.source.last)) {
         // Among others, a page is one entry of its own, by the name it was given.
         found = [{ name: this.source.name, y: from }];
       } else if (!found.length || found[0].y - from > 500 || (found[0].y - from > 100 && !found[0].at?.matches('h1') && !found[0].at?.querySelector('h1'))) found.unshift({ name: this.source.name ?? 'Top', y: from });
@@ -2496,7 +2589,7 @@ class Reader {
         }
         return false;
       });
-      if (drawn || /^\p{Ll}.*\s/u.test(found[0].name)) found[0].name = 'Top';
+      if (drawn || /^\p{Ll}\S*\s+\S+[\s…]/u.test(found[0].name)) found[0].name = 'Top';
     }
     found.sort((a, b) => a.y - b.y);
     // Not one that is cut off where it is, such as what a list has scrolled away.
