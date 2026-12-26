@@ -1,4 +1,5 @@
 import { decoderOf } from './films';
+import type { Packed } from './build';
 import { hold, still } from './live';
 import { type Box, type Clip, type Fit, type Op, type Paint, type Radii, isClear, splitList } from './read';
 
@@ -65,6 +66,7 @@ export class Pictures {
   /** Loads what is missing. After `patience` it stops waiting; `late` is called for each that comes after. */
   async load(ops: Op[], patience: number, late: (src: string | HTMLCanvasElement | HTMLVideoElement) => void) {
     const held = hold(ops.map((op) => (op.kind === 'image' ? op.live : undefined)), late);
+    this.late = late;
     const wanted = new Set<string>();
     for (const op of ops) {
       if (op.kind === 'image' && op.src && !this.found.has(op.src)) wanted.add(op.src);
@@ -92,7 +94,22 @@ export class Pictures {
     const image = (/\.gif($|[?#&])/i.test(src) ? await midway(src) : null) ?? (await loaded(src, away)) ?? (away ? await afresh(src) : null);
     if (image && (await sizeless(src, image))) unsized.add(image);
     this.found.set(src, image);
-    if (!image) this.blocked.add(src.slice(0, 160));
+    if (image) return void this.blocked.delete(src.slice(0, 160));
+    this.blocked.add(src.slice(0, 160));
+    // A connection that failed once may work the next time. What another host refuses it goes on refusing.
+    const tries = (this.tries.get(src) ?? 0) + 1;
+    this.tries.set(src, tries);
+    if (tries < (away ? 2 : 4)) setTimeout(() => void this.retry(src), 1500 * 3 ** (tries - 1));
+  }
+  private tries = new Map<string, number>();
+  private late: (src: string) => void = () => {};
+
+  /** Asks once more for a picture that failed. */
+  async retry(src: string) {
+    if (this.found.get(src) !== null) return;
+    this.clear.delete(src);
+    await this.fetch(src);
+    if (this.found.get(src)) this.late(src);
   }
 
   known(src: string) {
@@ -656,7 +673,8 @@ function draw(g: CanvasRenderingContext2D, drawn: Op, scale: number, pictures: P
         g.miterLimit = 4;
         g.strokeText(op.text, x, op.baseline);
       }
-      if ('letterSpacing' in g || op.spacing === '0px') g.fillText(op.text, x, op.baseline);
+      if (op.places) [...op.text].forEach((char, i) => g.fillText(char, x + op.places![i], op.baseline));
+      else if ('letterSpacing' in g || op.spacing === '0px') g.fillText(op.text, x, op.baseline);
       else {
         let at = x;
         for (const char of op.text) {
@@ -726,4 +744,23 @@ export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
     checked.set(live, ok);
   }
   return ok;
+}
+
+/** Paints what a length of the sheet holds of words and drawings that stand up, side by side in one picture. */
+export function printCuts(canvas: HTMLCanvasElement, { items, w, h }: Packed, density: number, pictures: Pictures) {
+  canvas.width = Math.ceil(w * density);
+  canvas.height = Math.ceil(h * density);
+  const g = canvas.getContext('2d')!;
+  settle(g);
+  for (const { cut, x, y, pad } of items) {
+    const { op } = cut;
+    g.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
+    g.beginPath();
+    g.save();
+    g.rect(x, y, op.w + pad * 2, op.h + pad * 2);
+    g.clip();
+    g.translate(x + pad - op.x, y + pad - op.y);
+    put(g, { ...op, clips: op.clips.filter((c) => !!c.path) }, density, pictures);
+    g.restore();
+  }
 }

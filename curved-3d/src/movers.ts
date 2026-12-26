@@ -1,4 +1,5 @@
 import { zoomOf } from './look';
+import { type Ride, carried, riding } from './carousels';
 import type { Box, Link, Mask, Op, Solid } from './read';
 
 /**
@@ -21,6 +22,8 @@ export type Mover = {
   at?: Box;
   /** The slides of a carousel that shows one at a time (`pagesOf`). It is a strip at rest too, so that it answers a press at once. */
   slides?: Element[];
+  /** Set for a carousel that is followed wherever the page has it (`carousels.ts`). */
+  ride?: Ride;
 };
 
 /** The most strips at once: each has a picture of its own. */
@@ -96,7 +99,8 @@ export function settleSlides() {
 export const runs = ({ playState, timeline }: Animation) => playState === 'running' && !(timeline && 'source' in timeline) && !(timeline && 'subject' in timeline);
 
 /** Whether a carousel is on its way to another slide. */
-export const turning = ({ element, slides }: Mover) => !!slides && element.isConnected && (driven.has(element) || element.getAnimations().some(runs));
+export const turning = (mover: Mover) => riding(mover) || onItsWay(mover);
+const onItsWay = ({ element, slides }: Mover) => !!slides && element.isConnected && (driven.has(element) || element.getAnimations().some(runs));
 
 /** What moves on a page right now: what slides along, what stirs where it is without end, and the colours that others are on their way to. */
 export function sliding(doc: Document) {
@@ -156,8 +160,13 @@ export const everyOp = (ops: Op[]): Op[] => (ops.some((op) => op.mover) ? ops.fl
 /** Where on a sheet a link is now. */
 export function linkBox(link: Link): Box {
   if (!link.mover) return link;
+  const { box, ride } = link.mover;
+  if (ride) {
+    const at = carried(link, link.mover);
+    const [x, y] = [Math.max(box.x, at.x), Math.max(box.y, at.y)];
+    return { x, y, w: Math.max(0, Math.min(box.x + box.w, at.x + at.w) - x), h: Math.max(0, Math.min(box.y + box.h, at.y + at.h) - y) };
+  }
   const by = slideOf(link.mover.element) ?? { x: 0, y: 0 };
-  const { box } = link.mover;
   const [x, y] = [Math.max(box.x, link.x + by.x), Math.max(box.y, link.y + by.y)];
   return { x, y, w: Math.max(0, Math.min(box.x + box.w, link.x + by.x + link.w) - x), h: Math.max(0, Math.min(box.y + box.h, link.y + by.y + link.h) - y) };
 }

@@ -55,6 +55,52 @@ export const COMMON = /* glsl */ `
   }
 `;
 
+/** For what stands on the slides of a carousel. */
+const RIDES = /* glsl */ `
+#ifdef RIDE
+  /** The window a carousel is seen through, how it lies now against how it was read, and what it stands on. */
+  uniform vec4 uBox;
+  uniform vec4 uPlace;
+  uniform vec2 uOrigin;
+  uniform float uBase;
+  uniform float uSolid;
+  in vec4 span;
+  out vec2 vSeen;
+  vec2 placed(vec2 p) {
+    return uOrigin + (p - uOrigin) * uPlace.zw + uPlace.xy;
+  }
+  // A card goes down to the sheet as the window cuts it off (upOf in carousels.ts).
+  float stands() {
+    vec4 at = vec4(placed(span.xy), placed(span.zw));
+    vec2 most = max(vec2(0.0), min(at.zw, uBox.xy + uBox.zw) - max(at.xy, uBox.xy));
+    vec2 size = max(at.zw - at.xy, vec2(0.001));
+    return smoothstep(0.6, 0.95, most.x * most.y / (size.x * size.y)) * smoothstep(0.9, 0.995, uPlace.z) * smoothstep(0.6, 0.98, uSolid);
+  }
+#endif
+`;
+const RIDES_OVER = /* glsl */ `
+#ifdef RIDE
+  uniform vec4 uBox;
+  uniform vec4 uArea;
+  uniform float uPad;
+  uniform vec3 uUnder;
+  uniform float uSolid;
+  in vec2 vSeen;
+  void seen() {
+    vec2 at = vSeen - uBox.xy;
+    if (at.x < 0.0 || at.y < 0.0 || at.x > uBox.z || at.y > uBox.w) discard;
+  }
+  vec3 pageAt(sampler2D map, vec2 at, float lod) {
+    vec4 ink = lod < 0.0 ? texture(map, at) : textureLod(map, at, lod);
+    return ink.rgb + (1.0 - ink.a) * uUnder;
+  }
+#else
+  vec3 pageAt(sampler2D map, vec2 at, float lod) {
+    return lod < 0.0 ? texture(map, at).rgb : textureLod(map, at, lod).rgb;
+  }
+#endif
+`;
+
 /** Things beside the sheet, which turn or ride, and fade out where there is no room for them (`things.ts`). */
 const BESIDE = /* glsl */ `
   uniform float uTime;
@@ -80,7 +126,7 @@ const BESIDE = /* glsl */ `
   }
 `;
 
-export const solidVertex = /* glsl */ `${COMMON}
+export const solidVertex = /* glsl */ `${COMMON}${RIDES}
   in vec3 position;
   in vec2 uv;
   in vec2 shade;
@@ -94,16 +140,38 @@ export const solidVertex = /* glsl */ `${COMMON}
   void main() {
     float up = rise(seed.x, seed.y);
     float over = hovered(seed.z);
-    float h = position.z * up + min(position.z, 1.0) * over * HOVER;
+    float z = position.z;
     vec2 p = position.xy;
+#ifdef RIDE
+    float k = stands();
+    z = uBase + (z - uBase) * k;
+    over *= k;
+    p = placed(p);
+#endif
+    float h = z * up + min(z, 1.0) * over * HOVER;
     p += vec2(0.62, 0.2) * h * uShadow;
+#ifdef RIDE
+    h = mix(h, uBase * up + 0.25, uShadow);
+    up *= k;
+#else
     h = mix(h, 0.25, uShadow);
+#endif
     vec3 at = bend(p.x, p.y - uScroll, h);
+#ifdef RIDE
+    vSeen = p;
+    vUv = uv;
+#else
     vUv = vec2(uv.x / uTile.x + 0.5, (uv.y - uTile.y) / uTile.z);
+#endif
     vShade = shade;
     vGlow = over;
     vUp = clamp(up, 0.0, 1.0);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+#ifdef RIDE
+    gl_Position.z -= 0.00005 * uShadow * gl_Position.w;
+    // Down on the sheet it is only print, which the strip shows.
+    if (k < 0.04) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+#endif
   }
 `;
 
@@ -129,16 +197,22 @@ export const solidFragment = /* glsl */ `
   in float vGlow;
   in float vUp;
   out vec4 color;
-  ${FALLOFF}
+  ${FALLOFF}${RIDES_OVER}
   void main() {
+#ifdef RIDE
+    seen();
+    vec2 at = (vUv - uArea.xy + uPad) / (uArea.zw + uPad * 2.0);
+#else
+    vec2 at = vUv;
+#endif
     if (uShadow > 0.5) {
       color = vec4(0.0, 0.0, 0.0, uDark * vUp * uOpen);
       return;
     }
     // A wall takes the colour of the piece's own edge, never quite black, so its form still reads.
     float wall = 1.0 - step(0.999, vShade.x);
-    vec3 page = mix(texture(uMap, vUv).rgb, textureLod(uMap, vUv, 4.0).rgb, wall);
-    if (uMix < 1.0) page = mix(texture(uWas, vUv).rgb, page, uMix);
+    vec3 page = mix(pageAt(uMap, at, -1.0), pageAt(uMap, at, 4.0), wall);
+    if (uMix < 1.0) page = mix(pageAt(uWas, at, -1.0), page, uMix);
     float pale = smoothstep(0.35, 0.75, dot(page, vec3(0.3, 0.59, 0.11)));
     vec3 top = page + mix(0.045, 0.0, pale) * vUp * uOpen;
     vec3 side = max(page, vec3(0.13)) * mix(vShade.x, 0.42 + 0.62 * vShade.x, pale) + 0.02;
@@ -205,7 +279,7 @@ export const groundFragment = /* glsl */ `
 `;
 
 /** Words and drawings that stand up as their own outline: copies of the print, one above the other. */
-export const cutVertex = /* glsl */ `${COMMON}
+export const cutVertex = /* glsl */ `${COMMON}${RIDES}
   in vec3 position;
   in vec2 uv;
   in vec3 seed;
@@ -222,17 +296,33 @@ export const cutVertex = /* glsl */ `${COMMON}
     float over = hovered(seed.z);
     float lift = position.z;
     float part = clamp(slab.y, 0.0, 1.0);
-    float h = (slab.x + lift * part) * up + (slab.x > 0.0 ? 1.0 : part) * over * HOVER;
+    float on = slab.x;
     vec2 p = position.xy;
+#ifdef RIDE
+    float k = stands();
+    on = uBase + (on - uBase) * k;
+    lift *= k;
+    over *= k;
+    p = placed(p);
+#endif
+    float h = (on + lift * part) * up + (on > 0.0 ? 1.0 : part) * over * HOVER;
     if (slab.y < 0.0) {
       // That of a low one falls further off as it is lifted, and softens.
       p += slab.y < -1.5 ? vec2(0.4, 0.7) * (lift * up + over * HOVER) : vec2(0.62, 0.2) * lift * up;
       h += 0.25;
     }
     vUv = uv;
+#ifdef RIDE
+    vSeen = p;
+    vPrint = position.xy;
+#else
     vPrint = vec2(p.x / uTile.x + 0.5, (p.y - uTile.y) / uTile.z);
+#endif
     vLayer = slab.y;
     vUp = clamp(up, 0.0, 1.0);
+#ifdef RIDE
+    if (slab.y < 1.0) vUp *= k;
+#endif
     vGlow = over;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(bend(p.x, p.y - uScroll, h), 1.0);
     gl_Position.z -= 0.00006 * gl_Position.w;
@@ -250,8 +340,14 @@ export const cutFragment = /* glsl */ `
   in float vUp;
   in float vGlow;
   out vec4 color;
-  ${FALLOFF}
+  ${FALLOFF}${RIDES_OVER}
   void main() {
+#ifdef RIDE
+    seen();
+    vec2 print = (vPrint - uArea.xy + uPad) / (uArea.zw + uPad * 2.0);
+#else
+    vec2 print = vPrint;
+#endif
     // Its colours come already multiplied by how solid they are.
     vec4 ink = texture(uCuts, vUv);
     if (ink.a < 0.004 && vLayer > 0.0) discard;
@@ -265,17 +361,20 @@ export const cutFragment = /* glsl */ `
       color = vec4(0.0, 0.0, 0.0, soft * uDark * (vLayer < -1.5 ? 0.8 : 1.1) * there * uOpen);
       return;
     }
-    vec3 ground = textureLod(uMap, vPrint, 6.0).rgb * ink.a;
+    vec3 ground = pageAt(uMap, print, 6.0) * ink.a;
     vec3 wall = (ink.rgb * 0.36 + ground * 0.34) * (0.72 + 0.4 * vLayer) + 0.03 * ink.a;
     // Dark letters on a light page have light sides, or the two would run into one another.
     float light = dot(ground, vec3(0.333)) - dot(ink.rgb, vec3(0.333));
     wall = mix(wall, mix(ink.rgb, ground, 0.6 - 0.12 * vLayer), smoothstep(0.2, 0.45, light / max(ink.a, 0.01)));
     vec3 c = mix(wall, ink.rgb, step(0.99, vLayer)) * (1.0 + 0.12 * vGlow);
     color = vec4(c * falloff(), ink.a) * there;
+#ifdef RIDE
+    color *= uSolid;
+#endif
   }
 `;
 
-export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
+export const lineVertex = /* glsl */ `${COMMON}${BESIDE}${RIDES}
   in vec3 position;
   in float alpha;
   in vec3 seed;
@@ -286,9 +385,18 @@ export const lineVertex = /* glsl */ `${COMMON}${BESIDE}
     float there = thereOf(seed.z);
     float up = (seed.x < -9000.0 ? 1.0 : rise(seed.x, seed.y));
     float over = hovered(seed.z);
-    float h = (position.z + ride(spin)) * up + min(position.z, 1.0) * over * HOVER + 0.4;
-    vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
+    float z = position.z;
     vec2 p = position.xy;
+    vAlpha = alpha * smoothstep(0.0, 0.35, up) * (1.0 + over);
+#ifdef RIDE
+    float k = stands();
+    z = uBase + (z - uBase) * k;
+    over *= k;
+    p = placed(p);
+    vSeen = p;
+    vAlpha *= k;
+#endif
+    float h = (z + ride(spin)) * up + min(z, 1.0) * over * HOVER + 0.4;
     if (spin.w != 0.0 && spin.w < 500000.0) {
       p = turned(p - spin.xy, turnOf(spin));
       // The far side falls back, which is what gives a bundle of lines its form.
@@ -308,8 +416,11 @@ export const lineFragment = /* glsl */ `
   in float vAlpha;
   in float vFloor;
   out vec4 color;
-  ${FALLOFF}
+  ${FALLOFF}${RIDES_OVER}
   void main() {
+#ifdef RIDE
+    seen();
+#endif
     float list = (1.0 - smoothstep(uClear * 0.95, uClear * 1.35, gl_FragCoord.x)) * step(1.0, uClear);
     float band = 1.0 - smoothstep(0.2, 0.34, abs(gl_FragCoord.y / uScreen.y - 0.5));
     color = vec4(vec3(1.0), vAlpha * falloff() * smoothstep(0.1, 0.6, uOpen) * (1.0 - list * band * vFloor));
@@ -403,7 +514,9 @@ export const stripFragment = /* glsl */ `
   uniform float uFaded;
   uniform vec4 uArea;
   uniform vec4 uStand;
-  uniform vec2 uShift;
+  uniform vec4 uPlace;
+  uniform vec2 uOrigin;
+  uniform float uAlpha;
   uniform float uPad;
   in vec2 vPage;
   in vec2 vIn;
@@ -411,10 +524,11 @@ export const stripFragment = /* glsl */ `
   out vec4 color;
   ${FALLOFF}
   void main() {
-    vec2 at = vPage - uShift - uArea.xy;
+    vec2 at = (vPage - uPlace.xy - uOrigin) / uPlace.zw + uOrigin - uArea.xy;
     vec4 ink = texture(uMap, (at + uPad) / (uArea.zw + uPad * 2.0));
     if (at.x < 0.0 || at.y < 0.0 || at.x >= uArea.z || at.y >= uArea.w || ink.a < 0.003) discard;
     if (uFaded > 0.5) ink *= texture(uFade, vIn).a;
+    ink *= uAlpha;
     // Lit as what it lies on is.
     vec3 page = ink.rgb / max(ink.a, 0.004);
     float pale = smoothstep(0.35, 0.65, dot(page, vec3(0.3, 0.59, 0.11)));

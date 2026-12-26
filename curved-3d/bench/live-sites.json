@@ -28,5 +28,6 @@
   { "name": "kshv", "chunk": 3, "url": "https://www.kshv.me/" },
   { "name": "ashish", "chunk": 3, "url": "https://www.ashishgogula.in/" },
   { "name": "comeau", "chunk": 3, "url": "https://www.joshwcomeau.com/" },
-  { "name": "akoder", "chunk": 3, "url": "https://akoder.xyz/" }
+  { "name": "akoder", "chunk": 3, "url": "https://akoder.xyz/" },
+  { "name": "licenseseat", "chunk": 4, "url": "https://licenseseat.com/" }
 ]

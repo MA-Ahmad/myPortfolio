@@ -73,5 +73,5 @@ export async function wire(target) {
     writeFileSync(`${file}.json`, JSON.stringify({ status: response.status(), headers }));
   });
   // Asked for last, so it is tried first.
-  await target.route('**/__curved/*', (route) => route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(here, '..', 'dist', route.request().url().split('/').pop()), 'utf8') }));
+  await target.route('**/__curved/*', (route) => route.fulfill({ contentType: 'text/javascript', body: readFileSync(join(process.env.KIT ?? join(here, '..', 'dist'), route.request().url().split('/').pop()), 'utf8') }));
 }

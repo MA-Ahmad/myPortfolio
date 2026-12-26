@@ -23,6 +23,12 @@ const beyond = (op: Op, box: Box) => {
   return b - y > box.h * 1.6 || r - x > box.w * 1.6;
 };
 
+/** Whether it is the card's own by the way the page is built: two parts may lie over each other for a moment, as one tab gives way to the next. */
+const owned = (op: Op, card: Element) => {
+  const from = op.mover?.element ?? op.element;
+  return !from || card.contains(from) || from.contains(card);
+};
+
 /** Whether any of it shows inside the card: what is cut off elsewhere may reach in unseen. */
 const shows = (op: Op, box: Box) => inside(op, box) && !beyond(op, box) && !shell(op, box) && op.clips.every((c) => c.x < op.x + op.w && c.x + c.w > op.x && c.y < Math.min(op.y + op.h, box.y + box.h) && c.y + c.h > Math.max(op.y, box.y));
 
@@ -46,7 +52,7 @@ export function keep(scan: Pick<Scan, 'ops' | 'solids' | 'cuts'>) {
       for (; s; s = s.on) if (s === card) return true;
       return false;
     };
-    const ops = scan.ops.filter((op) => shows(op, card));
+    const ops = scan.ops.filter((op) => shows(op, card) && owned(op, card.element));
     const solids = scan.solids.filter((s) => s !== card && mine(s));
     const cuts = scan.cuts.filter((c) => mine(c.on));
     // A part drawn apart is kept as it was drawn last: its own page element will be gone.

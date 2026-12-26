@@ -3,11 +3,12 @@ import {
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
   PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, WebGLRenderer
 } from 'three';
+import { carried, topOf } from './carousels';
 import { framesOf, type Held } from './panes';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
 import { type Mover, everyOp, linkBox, turning } from './movers';
-import { type Pictures, paint, put, reaches, settle } from './paint';
+import { type Pictures, paint, printCuts, reaches } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
 import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts } from './read';
@@ -169,6 +170,7 @@ export class Stage {
     if (!force && sign(scan) === this.signature) {
       // What a link belongs to may be another element by now.
       this.scan.links = scan.links;
+      this.follow(scan);
       this.frames = framesOf(scan);
       return false;
     }
@@ -178,6 +180,29 @@ export class Stage {
     if (busy()) return null;
     this.build(scan);
     return true;
+  }
+
+  /** Has the carousels go by the elements that make them up now, where the page has made new ones that look the same. */
+  private follow(scan: Scan) {
+    const now = scan.ops.filter((op) => op.mover?.ride);
+    this.scan.ops.filter((op) => op.mover?.ride).forEach(({ mover }, i) => {
+      const next = now[i]?.mover;
+      if (!next) return;
+      const { window, ref, rest, size, alone } = next.ride!;
+      mover!.element = next.element;
+      Object.assign(mover!.ride!, { window, ref, rest, size, alone });
+    });
+  }
+
+  /** What stands on carousels, where it is at this moment. */
+  private riders() {
+    return this.scan.ops.flatMap(({ mover }) => (mover?.ride?.solids ?? []).flatMap((solid) => {
+      const at = carried(solid, mover!);
+      const { box } = mover!;
+      const [x, y] = [Math.max(at.x, box.x), Math.max(at.y, box.y)];
+      const [w, h] = [Math.min(at.x + at.w, box.x + box.w) - x, Math.min(at.y + at.h, box.y + box.h) - y];
+      return w > 4 && h > 4 ? [{ ...solid, x, y, w, h, top: Math.round(topOf(solid, mover!)) }] : [];
+    }));
   }
 
   /** Reads the page only to remember what is on it now, before it is taken away again. */
@@ -433,23 +458,8 @@ export class Stage {
     paint(sheet, tile, density, tile.ops, tile.background, pictures);
     tile.map = this.texture(sheet, false);
     if (tile.packed) {
-      const { items, w, h } = tile.packed;
       const cuts = tile.doc.createElement('canvas');
-      cuts.width = Math.ceil(w * density);
-      cuts.height = Math.ceil(h * density);
-      const g = cuts.getContext('2d')!;
-      settle(g);
-      for (const { cut, x, y, pad } of items) {
-        const { op } = cut;
-        g.setTransform(cuts.width / w, 0, 0, cuts.height / h, 0, 0);
-        g.beginPath();
-        g.save();
-        g.rect(x, y, op.w + pad * 2, op.h + pad * 2);
-        g.clip();
-        g.translate(x + pad - op.x, y + pad - op.y);
-        put(g, { ...op, clips: op.clips.filter((c) => !!c.path) }, density, pictures);
-        g.restore();
-      }
+      printCuts(cuts, tile.packed, density, pictures);
       tile.cuts = this.texture(cuts, true);
     }
     this.dress(tile);
@@ -535,12 +545,27 @@ export class Stage {
     return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
   }
 
+  /** The part under a point of the screen that scrolls sideways by itself on the page. */
+  scrolls(point: { x: number; y: number }): HTMLElement | null {
+    const { x, s } = this.path.unproject(point.x, point.y, 0);
+    const [px, py] = [x + this.scan.width / 2, s + this.middle];
+    const found = this.scan.ops.find(({ mover }) => mover?.ride && px >= mover.box.x && px <= mover.box.x + mover.box.w && py >= mover.box.y && py <= mover.box.y + mover.box.h);
+    const window = found?.mover!.ride!.window as HTMLElement | undefined;
+    return window && window.scrollWidth > window.clientWidth + 8 && /auto|scroll/.test(getComputedStyle(window).overflowX) ? window : null;
+  }
+
+  /** Whether an element is part of a carousel. */
+  carries(element: Element) {
+    return this.scan.ops.some((op) => op.mover?.slides && op.mover.element.contains(element));
+  }
+
   /** Whether nothing stands up where an element of the page is. */
   flat(element: Element) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
+    if (this.scan.ops.some((op) => op.mover?.slides && element.contains(op.mover.element))) return false;
     const down = this.scroller.top + this.scan.parts[0].shift;
     const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
-    return !this.scan.cuts.some((cut) => inside(cut.op)) && !this.scan.solids.some((s) => inside(s) && !(s.w > right - left && s.h > bottom - top));
+    return !this.scan.cuts.some((cut) => inside(cut.op)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !(s.w > right - left && s.h > bottom - top));
   }
 
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
@@ -553,7 +578,7 @@ export class Stage {
       return { x: x + half, y: s + this.middle };
     };
     const ground = under(0);
-    const near = scan.solids.filter((s) => Math.abs(s.y + s.h / 2 - ground.y) < s.h / 2 + 60);
+    const near = [...scan.solids, ...this.riders()].filter((s) => Math.abs(s.y + s.h / 2 - ground.y) < s.h / 2 + 60);
     const heights = [...new Set(near.map((solid) => solid.top))].sort((a, b) => b - a);
     for (const h of heights) {
       const p = under(h);
@@ -715,7 +740,7 @@ export class Stage {
 
 const scanTurns = (scan: Scan) => scan.ops.some((op) => op.mover && turning(op.mover));
 /** Films and canvases are left out: they change by themselves and hold no text. So is a tilt too slight to see. */
-const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'pane' || key === 'slides' || key === 'element' || key === 'on' ? undefined : key === 'turn' && value ? (value as number[]).map((v) => Math.round(v * 100)) : value);
+const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'ride' || key === 'live' || key === 'pane' || key === 'slides' || key === 'element' || key === 'on' ? undefined : key === 'turn' && value ? (value as number[]).map((v) => Math.round(v * 100)) : value);
 /** What a list of things to paint says, but for what stirs all the time. */
 const told = (ops: Op[]) => JSON.stringify(ops.filter((op) => !op.idle), bare);
 const sign = (scan: Scan) => `${scan.width} ${scan.height} ${scan.links.length} ${told(scan.ops)}`;

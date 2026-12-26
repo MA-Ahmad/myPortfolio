@@ -1,16 +1,20 @@
 import {
-  AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, CustomBlending, DoubleSide, GLSL3, type IUniform, LinearFilter, LinearMipmapLinearFilter,
-  Mesh, OneFactor, OneMinusSrcAlphaFactor, RawShaderMaterial, type Texture, Vector2, Vector4, type WebGLRenderer
+  AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, IncrementStencilOp, type IUniform,
+  LinearFilter, LinearMipmapLinearFilter, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor, RawShaderMaterial, type Texture, Vector2, Vector4, type WebGLRenderer
 } from 'three';
+import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
+import { carried, footOf, topOf, whereOf } from './carousels';
 import { Films, type Film } from './films';
-import { type Mover, everyOp, slideOf } from './movers';
-import { type Pictures, clean, put, reaches, settle } from './paint';
+import { type Mover, everyOp } from './movers';
+import { type Pictures, clean, printCuts, put, reaches, settle } from './paint';
 import { changing, touch } from './patches';
-import type { Box, Op, Scan, Solid } from './read';
-import { stripFragment, stripVertex } from './shaders';
+import type { Box, Cut, Op, Scan, Solid } from './read';
+import { cutFragment, cutVertex, lineFragment, lineVertex, solidFragment, solidVertex, stripFragment, stripVertex } from './shaders';
 
 /** One picture holds this much of a strip at most. */
 const CHUNK = 1500;
+/** And this much of a carousel, whose lengths end between two slides: a little at a time while the sheet moves. */
+const LENGTH = 800;
 const PAD = 6;
 /** Strips are in motion, so they need not be as sharp as print. */
 const SHARP = 2;
@@ -27,8 +31,18 @@ let count = 0;
 const names = new WeakMap<Element, number>();
 const nameOf = (element: Element) => names.get(element) ?? (names.set(element, ++count), count);
 
-type Chunk = { area: Box; map: Texture | null; mesh: Mesh<BufferGeometry, RawShaderMaterial> };
-type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number };
+type Chunk = {
+  /** What is painted on it, for a carousel: a length that didn't change keeps its picture though another did. */
+  key: string;
+  area: Box;
+  map: Texture | null;
+  mesh: Mesh<BufferGeometry, RawShaderMaterial>;
+  /** What stands up on this length of a carousel, and the picture of its words and drawings. */
+  up: (Mesh | LineSegments)[];
+  packed: Packed | null;
+  cuts: Texture | null;
+};
+type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number };
 
 /** The sliding parts of a sheet, and whatever the page lays over them. */
 export class Strips {
@@ -59,7 +73,7 @@ export class Strips {
   }
 
   /** Makes the strips of a scan, keeping the pictures of those that haven't changed. Returns what to add to the sheet. */
-  build(scan: Scan, base: Record<string, IUniform>, sign: (ops: Op[]) => string, moving: ReturnType<Strips['pick']>, lifted: Map<Op, Solid>): Mesh[] {
+  build(scan: Scan, base: Record<string, IUniform>, sign: (ops: Op[]) => string, moving: ReturnType<Strips['pick']>, lifted: Map<Op, Solid>): (Mesh | LineSegments)[] {
     const before = new Map(this.all.map((strip) => [strip.key, strip]));
     this.all = [];
     const half = scan.width / 2;
@@ -70,8 +84,9 @@ export class Strips {
       const over = (box: Box, on: Solid | null) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
       if (!mover) {
         if (!moving.has(op)) return;
-        // It lies on the highest piece that holds all of it.
-        const on = lifted.get(op) ?? scan.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && op.x > s.x - 2 && op.y > s.y - 2 && op.x + op.w < s.x + s.w + 2 && op.y + op.h < s.y + s.h + 2 ? s : best), null);
+        // It lies on the highest piece that holds all of it that shows: one may be larger than the card that cuts it to size.
+        const seen = shown(op);
+        const on = lifted.get(op) ?? scan.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, seen) ? s : best), null);
         const box = this.film(before, op as Film['op'], null, on, base, half, scan.width);
         const above = box ? over(box, on) : [];
         if (above.length) this.add(before, null, on, box!, above, undefined, base, half, sign);
@@ -82,50 +97,61 @@ export class Strips {
       const x = Math.max(0, mover.box.x);
       const box = { ...mover.box, x, w: Math.min(scan.width, mover.box.x + mover.box.w) - x };
       if (box.w < NOTHING_SMALL || box.h < NOTHING_SMALL) return;
-      this.add(before, mover, on, box, mover.ops.filter((one) => !moving.get(one)?.bare), mover.masks, base, half, sign);
+      const { ride } = mover;
+      if (ride) ride.cuts = ride.cuts.filter((cut) => !moving.has(cut.op));
+      // What stands up as itself isn't printed on the sheet as well.
+      const up = new Set(ride?.cuts.filter((cut) => cut.op.kind === 'text').map((cut) => cut.op));
+      this.add(before, mover, on, box, mover.ops.filter((one) => !moving.get(one)?.bare && !up.has(one)), mover.masks, base, half, sign);
       mover.ops.forEach((one, j) => {
         if (!moving.has(one)) return;
-        const at = this.film(before, one as Film['op'], mover, on, base, half, scan.width);
-        const above = at ? mover.ops.slice(j + 1).filter((other) => !moving.has(other) && other.alpha > 0.02 && reaches(other, one)) : [];
-        if (above.length) this.add(before, null, on, box, above, mover.masks, base, half, sign, mover);
+        const card = ride?.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, shown(one)) ? s : best), null) ?? null;
+        const at = this.film(before, one as Film['op'], mover, card ?? on, base, half, scan.width, card);
+        const above = at ? mover.ops.slice(j + 1).filter((other) => !moving.has(other) && !up.has(other) && other.alpha > 0.02 && reaches(other, one)) : [];
+        if (above.length) this.add(before, null, card ?? on, box, above, mover.masks, base, half, sign, mover, card);
       });
       // What the page paints over it has to lie over it here too, unless it stands up by itself.
+      if (ride && scan.ops.slice(i + 1).some((other) => other.mover?.ride?.window === ride.window)) return;
       const above = over(box, on);
-      if (above.length) this.add(before, null, on, box, above, undefined, base, half, sign);
+      // Clear of the tallest card that passes under it.
+      const tall = ride ? scan.ops.reduce<Solid | null>((best, { mover: one }) => (one?.ride?.window === ride.window ? one.ride.solids : []).reduce((most, s) => (s.top > (most?.top ?? 0) ? s : most), best), null) : null;
+      if (above.length) this.add(before, null, tall ? { ...tall, link: -1 } : on, box, above, undefined, base, half, sign);
     });
     for (const strip of before.values()) this.drop(strip);
-    return this.all.flatMap((strip) => strip.chunks.map((chunk) => chunk.mesh));
+    return this.all.flatMap((strip) => strip.chunks.flatMap((chunk) => [chunk.mesh, ...chunk.up]));
   }
 
-  private add(before: Map<string, Strip>, mover: Mover | null, on: Solid | null, box: Box, ops: Op[], masks: Mover['masks'], base: Record<string, IUniform>, half: number, sign: (ops: Op[]) => string, rides = mover) {
+  private add(before: Map<string, Strip>, mover: Mover | null, on: Solid | null, box: Box, ops: Op[], masks: Mover['masks'], base: Record<string, IUniform>, half: number, sign: (ops: Op[]) => string, rides = mover, foot: Solid | null = null) {
     if (!ops.length) return;
     const again = mover?.again;
     const ends = rides && !again ? { x: Math.min(...ops.map((op) => op.x)), y: Math.min(...ops.map((op) => op.y)), r: Math.max(...ops.map((op) => op.x + op.w)), b: Math.max(...ops.map((op) => op.y + op.h)) } : { x: box.x, y: box.y, r: box.x + box.w, b: box.y + box.h };
     // As far along as it could ever be seen, and no further.
     if (rides && !again) [ends.r, ends.b] = [Math.min(ends.r, ends.x + 14000), Math.min(ends.b, ends.y + 6000)];
-    const key = `${mover ? 'on' : rides ? `along ${nameOf(rides.element)}` : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
+    const ride = mover?.ride;
+    const key = `${ride ? `rides ${nameOf(rides!.element)} ${ride.solids.length} ${ride.cuts.length}` : mover ? 'on' : rides ? `along ${nameOf(rides.element)}` : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
     const kept = before.get(key);
     before.delete(key);
-    const strip: Strip = { key, mover, rides, film: null, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0 };
+    const strip: Strip = { key, mover, rides, film: null, foot, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0 };
     if (kept) kept.fade = null;
     if (!strip.fade && masks?.length) strip.fade = this.fade(box, masks);
     const uniforms = {
       ...base,
       uBox: { value: new Vector4(box.x - half, box.y, box.w, box.h) },
       uStand: { value: new Vector4(on?.top ?? 0, on?.cy ?? 0, on?.delay ?? 0, on ? on.link : -1) },
-      uShift: { value: new Vector2() },
+      ...placeOf(rides, half),
       uFade: { value: strip.fade },
       uFaded: { value: strip.fade ? 1 : 0 },
       uNear: { value: mover ? 0.00003 : 0.00004 }
     };
     const [across, down] = again ? [1, 1] : [Math.max(1, Math.ceil((ends.r - ends.x) / CHUNK)), Math.max(1, Math.ceil((ends.b - ends.y) / CHUNK))];
     const [w, h] = [(ends.r - ends.x) / across, (ends.b - ends.y) / down];
-    for (let j = 0; j < down; j++) {
-      for (let i = 0; i < across; i++) {
-        const area = { x: ends.x + i * w, y: ends.y + j * h, w, h };
-        const own = kept?.chunks[strip.chunks.length];
+    const areas = ride ? lengths(ride.slides, ends) : Array.from({ length: down * across }, (_, n) => ({ x: ends.x + (n % across) * w, y: ends.y + Math.floor(n / across) * h, w, h }));
+    {
+      for (const [n, area] of areas.entries()) {
+        const name = ride ? `${Object.values(area)} ${this.density} ${sign(ops.filter((op) => reaches(op, wider(area))))} ${sign(ride.cuts.map((cut) => cut.op).filter((op) => reaches(op, area)))}` : '';
+        const own = kept?.chunks[n] ?? (ride ? [...before.values()].flatMap((old) => (old.rides?.ride?.window === ride.window ? old.chunks : [])).find((one) => one.key === name && one.map) : undefined);
         const map = own?.map ?? null;
-        if (own) own.map = null;
+        const cuts = own?.cuts ?? null;
+        if (own) own.map = own.cuts = null;
         const material = new RawShaderMaterial({
           glslVersion: GLSL3, vertexShader: stripVertex, fragmentShader: stripFragment, side: DoubleSide, transparent: true, depthWrite: false,
           blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
@@ -135,14 +161,16 @@ export class Strips {
         mesh.frustumCulled = false;
         // Each over the ones before it.
         mesh.renderOrder = 3.5 + Math.min(0.4, this.all.length * 0.002);
-        strip.chunks.push({ area, map, mesh });
+        const chunk: Chunk = { key: name, area, map, mesh, up: [], packed: null, cuts };
+        if (ride) this.raise(chunk, mover, half, areas);
+        strip.chunks.push(chunk);
       }
     }
     this.all.push(strip);
   }
 
   /** A picture that moves by itself, in a window of its own. Returns where that is. */
-  private film(before: Map<string, Strip>, op: Film['op'], rides: Mover | null, on: Solid | null, base: Record<string, IUniform>, half: number, width: number): Box | null {
+  private film(before: Map<string, Strip>, op: Film['op'], rides: Mover | null, on: Solid | null, base: Record<string, IUniform>, half: number, width: number, foot: Solid | null = null): Box | null {
     const cut = (from: Box, by: Box) => {
       const [x, y] = [Math.max(from.x, by.x), Math.max(from.y, by.y)];
       return { x, y, w: Math.min(from.x + from.w, by.x + by.w) - x, h: Math.min(from.y + from.h, by.y + by.h) - y };
@@ -157,7 +185,7 @@ export class Strips {
     const film: Film = kept?.film ?? { op, next: 0, rest: 0, time: -1, ready: false, cost: 0, paint: () => {} };
     film.op = op;
     const masks = rides?.masks;
-    const strip: Strip = { key, mover: null, rides, film, box, ops: [op], chunks: [], fade: kept?.fade ?? null, stale: false, next: 0, news: 0 };
+    const strip: Strip = { key, mover: null, rides, film, foot, box, ops: [op], chunks: [], fade: kept?.fade ?? null, stale: false, next: 0, news: 0 };
     if (kept) kept.fade = null;
     if (!strip.fade && masks?.length) strip.fade = this.fade(box, masks);
     const map = kept?.chunks[0].map ?? null;
@@ -169,14 +197,14 @@ export class Strips {
         ...base,
         uBox: { value: new Vector4(box.x - half, box.y, box.w, box.h) },
         uStand: { value: new Vector4(on?.top ?? 0, on?.cy ?? 0, on?.delay ?? 0, on ? on.link : -1) },
-        uShift: { value: new Vector2() }, uFade: { value: strip.fade }, uFaded: { value: strip.fade ? 1 : 0 }, uNear: { value: 0.00004 },
+        ...placeOf(rides, half), uFade: { value: strip.fade }, uFaded: { value: strip.fade ? 1 : 0 }, uNear: { value: 0.00004 },
         uMap: { value: map }, uArea: { value: new Vector4(area.x - half, area.y, area.w, area.h) }, uPad: { value: 0 }
       }
     });
     const mesh = new Mesh(sheet(box, half), material);
     mesh.frustumCulled = false;
     mesh.renderOrder = 3.5 + Math.min(0.4, this.all.length * 0.002);
-    const chunk: Chunk = { area, map, mesh };
+    const chunk: Chunk = { key: '', area, map, mesh, up: [], packed: null, cuts: null };
     strip.chunks.push(chunk);
     // Its edges are cut as finely as the page's even where it is coarse itself.
     const scale = Math.min(SHARP, Math.max(1, this.films.fine(op)), Math.sqrt(FILM / (area.w * area.h)));
@@ -193,7 +221,11 @@ export class Strips {
       film.cost = film.cost ? film.cost * 0.7 + took * 0.3 : Math.min(took, 6);
     };
     // What it showed when the page was read, until it moves.
-    if (!map) film.paint(op);
+    if (!map) {
+      film.paint(op);
+      // A canvas may be empty between two frames, so it is painted once more as it is drawn, even if it never changes.
+      if (op.live?.tagName === 'CANVAS') film.ready = false;
+    }
     this.all.push(strip);
     return box;
   }
@@ -202,12 +234,13 @@ export class Strips {
   update(low: number, high: number, moving: boolean) {
     const playing: Film[] = [];
     let ahead = !moving;
+    let painted = false;
     for (const strip of this.all) {
       const { box, mover, rides } = strip;
       const off = Math.max(0, low - box.y - box.h, box.y - high);
       if (off > 500) {
         if (off > 4000 && !strip.film) for (const chunk of strip.chunks) this.empty(chunk);
-        for (const chunk of strip.chunks) chunk.mesh.visible = false;
+        for (const chunk of strip.chunks) show(chunk, false);
         continue;
       }
       if (mover?.again) {
@@ -216,13 +249,20 @@ export class Strips {
         else this.renew(strip);
         continue;
       }
-      const shift = (rides?.element.isConnected && slideOf(rides.element)) || null;
+      const at = rides?.element.isConnected ? whereOf(rides) : null;
+      const from = rides?.ride?.slides[0] ?? { x: 0, y: 0 };
       for (const chunk of strip.chunks) {
         const { area, mesh } = chunk;
         const { uniforms } = mesh.material;
-        if (shift) uniforms.uShift.value.set(shift.x, shift.y);
-        const at = uniforms.uShift.value as Vector2;
-        const near = (by: number) => area.x + at.x < box.x + box.w + by && area.x + area.w + at.x > box.x - by && area.y + at.y < box.y + box.h + by && area.y + area.h + at.y > box.y - by;
+        const place = uniforms.uPlace.value as Vector4;
+        if (at) {
+          place.set(at.x, at.y, at.sx, at.sy);
+          uniforms.uAlpha.value = at.alpha;
+          if (strip.foot) uniforms.uStand.value.x = topOf(strip.foot, rides!);
+        }
+        const now = { x: from.x + (area.x - from.x) * place.z + place.x, y: from.y + (area.y - from.y) * place.w + place.y, w: area.w * place.z, h: area.h * place.w };
+        const clear = uniforms.uAlpha.value < 0.004;
+        const near = (by: number) => !(clear && !by) && now.x < box.x + box.w + by && now.x + now.w > box.x - by && now.y < box.y + box.h + by && now.y + now.h > box.y - by;
         if (strip.film) {
           if (strip.stale && strip.film.time < 0) strip.film.paint(strip.film.op);
           mesh.visible = !!chunk.map && near(0);
@@ -230,13 +270,17 @@ export class Strips {
           continue;
         }
         const wanted = !chunk.map || strip.stale;
-        if (wanted && near(400)) this.paint(strip, chunk);
+        // One that is only near waits for a frame with nothing else to paint.
+        if (wanted && near(400) && (near(0) || !painted)) {
+          painted = true;
+          this.paint(strip, chunk);
+        }
         else if (wanted && ahead && rides?.slides) {
           // All of a carousel is there before it is asked to move, a little of it in each frame.
           ahead = false;
           this.paint(strip, chunk);
         }
-        mesh.visible = !!chunk.map && near(0);
+        show(chunk, !!chunk.map && near(0));
       }
       strip.stale = false;
     }
@@ -283,8 +327,7 @@ export class Strips {
 
   private paint(strip: Strip, chunk: Chunk) {
     this.empty(chunk);
-    const { area } = chunk;
-    const wide = { x: area.x - PAD, y: area.y - PAD, w: area.w + PAD * 2, h: area.h + PAD * 2 };
+    const wide = wider(chunk.area);
     // A carousel is at rest most of the time, and is read then: as sharp as the sheet it lies on.
     const scale = Math.min(strip.rides?.slides ? this.density : SHARP, 4096 / wide.w, 4096 / wide.h);
     const canvas = canvasOf(wide, scale);
@@ -292,6 +335,59 @@ export class Strips {
     for (const op of strip.ops) if (reaches(op, wide)) put(g, op, scale, this.pictures);
     chunk.map = this.texture(canvas);
     chunk.mesh.material.uniforms.uMap.value = chunk.map;
+    if (!chunk.packed) return;
+    const drawn = document.createElement('canvas');
+    printCuts(drawn, chunk.packed, this.density, this.pictures);
+    chunk.cuts = this.texture(drawn);
+    for (const { material } of chunk.up) if ((material as RawShaderMaterial).uniforms.uCuts) (material as RawShaderMaterial).uniforms.uCuts.value = chunk.cuts;
+  }
+
+  /** Stands up what is raised on one length of a carousel, to go along with it. */
+  private raise(chunk: Chunk, mover: Mover, half: number, areas: Box[]) {
+    const ride = mover.ride!;
+    const { area, mesh, cuts } = chunk;
+    const mine = (one: Box) => areas.findIndex((a) => one.x + one.w / 2 < a.x + a.w && one.y + one.h / 2 < a.y + a.h) === areas.indexOf(area);
+    const solids = ride.solids.filter(mine);
+    const drawn = ride.cuts.filter((cut) => mine(cut.op));
+    const pale = brightness(ride.ground);
+    // The very same values as those of the print, so that all of it moves as one.
+    const uniforms: Record<string, IUniform> = {
+      ...mesh.material.uniforms, uSolid: mesh.material.uniforms.uAlpha, uBase: { value: mover.on?.top ?? 0 }, uUnder: { value: pale.color }, uDark: { value: pale.light > 0.5 ? 0.26 : 0.5 },
+      uShadow: { value: 0 }, uWas: { value: null }, uMix: { value: 1 }, uTile: { value: new Vector4(1, 0, 1, 0) }, uCuts: { value: cuts }
+    };
+    const spanOf = (box: Box) => [box.x - half, box.y, box.x + box.w - half, box.y + box.h];
+    const footed = (solid: Solid) => spanOf(footOf(solid));
+    const add = (geometry: BufferGeometry, spans: number[][] | null, vertexShader: string, fragmentShader: string, order: number, more: object = {}, extra: Record<string, IUniform> = {}, line = false) => {
+      if (spans) geometry.setAttribute('span', new BufferAttribute(new Float32Array(spans.flat()), 4));
+      const material = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms: { ...uniforms, ...extra }, defines: { RIDE: '' }, side: DoubleSide, ...more });
+      const one = line ? new LineSegments(geometry, material) : new Mesh(geometry, material);
+      one.frustumCulled = false;
+      one.renderOrder = order;
+      one.visible = false;
+      chunk.up.push(one);
+    };
+    if (solids.length) {
+      const [triangles, lines] = [new Triangles(), new Lines()];
+      const [spans, edges]: number[][][] = [[], []];
+      for (const solid of solids) {
+        addSolid(triangles, lines, solid, half, solid.link);
+        const span = footed(solid);
+        while (spans.length < triangles.position.length / 3) spans.push(span);
+        while (edges.length < lines.position.length / 3) edges.push(span);
+      }
+      add(triangles.geometry(), spans, solidVertex, solidFragment, 3.45);
+      add(triangles.geometry(), spans, solidVertex, solidFragment, 3.95, {
+        transparent: true, depthWrite: false, stencilWrite: true, stencilFunc: EqualStencilFunc, stencilRef: 0, stencilZPass: IncrementStencilOp
+      }, { uShadow: { value: 1 } });
+      add(lines.geometry(), edges, lineVertex, lineFragment, 5, { transparent: true, depthWrite: false }, {}, true);
+    }
+    if (drawn.length) {
+      chunk.packed = pack(drawn, Math.min(2000, 3600 / this.density));
+      const geometry = buildCuts(chunk.packed, half, (cut: Cut) => (cut.on && cut.on.link >= 0 ? cut.on.link : cut.link), (cut) => (cut.on?.ride ? footed(cut.on) : spanOf(cut.op)));
+      add(geometry, null, cutVertex, cutFragment, 4, {
+        transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor
+      });
+    }
   }
 
   private fade(box: Box, masks: NonNullable<Mover['masks']>) {
@@ -317,15 +413,18 @@ export class Strips {
 
   private empty(chunk: Chunk) {
     chunk.map?.dispose();
-    chunk.map = null;
+    chunk.cuts?.dispose();
+    chunk.map = chunk.cuts = null;
   }
 
   private drop(strip: Strip) {
     strip.fade?.dispose();
     for (const chunk of strip.chunks) {
       this.empty(chunk);
-      chunk.mesh.geometry.dispose();
-      chunk.mesh.material.dispose();
+      for (const { geometry, material } of [chunk.mesh, ...chunk.up]) {
+        geometry.dispose();
+        (material as RawShaderMaterial).dispose();
+      }
     }
   }
 
@@ -333,6 +432,52 @@ export class Strips {
     this.all.forEach((strip) => this.drop(strip));
     this.all = [];
   }
+}
+
+/** What tells the shaders where a sliding part is now. */
+function placeOf(rides: Mover | null, half: number): Record<string, IUniform> {
+  const from = rides?.ride?.slides[0];
+  return { uPlace: { value: new Vector4(0, 0, 1, 1) }, uOrigin: { value: new Vector2(from ? from.x - half : 0, from ? from.y : 0) }, uAlpha: { value: 1 } };
+}
+
+const wider = ({ x, y, w, h }: Box): Box => ({ x: x - PAD, y: y - PAD, w: w + PAD * 2, h: h + PAD * 2 });
+
+function show({ mesh, up }: Chunk, on: boolean) {
+  mesh.visible = on;
+  for (const one of up) one.visible = on;
+}
+
+const holds = (s: Box, op: Box) => op.x > s.x - 2 && op.y > s.y - 2 && op.x + op.w < s.x + s.w + 2 && op.y + op.h < s.y + s.h + 2;
+
+/** Cuts a carousel into lengths for a picture each, never through a slide. */
+function lengths(slides: Box[], ends: { x: number; y: number; r: number; b: number }): Box[] {
+  const down = ends.b - ends.y > ends.r - ends.x && slides.length > 1 && Math.abs(slides[1].x - slides[0].x) < 24;
+  const [from, to] = down ? [ends.y, ends.b] : [ends.x, ends.r];
+  const spans = slides.map((s) => (down ? [s.y, s.y + s.h] : [s.x, s.x + s.w])).sort((a, b) => a[0] - b[0]);
+  const breaks = [from];
+  spans.forEach(([, end], i) => {
+    const next = spans[i + 1];
+    const last = breaks[breaks.length - 1];
+    if (next && next[0] >= end - 1 && next[1] - last > LENGTH && end < to) breaks.push((end + next[0]) / 2);
+  });
+  breaks.push(to);
+  return breaks.slice(1).map((end, i) => (down ? { x: ends.x, y: breaks[i], w: ends.r - ends.x, h: end - breaks[i] } : { x: breaks[i], y: ends.y, w: end - breaks[i], h: ends.b - ends.y }));
+}
+
+function brightness(css: string) {
+  const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+  g.fillStyle = css;
+  g.fillRect(0, 0, 1, 1);
+  const [r, green, b] = [...g.getImageData(0, 0, 1, 1).data].map((v) => v / 255);
+  return { color: new Color().setRGB(r, green, b), light: r * 0.3 + green * 0.59 + b * 0.11 };
+}
+
+/** What is left of something once it is cut to size. */
+function shown(op: Op): Box {
+  return op.clips.filter((c) => !c.turn).reduce<Box>((box, c) => {
+    const [x, y] = [Math.max(box.x, c.x), Math.max(box.y, c.y)];
+    return { x, y, w: Math.min(box.x + box.w, c.x + c.w) - x, h: Math.min(box.y + box.h, c.y + c.h) - y };
+  }, op);
 }
 
 function canvasOf(box: Box, scale: number) {

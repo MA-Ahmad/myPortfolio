@@ -184,7 +184,8 @@ export function pack(cuts: Cut[], widest: number): Packed {
 }
 
 /** The standing copies of each cut-out, lowest first so that they cover one another in turn. */
-export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => number) {
+export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => number, spanOf?: (cut: Cut) => number[]) {
+  const spans: number[] = [];
   const position: number[] = [];
   const uv: number[] = [];
   const seed: number[] = [];
@@ -209,6 +210,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
           uv.push((x + (px ? op.w + pad * 2 : 0)) / packed.w, (y + py) / packed.h);
           seed.push(cut.cy, cut.delay, id);
           slab.push(base, low ? (layer < 0 ? -2 : 2) : up);
+          if (spanOf) spans.push(...spanOf(cut));
         }
       }
     }
@@ -218,5 +220,6 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
   geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
   geometry.setAttribute('seed', new BufferAttribute(new Float32Array(seed), 3));
   geometry.setAttribute('slab', new BufferAttribute(new Float32Array(slab), 2));
+  if (spanOf) geometry.setAttribute('span', new BufferAttribute(new Float32Array(spans), 4));
   return geometry;
 }

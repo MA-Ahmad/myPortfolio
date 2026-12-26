@@ -4,8 +4,10 @@ type Live = HTMLCanvasElement | HTMLVideoElement;
 const stills = new WeakMap<Live, HTMLCanvasElement>();
 
 const looking = new WeakSet<Live>();
-/** Ones that stayed empty for as long as they were looked at, and aren't asked again. */
-const empty = new WeakSet<Live>();
+/** Ones that stayed empty for as long as they were looked at, and when that was: they are left alone for a while. */
+const empty = new WeakMap<Live, number>();
+const AGAIN_MS = 9000;
+const given = (live: Live) => performance.now() - (empty.get(live) ?? -1e6) < AGAIN_MS;
 
 /** Whether an element is being asked to draw, or holds one that is. */
 export const nudged = (element: Element) => [element, ...element.children].some((one) => looking.has(one as Live));
@@ -73,7 +75,7 @@ export function capture(canvas: HTMLCanvasElement, first: boolean) {
 export function hold(lives: Iterable<Live | undefined>, late: (live: Live) => void) {
   return Promise.all(
     [...new Set(lives)].map((live) => {
-      if (live?.tagName !== 'CANVAS' || stills.has(live) || looking.has(live) || empty.has(live)) return;
+      if (live?.tagName !== 'CANVAS' || stills.has(live) || looking.has(live) || given(live)) return;
       looking.add(live);
       const canvas = live as HTMLCanvasElement;
       if (!canvas.width || !canvas.height || !blank(canvas)) return void looking.delete(live);
@@ -129,7 +131,7 @@ export function hold(lives: Iterable<Live | undefined>, late: (live: Live) => vo
           done();
         }, HOLD_MS);
         setTimeout(() => {
-          if (!over) empty.add(canvas);
+          if (!over) empty.set(canvas, performance.now());
           finish();
         }, LOOK_MS);
       });
