@@ -219,6 +219,22 @@ const PAGES = {
     run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; const op = scan.ops.find((o) => o.live?.id === 'c'); return op && [op.x, scan.width - op.x - op.w]; })],
     good: (now, [edges]) => now.width < 1100 && edges?.every((by) => by > 0 && by < 40)
   },
+  // A menu that fades out on the way down the page is still at its top on the sheet; so is an opening taken apart by a number on the page itself.
+  fades: {
+    html: page(`<header id="h" style="position:fixed;top:0;left:0;width:100%;height:60px;transition:all .3s;z-index:3"><a href="/a">Menu word</a></header><div style="position:fixed;top:0;left:0;width:100%;height:560px"><h1 style="padding-top:120px;opacity:calc(1 - var(--gone,0))">Opening words</h1></div><main style="position:relative;margin-top:600px;background:#fff">${filler}${filler}${filler}</main><script>addEventListener('scroll',()=>{const d=scrollY>200;h.style.opacity=d?0:1;h.style.visibility=d?'hidden':'visible';document.documentElement.style.setProperty('--gone',d?1:0)})</script>`),
+    run: [rest(2500), async (tab) => {
+      await tab.evaluate(() => (__curved3d.track.scrollTop = 1200));
+      await tab.waitForTimeout(1500);
+      await tab.evaluate(() => (document.querySelector('main p').textContent = 'Something new'));
+      await tab.waitForTimeout(2500);
+    }],
+    good: (now) => /Something new/.test(now.words) && /Menu word/.test(now.words + now.raised) && /Opening words/.test(now.words + now.raised)
+  },
+  // On a page of one screen, what is read out as it changes or holds a closed window belongs to the page all the same.
+  aloud: {
+    html: page(`<div style="position:fixed;inset:0;background:#123"></div><nav style="position:fixed;left:0;top:0;width:90px;height:100%;color:#fff"><a href="/a">Sidebar</a><dialog>Closed</dialog></nav><div aria-live="polite" style="position:fixed;right:20px;top:80px;color:#fff">Caption</div><h1 style="position:relative;margin-left:200px;color:#fff">One</h1>`),
+    good: (now) => /Sidebar/.test(now.words + now.raised) && /Caption/.test(now.words + now.raised) && !/Closed/.test(now.words)
+  },
   // A canvas without see-through parts reads as black once its frame is on the screen. The ground after the foot takes its colour too.
   opaque: {
     html: page(`<main style="width:auto"><h1>Scene at the foot</h1>${filler}</main><canvas id="c" width="600" height="400" style="display:block;width:100vw;height:400px"></canvas><script>const g=c.getContext('webgl',{alpha:false});let n=0;const draw=()=>{g.clearColor(0.2,0.8+0.1*Math.sin(n++/9),0.3,1);g.clear(16384);requestAnimationFrame(draw)};setTimeout(draw,2500)</script>`),

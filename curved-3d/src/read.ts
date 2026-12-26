@@ -427,6 +427,8 @@ function settled(scroller: Scroller) {
   const layer = openings.get(scroller.root.ownerDocument);
   if (!layer?.isConnected) return null;
   const parts = [layer, ...layer.querySelectorAll('*')].slice(0, 600);
+  // Many only note on the page itself how far it has come, and the opening goes by that.
+  for (let at = layer.parentElement; at; at = at.parentElement) parts.push(at);
   if (scroller.top < 8) return void styles.set(layer, new Map(parts.map((part) => [part, part.getAttribute('style')])));
   const had = styles.get(layer);
   if (!had) return null;
@@ -453,9 +455,11 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
   const letGo = unstick(stuck);
   const leave = across && stack(across, scroller);
   const back = settled(scroller);
+  const down = brought(scroller);
   lane = across;
   return () => {
     lane = null;
+    down?.();
     back?.();
     leave?.();
     letGo();
@@ -464,6 +468,30 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
 
 /** The bars held to the top of the window that have been read. */
 const bars = new WeakSet<Element>();
+/** Those that were in full sight while the page was at its top. */
+const always = new Set<HTMLElement>();
+
+/** Many fade such a bar out on the way down the page. On the sheet it lies at the top, where nobody has scrolled. */
+function brought(scroller: Scroller) {
+  if (scroller.top < 8) return null;
+  const gone = (bar: Element) => getComputedStyle(bar).visibility === 'hidden' || parseFloat(getComputedStyle(bar).opacity) < 0.95;
+  const here = [...always].filter((bar) => (bar.isConnected && scroller.root.ownerDocument === bar.ownerDocument) || (always.delete(bar), false));
+  const back = here.filter(gone).map((bar) => {
+    const was = bar.getAttribute('style');
+    bar.style.setProperty('transition', 'none', 'important');
+    const still = bar.getAttribute('style')!;
+    bar.style.setProperty('opacity', '1', 'important');
+    bar.style.setProperty('visibility', 'visible', 'important');
+    return () => {
+      bar.setAttribute('style', still);
+      // Or it would fade once more, and be taken for something new.
+      void getComputedStyle(bar).opacity;
+      if (was === null) bar.removeAttribute('style');
+      else bar.setAttribute('style', was);
+    };
+  });
+  return () => back.forEach((put) => put());
+}
 
 /** Where the bars at the top of the window are while the page is at its top. */
 const tops = new WeakMap<Element, number>();
@@ -1116,7 +1144,9 @@ class Reader {
     if (element === this.scroller.root || element === carrierOf(this.scroller)) return true;
     if (!this.source.first || (this.scroller.most >= 4 && !this.staged)) return false;
     if (this.source.last && this.onScreen) return true;
-    return !element.matches(OVER) && !element.querySelector(`:scope>:is(${OVER})`);
+    // A window that is closed says nothing of what holds it, nor does being read out make a note of a part.
+    const over = (one: Element) => one.matches(OVER) && !(one.matches('[aria-live],[role=status]') && one.textContent!.trim() && !one.matches('[class*=toast i]')) && look(one).display !== 'none';
+    return !over(element) && ![...element.children].some(over);
   }
 
   /** Whether the page is a single screen under one picture, like a desktop: all that is fixed to the window is part of it. */
@@ -1398,6 +1428,7 @@ const far = (part: Element) => {
       if (top > 60 || (rect.height > 180 && !bars.has(element)) || (rect.width < 200 && !mark) || style.visibility === 'hidden') return;
       if (!this.source.first) return;
       bars.add(element);
+      if (this.scroller.top < 8 && parseFloat(style.opacity) >= 0.95) always.add(element as HTMLElement);
       this.held.push(element);
       const y = this.offset.y;
       this.offset.y = this.tucked(element, rect);

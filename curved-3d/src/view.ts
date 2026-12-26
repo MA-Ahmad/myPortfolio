@@ -231,6 +231,8 @@ export class View {
   private woken = 0;
   /** When it last took the page somewhere. */
   private walked = -1e4;
+  /** Pages that smooth their scrolling go on moving for a while after each step of the walk, and that isn't the visitor either. */
+  private strolling = false;
 
   /**
    * More of the page is in sight on the sheet than in a window, and many pages leave a part empty until it
@@ -255,7 +257,7 @@ export class View {
       this.walked = performance.now();
     };
     // What it does on the way, such as folding its menu up, is not for the sheet.
-    this.waking = true;
+    this.waking = this.strolling = true;
     if (from > step / 2 && !this.gone) {
       // The visitor is already some way down: what it has at its top is what tells whether it takes things away.
       to(0);
@@ -297,6 +299,10 @@ export class View {
         window.setTimeout(() => {
           this.waking = false;
           this.again(false, true);
+          if (wait < 1000 || this.sweeping || !this.strolling) return;
+          // Where the page went by itself meanwhile, it comes back to where the sheet is.
+          this.strolling = false;
+          if (performance.now() - this.moved > 300) this.sync();
         }, wait)
       );
   };
@@ -535,7 +541,7 @@ export class View {
     hush(1500);
     this.acts.wake();
     this.pressed = performance.now();
-    this.waking = false;
+    this.waking = this.strolling = false;
     this.busy = 0;
     // Before the first frame of a carousel's way, so that nothing is left to do while it moves.
     if (this.root.dataset.phase === 'open' && this.turns() && !this.rides()) this.now();
@@ -599,7 +605,7 @@ export class View {
     window.addEventListener('scroll', (event) => {
       if (event.target !== (scroller.inner ? scroller.root : document)) return;
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
-      if (this.fronts.open || this.sweeping || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
+      if (this.fronts.open || this.sweeping || this.strolling || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
