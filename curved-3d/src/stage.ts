@@ -338,8 +338,10 @@ export class Stage {
     this.pages.read(this.scroller, this.pictures);
   }
 
+  private carryOn = () => {};
   private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
     this.strips.late(src);
+    if (this.scan?.ops.some((op) => op.kind === 'image' && (op.src === src || op.live === src) && op.w > this.scan!.width * 0.9)) this.carryOn();
     for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || op.masks?.some((mask) => mask.src === src))) tile.stale = true;
   };
 
@@ -456,8 +458,9 @@ export class Stage {
     // The sheet runs on past its top and its end, in the colour the page has there, and off the screen.
     const [topColor, endColor] = [this.edgeColor(scan, 0), this.edgeColor(scan, scan.height - 1)];
     const plain = (color: Rgb): Uniforms => ({ ...base, uMapped: { value: 0 }, uMap: { value: null }, uWas: { value: null }, uMix: { value: 1 }, uTile: { value: new Vector3(1, 0, 1) }, uGround: { value: new Color().setRGB(...color) } });
-    objects.push(this.mesh(strip(half + scan.gutter, -3200, 0), groundVertex, groundFragment, plain(topColor), 0));
-    objects.push(this.mesh(strip(half + scan.gutter, scan.height, scan.height + 3200), groundVertex, groundFragment, plain(endColor), 0));
+    const ends = [plain(topColor), plain(endColor)];
+    objects.push(this.mesh(strip(half + scan.gutter, -3200, 0), groundVertex, groundFragment, ends[0], 0));
+    objects.push(this.mesh(strip(half + scan.gutter, scan.height, scan.height + 3200), groundVertex, groundFragment, ends[1], 0));
 
     const dot = (color: Rgb) => new Vector3(...(color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11 > 0.5 ? [0.1, 0.1, 0.12] : [1, 1, 1.03]));
     // The progress line, down the middle of the right-hand gutter.
@@ -468,12 +471,20 @@ export class Stage {
       objects.push(this.mesh(strip(TRACK_REACH, -40, scan.height + 40), trackVertex, trackFragment, { ...base, uDot: { value: dot(scan.ground) }, uTrack: { value: this.track }, uStops: { value: stops }, uLength: { value: scan.height } }, 6, { transparent: true, depthWrite: false }));
     }
 
+    const dots: { value: Vector3 }[] = [];
+    // A picture across the top or the foot that comes later than the sheet brings its colour along.
+    this.carryOn = () =>
+      [this.edgeColor(scan, 0), this.edgeColor(scan, scan.height - 1)].forEach((color, i) => {
+        (ends[i].uGround.value as Color).setRGB(...color);
+        if (dots[i]) dots[i].value = dot(color);
+      });
     const phone = this.view.width < 768;
     if (this.settings.stars !== false) {
-      const starlight = (from: number, to: number, size: number, color: Rgb, more: Uniforms) => {
+      const starlight = (from: number, to: number, size: number, color: Rgb, more: Uniforms, uDot = { value: dot(color) }) => {
+        dots.push(uDot);
         // A whole number of cells across the column.
         const uPitch = { value: scan.width / Math.round(scan.width / size) };
-        objects.push(this.mesh(strip(half, from, to), pixelVertex, pixelFragment, { ...base, uPitch, uDot: { value: dot(color) }, ...more }, 0.5, { transparent: true, depthWrite: false }));
+        objects.push(this.mesh(strip(half, from, to), pixelVertex, pixelFragment, { ...base, uPitch, uDot, ...more }, 0.5, { transparent: true, depthWrite: false }));
       };
       const k = Math.max(1, 1.2 / near);
       // From one edge of the screen to the page: where that edge is moves with the curve, see `horizon`.

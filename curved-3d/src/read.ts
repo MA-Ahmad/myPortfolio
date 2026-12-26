@@ -102,6 +102,8 @@ export type Scan = {
   find: (selector: string) => Box | null;
   /** Things worth telling whoever sets the site up. */
   remarks: string[];
+  /** Whether a part of it lies where the window is, and so can't be read while the page is taken elsewhere. */
+  scene: boolean;
 };
 
 const FLAT: Radii = [0, 0, 0, 0];
@@ -277,7 +279,8 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
       }
       return null;
     },
-    remarks: all('remarks')
+    remarks: all('remarks'),
+    scene: parts.some((part) => part.scene)
   };
 }
 
@@ -1004,7 +1007,8 @@ class Reader {
         const box = element && this.boxOf(element.getBoundingClientRect());
         return box && box.w > 0 ? box : null;
       },
-      remarks: this.remarks
+      remarks: this.remarks,
+      scene: this.staged || scenes.length > 0
     };
   }
 
@@ -1141,7 +1145,12 @@ class Reader {
       return [...this.scope.querySelectorAll('*')].some((one) => {
         if (look(one).position !== 'fixed') return false;
         const { width, height } = one.getBoundingClientRect();
-        return width > scroller.width * 0.9 && height > scroller.view * 0.9 && !!one.textContent!.trim();
+        // One that holds a long page and moves it along as the window scrolls is that page, and no scene.
+const far = (part: Element) => {
+          const box = part.getBoundingClientRect();
+          return box.width > 40 && box.height > 8 && (box.left > scroller.width * 2 || box.right < -scroller.width || box.top > scroller.view * 2 || box.bottom < -scroller.view);
+        };
+        return width > scroller.width * 0.9 && height > scroller.view * 0.9 && !!one.textContent!.trim() && ![...one.querySelectorAll('*')].slice(0, 600).some(far);
       });
     })());
   }
@@ -1332,7 +1341,9 @@ class Reader {
     const pages = this.mover ? null : pagesOf(element, style);
     // The bar at the top that is put away and brought back slides too, but on the sheet it stays.
     const bar = tops.has(element) && element.matches('header,nav,:has(header,nav)');
-    if ((pages || (this.moving.slides.has(element) && !bar)) && !this.rows.has(element) && this.slide(element, style, from, pages)) return;
+    // Nor does what holds the panels of a page that goes sideways: they are laid out one below the other here.
+    const holds = !!lane && lane.hung.contains(element) && lane.panels.some((panel) => element.contains(panel));
+    if (!holds && (pages || (this.moving.slides.has(element) && !bar)) && !this.rows.has(element) && this.slide(element, style, from, pages)) return;
     if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from)) return;
     const state = { ...from };
     if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
@@ -1410,7 +1421,7 @@ class Reader {
       let layer: Element | null = null;
       for (let at = this.scope.querySelector('h1') as Element | null; at && at !== doc.body; at = at.parentElement) if (look(at).position === 'fixed') layer = at;
       const box = layer?.getBoundingClientRect();
-      if (layer && box && box.height > scroller.view * 0.6 && box.width > scroller.width * 0.9 && Math.abs(box.top) < 8 && !layer.closest('dialog,[role=dialog],[aria-modal]') && !layer.contains(this.scroller.root) && look(layer).visibility === 'visible' && parseFloat(look(layer).opacity) > 0.5) openings.set(doc, layer);
+      if (layer && box && box.height > scroller.view * (box.width > scroller.width * 0.9 ? 0.6 : 0.9) && Math.abs(box.top) < 8 && !layer.closest('dialog,[role=dialog],[aria-modal]') && !layer.contains(this.scroller.root) && look(layer).visibility === 'visible' && parseFloat(look(layer).opacity) > 0.5) openings.set(doc, layer);
     }
     const found = openings.get(doc);
     return found?.isConnected ? found : null;
@@ -2461,12 +2472,14 @@ class Reader {
         const whole = spelt(one.at) ?? titled(one.at);
         const [said, name] = [whole.trim(), neat(whole)];
         if (!name || said.length > 30 || one.box.height > 48 || one.box.left > Math.min(...leaves.map((leaf) => leaf.box.left)) + 60 || (press && part.contains(press) && !(press.matches('a') && part.matches('section')))) return [];
-        return [{ name, y: topOf(part) - 24, at: part as Element }];
+        const { fontWeight, fontSize } = look(one.at);
+        return [{ name, y: topOf(part) - 24, at: part as Element, strong: parseInt(fontWeight) >= 600 || parseFloat(fontSize) >= 18 }];
       });
       named = named.filter((one, i) => !named.some((other, j) => j < i && (Math.abs(other.y - one.y) < 90 || (other.name === one.name && other.at.contains(one.at)))) && !known.some((s) => Math.abs(s.y - one.y) < 90));
       if (new Set(named.map((one) => one.name)).size < named.length) return [];
       if (named.length > 2 && (few || named.length >= known.length - 1)) return named;
-      return named.filter((one) => one.at.matches('section') && beside.has(around(one.at)!));
+      // Among parts that do have headings, only words that look like one.
+      return named.filter((one) => one.strong && one.at.matches('section') && beside.has(around(one.at)!));
     };
     if (!settings.sections) {
       // The site's own menu knows its sections best.

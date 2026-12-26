@@ -417,7 +417,7 @@ export class View {
       }
       this.kept = 0;
       // While it is gone past, the page is not as the visitor would find it.
-      if (this.sweeping) return this.again(force, soon, 40);
+      if (this.sweeping || (this.waking && this.stage.scan?.scene)) return this.again(force, soon, 40);
       // A carousel on its way is let through: it moves by itself, and a reading would hold it up.
       if (!force && this.held < (this.rides() ? 36 : 12) && this.turns()) {
         this.held++;

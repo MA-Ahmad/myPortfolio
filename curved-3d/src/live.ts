@@ -24,12 +24,29 @@ const LOOK_MS = 6000;
 const NUDGES = [90, 700, 1600, 3200];
 
 let probe: CanvasRenderingContext2D | null = null;
+/**
+ * Whether what was read off a canvas is nothing yet. One without see-through parts is black all over, and not
+ * clear, once its frame is on the screen, if a graphics card draws it.
+ */
+function nothing(live: Live, data: Uint8ClampedArray) {
+  if (data.every((v, i) => i % 4 !== 3 || v === 0)) return true;
+  if (live.tagName !== 'CANVAS' || !data.every((v, i) => v === (i % 4 === 3 ? 255 : 0))) return false;
+  const canvas = live as HTMLCanvasElement;
+  try {
+    if (canvas.getContext('2d')) return false;
+    const drawn = ((canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGLRenderingContext | null)?.getContextAttributes();
+    return !drawn?.preserveDrawingBuffer;
+  } catch {
+    return false;
+  }
+}
+
 function blank(live: Live) {
   probe ??= Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true })!;
   probe.clearRect(0, 0, 24, 24);
   try {
     probe.drawImage(live, 0, 0, 24, 24);
-    return probe.getImageData(0, 0, 24, 24).data.every((v, i) => i % 4 !== 3 || v === 0);
+    return nothing(live, probe.getImageData(0, 0, 24, 24).data);
   } catch {
     return false;
   }
@@ -72,7 +89,7 @@ export function capture(canvas: HTMLCanvasElement, first: boolean) {
     probe = null;
     return false;
   }
-  if (data.every((v, i) => i % 4 !== 3 || v === 0)) return false;
+  if (nothing(canvas, data)) return false;
   const print = String.fromCharCode(...data);
   const same = looks.get(canvas) === print;
   if (same && !first) return false;

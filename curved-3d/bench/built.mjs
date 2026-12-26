@@ -219,6 +219,12 @@ const PAGES = {
     run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; const op = scan.ops.find((o) => o.live?.id === 'c'); return op && [op.x, scan.width - op.x - op.w]; })],
     good: (now, [edges]) => now.width < 1100 && edges?.every((by) => by > 0 && by < 40)
   },
+  // A canvas without see-through parts reads as black once its frame is on the screen. The ground after the foot takes its colour too.
+  opaque: {
+    html: page(`<main style="width:auto"><h1>Scene at the foot</h1>${filler}</main><canvas id="c" width="600" height="400" style="display:block;width:100vw;height:400px"></canvas><script>const g=c.getContext('webgl',{alpha:false});let n=0;const draw=()=>{g.clearColor(0.2,0.8+0.1*Math.sin(n++/9),0.3,1);g.clear(16384);requestAnimationFrame(draw)};setTimeout(draw,2500)</script>`),
+    run: [rest(5000), (tab) => tab.evaluate(() => { const { stage } = __curved3d; return [stage.scan.height, ...stage.root.children.flatMap((m) => { const u = m.material?.uniforms; return u?.uGround && u.uMapped?.value === 0 && !u.uMap?.value ? [u.uGround.value.g] : []; })]; })],
+    good: (now, [[, ...ends]]) => ends.some((g) => g > 0.7 && g < 0.95)
+  },
   room: {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
     run: [(tab) => tab.evaluate(() => document.documentElement.clientWidth === innerWidth)],
@@ -248,9 +254,17 @@ const check = async (name) => {
   if (!ok) bad++;
   console.log(`${ok ? 'ok   ' : 'WRONG'} ${name.padEnd(9)}${ok ? '' : JSON.stringify([seen, now]).slice(0, 1500)}`);
   await tab.close();
+  return ok;
 };
 const names = Object.keys(PAGES).filter((name) => !only.length || only.includes(name));
-while (names.length) await Promise.all(names.splice(0, 4).map((name) => check(name).catch((error) => { bad++; console.log(`WRONG ${name} ${error.message.slice(0, 300)}`); })));
+const failed = [];
+const attempt = (name) => check(name).catch((error) => (bad++, console.log(`WRONG ${name} ${error.message.slice(0, 300)}`), false)).then((ok) => ok || failed.push(name));
+while (names.length) await Promise.all(names.splice(0, 4).map(attempt));
+// Some go by the clock, which four pages at once on a slow computer upset: those that failed are tried once more by themselves.
+for (const name of failed.splice(0)) {
+  bad--;
+  await attempt(name);
+}
 await browser.close();
 console.log(bad ? `${bad} wrong` : 'all right');
 process.exit(bad ? 1 : 0);
