@@ -2252,6 +2252,16 @@ class Reader {
         const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.h > 120 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
         if (picture) return [{ x: picture.x - 4 - width / 2, y: picture.y + picture.h / 2, h: 0, pale: paleAt(picture.x - 14, picture.y + picture.h / 2) }];
       }
+      // A wide picture in a row of its own is an item too; one from edge to edge is scenery.
+      if (main.length) {
+        const listed = all.filter((rows) => span(rows) > body * 0.2).flat();
+        for (const op of this.raw) {
+          if (op.kind !== 'image' || op.w < width * 0.35 || op.w > width * 0.9 || op.x < 2 || op.h < 200 || op.alpha < 0.5 || op.x > left + width * 0.2 || op.y < from - 2 || op.y + op.h > end + 30) continue;
+          const taken = marks.some((m) => m.x < op.x - 2 && m.y < op.y + op.h && m.y + m.h > op.y) || main.some((t) => t.y > op.y - 12 && t.y < op.y + op.h + 12);
+          const y = op.y + Math.min(op.h / 2, 150);
+          if (!taken && !listed.some((box) => inBox(op, box))) main.push({ x: op.x - 4 - width / 2, y, h: 0, pale: paleAt(op.x - 14, y) });
+        }
+      }
       const items = main.length ? main : [item({ x: 0, y: from - 2, w: width, h: end - from })].filter((t) => t !== null);
       if (!items.length) {
         // One that is all pictures, films or things that slide by. Failing even those, its own title.
