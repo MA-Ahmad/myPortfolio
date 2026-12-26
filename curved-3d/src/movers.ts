@@ -1,3 +1,4 @@
+import { zoomOf } from './look';
 import type { Box, Link, Mask, Op, Solid } from './read';
 
 /**
@@ -30,6 +31,7 @@ const viewOf = (element: Element) => element.ownerDocument.defaultView!;
 /** How far an element is moved from its own place, or null when it is turned or scaled as well. */
 export function slideOf(element: Element): { x: number; y: number } | null {
   const { transform, translate } = viewOf(element).getComputedStyle(element);
+  const by = zoomOf(element);
   const at = { x: 0, y: 0 };
   if (transform && transform !== 'none') {
     const n = /matrix(3d)?\(([^)]+)\)/.exec(transform);
@@ -37,14 +39,14 @@ export function slideOf(element: Element): { x: number; y: number } | null {
     const m = n[2].split(',').map(Number);
     const [a, b, c, d, e, f] = n[1] ? [m[0], m[1], m[4], m[5], m[12], m[13]] : m;
     if (Math.abs(a - 1) > 0.001 || Math.abs(d - 1) > 0.001 || Math.abs(b) > 0.001 || Math.abs(c) > 0.001) return null;
-    [at.x, at.y] = [e, f];
+    [at.x, at.y] = [e * by, f * by];
   }
   if (translate && translate !== 'none') {
     const { offsetWidth = 0, offsetHeight = 0 } = element as HTMLElement;
     const [x, y = '0'] = translate.split(' ');
-    const by = (value: string, size: number) => (parseFloat(value) || 0) * (value.endsWith('%') ? size / 100 : 1);
-    at.x += by(x, offsetWidth);
-    at.y += by(y, offsetHeight);
+    const far = (value: string, size: number) => by * (parseFloat(value) || 0) * (value.endsWith('%') ? size / 100 : 1);
+    at.x += far(x, offsetWidth);
+    at.y += far(y, offsetHeight);
   }
   return at;
 }

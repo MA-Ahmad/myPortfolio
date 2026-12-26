@@ -1,5 +1,5 @@
 import { capture } from './live';
-import type { Pictures } from './paint';
+import { clean, type Pictures } from './paint';
 import type { Op } from './read';
 
 /** The shortest time between two pictures of one film, and how often one that has come to rest is looked at. */
@@ -87,7 +87,7 @@ export class Films {
   /** Whether a picture of the page is one that moves, and can be shown moving. */
   moves(op: Op): op is Op & { kind: 'image' } {
     if (op.kind !== 'image' || op.blend || op.w < 24 || op.h < 24 || op.alpha < 0.05) return false;
-    if (op.live) return true;
+    if (op.live) return op.live.tagName !== 'VIDEO' || (op.live as HTMLVideoElement).readyState < 2 || clean(op.live);
     return /^https?:.*\.gif($|[?#])/i.test(op.src) && !!decoderOf() && !!this.pictures.get(op.src) && !this.reels.get(op.src)?.dead;
   }
 

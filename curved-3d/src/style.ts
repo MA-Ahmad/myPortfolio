@@ -9,6 +9,9 @@ export const CSS_TEXT = /* css */ `
 .void { position: absolute; inset: 0; background: #030304; opacity: 0; transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1); }
 .stage { position: absolute; inset: 0; opacity: 0; transition: opacity 180ms ease-out; }
 .stage canvas { display: block; width: 100%; height: 100%; }
+.twins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.twins > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; visibility: hidden; }
+.twins > div > * { display: block; width: 100%; height: 100%; }
 .overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; --curve-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .track { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; outline: none; }
 .track::-webkit-scrollbar { display: none; }

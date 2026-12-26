@@ -17,7 +17,7 @@ export const framesOf = ({ ops, solids }: Scan): Held[] =>
     return [{ frame: op.pane, box: op, h: Math.max(0, ...under.map((s) => s.top)) }];
   });
 
-type P = { x: number; y: number };
+export type P = { x: number; y: number };
 type Pane = { frame: HTMLIFrameElement; place: HTMLElement; box: Box; w: number; h: number; ours: Map<string, { value: string; priority: string; mine: string }>; quad: P[]; seen: number; veil: HTMLElement; watch: ResizeObserver };
 
 const places = new WeakMap<Element, HTMLIFrameElement>();
@@ -39,8 +39,11 @@ const smooth = (a: number, b: number, v: number) => {
 const dark = (up: number) => 1 - smooth(-0.05, 0.17, up) * (1 + (0.78 - 1) * smooth(0.72, 1.05, up));
 export const VEIL = `linear-gradient(to top, ${Array.from({ length: 21 }, (_, i) => `rgb(0 0 0 / ${dark(i / 20).toFixed(3)}) ${i * 5}%`).join(', ')})`;
 
+/** What that dark leaves in sight, as a mask. */
+export const VEIL_LEFT = `linear-gradient(to top, ${Array.from({ length: 21 }, (_, i) => `rgb(0 0 0 / ${(1 - dark(i / 20)).toFixed(3)}) ${i * 5}%`).join(', ')})`;
+
 /** The CSS matrix that lays a w by h box with its top at y0 onto four points of the screen, clockwise from the top left. */
-function matrix(w: number, y0: number, h: number, [a, b, c, d]: P[]) {
+export function matrix(w: number, y0: number, h: number, [a, b, c, d]: P[]) {
   const [dx1, dx2, dy1, dy2] = [b.x - c.x, d.x - c.x, b.y - c.y, d.y - c.y];
   const [sx, sy] = [a.x - b.x + c.x - d.x, a.y - b.y + c.y - d.y];
   const det = dx1 * dy2 - dx2 * dy1 || 1e-9;

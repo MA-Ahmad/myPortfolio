@@ -1,8 +1,10 @@
+import { zoomOf } from './look';
 import { Overlay } from './overlay';
 import { everyOp, linkBox, noteSlide, runs, settleSlides, slides, turning } from './movers';
 import { nudged } from './live';
 import { Pages } from './pages';
 import { Panes } from './panes';
+import { Twins } from './twins';
 import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
@@ -59,6 +61,7 @@ export class View {
   private stage: Stage;
   private overlay: Overlay;
   private panes: Panes;
+  private twins: Twins;
   private scroller: Scroller;
   private abort = new AbortController();
   private observers: { disconnect(): void }[] = [];
@@ -79,7 +82,7 @@ export class View {
     sheet.replaceSync(CSS_TEXT);
     shadow.adoptedStyleSheets = [sheet];
     this.host.setAttribute('data-curved-3d-ignore', '');
-    shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
+    shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><div class="twins" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
     const find = <T extends Element>(selector: string) => shadow.querySelector<T>(selector)!;
     this.root = find('.root');
     this.track = find('.track');
@@ -92,8 +95,12 @@ export class View {
     // Throws where there is no WebGL, and the page simply stays as it is.
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
+    this.twins = new Twins(find('.twins'), pictures, this.reduced);
     this.panes = new Panes(shadow, this.back.parentElement!, this.reduced);
     document.body.append(this.host);
+    // On a page that is zoomed the view itself is not.
+    const zoom = zoomOf(document.body);
+    if (zoom !== 1) this.host.style.setProperty('zoom', String(1 / zoom));
   }
 
   async open() {
@@ -109,6 +116,7 @@ export class View {
     track.scrollTop = scroller.top;
     stage.onFrame = (frame) => {
       overlay.draw(frame);
+      this.twins.draw(frame);
       this.panes.draw(frame, stage.frames);
       this.root.toggleAttribute('data-hot', frame.hit.link >= 0 || (!!this.over && !!this.panes.at(this.over)));
     };
@@ -215,6 +223,7 @@ export class View {
     clearTimeout(this.syncing);
     this.waits.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
+    this.twins.dispose();
     this.panes.dispose();
     this.stage.dispose();
     this.host.remove();

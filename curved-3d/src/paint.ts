@@ -697,6 +697,15 @@ async function sizeless(src: string, image: HTMLImageElement) {
   return !!root && /\sviewBox\s*=/.test(root) && !/\s(?:width|height)\s*=\s*["']?\s*[\d.]+(?!\s*[\d.]*%)/i.test(root);
 }
 
+/** Whether it is known that it may not, rather than not known yet. */
+export const locked = (live: Element) => checked.get(live) === false || foreign(live);
+
+/** A film from elsewhere, asked for without leave. One that never played has no picture yet to try it with. */
+function foreign(live: Element) {
+  const { currentSrc, crossOrigin } = live as HTMLVideoElement;
+  return !!currentSrc && crossOrigin === null && /^https?:/.test(currentSrc) && new URL(currentSrc).origin !== location.origin;
+}
+
 /** Whether a film or canvas may be copied: one that holds something from elsewhere would lock ours. */
 const checked = new WeakMap<Element, boolean>();
 export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
@@ -707,13 +716,14 @@ export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
     const g = one.getContext('2d', { willReadFrequently: true })!;
     try {
       g.drawImage(live, 0, 0, 1, 1);
-      g.getImageData(0, 0, 1, 1);
+      const [, , , seen] = g.getImageData(0, 0, 1, 1).data;
+      // A film that left no mark has nothing to show yet, which tells nothing.
+      if ('readyState' in live && !seen) return false;
       ok = true;
     } catch {
       ok = false;
     }
-    // One with nothing to show yet tells nothing.
-    if (!('readyState' in live) || live.readyState > 1) checked.set(live, ok);
+    checked.set(live, ok);
   }
   return ok;
 }
