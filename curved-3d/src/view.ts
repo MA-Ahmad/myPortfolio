@@ -2,6 +2,7 @@ import { Overlay } from './overlay';
 import { everyOp, linkBox, noteSlide, runs, settleSlides, slides } from './movers';
 import { nudged } from './live';
 import { Pages } from './pages';
+import { Panes } from './panes';
 import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
@@ -57,6 +58,7 @@ export class View {
   private canvas = document.createElement('canvas');
   private stage: Stage;
   private overlay: Overlay;
+  private panes: Panes;
   private scroller: Scroller;
   private abort = new AbortController();
   private observers: { disconnect(): void }[] = [];
@@ -90,6 +92,7 @@ export class View {
     // Throws where there is no WebGL, and the page simply stays as it is.
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
+    this.panes = new Panes(shadow, this.reduced);
     document.body.append(this.host);
   }
 
@@ -106,7 +109,8 @@ export class View {
     track.scrollTop = scroller.top;
     stage.onFrame = (frame) => {
       overlay.draw(frame);
-      this.root.toggleAttribute('data-hot', frame.hit.link >= 0);
+      this.panes.draw(frame, stage.frames);
+      this.root.toggleAttribute('data-hot', frame.hit.link >= 0 || (!!this.over && !!this.panes.at(this.over)));
     };
     overlay.onActive = (index) => {
       this.list.querySelectorAll('button').forEach((button, i) => (i === index ? button.setAttribute('aria-current', 'true') : button.removeAttribute('aria-current')));
@@ -211,6 +215,7 @@ export class View {
     clearTimeout(this.syncing);
     this.waits.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
+    this.panes.dispose();
     this.stage.dispose();
     this.host.remove();
     pages?.is.close();
@@ -270,6 +275,8 @@ export class View {
   private moved = 0;
   private pressed = -1e4;
   private changed = false;
+  /** Where the mouse is over the sheet. */
+  private over: { x: number; y: number } | null = null;
 
   /**
    * Reads the page again a little after it changed, less and less often if it never rests. `soon` is for
@@ -395,11 +402,13 @@ export class View {
       this.stirred = performance.now();
       const point = pointOf(event);
       const note = overlay.noteAt(point);
+      this.over = onControls(event) ? null : point;
       stage.setPointer(onControls(event) || note ? null : point);
       if (note) stage.point(note.link);
       else if (onControls(event)) stage.point(-1);
     }, { signal });
     root.addEventListener('pointerleave', () => {
+      this.over = null;
       stage.setPointer(null);
       stage.point(-1);
     }, { signal });
@@ -409,6 +418,8 @@ export class View {
       root.addEventListener(type, (event) => {
         if (onControls(event) || (type === 'auxclick' && event.button !== 1)) return;
         const point = pointOf(event);
+        const frame = type === 'click' && this.panes.at(point);
+        if (frame) return this.panes.bring(frame);
         this.press(overlay.noteAt(point)?.link ?? stage.pick(point).link, event);
       }, { signal });
     }
@@ -422,7 +433,9 @@ export class View {
       if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
     window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) this.close();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (this.panes.inFront) this.panes.release();
+      else this.close();
     }, { signal });
 
     const grown = new ResizeObserver(() => {
@@ -430,16 +443,22 @@ export class View {
       if (now === size) return;
       const first = !size;
       size = now;
+      // A frame is as wide as its place on the page, which has changed.
+      const wide = `${root.clientWidth} ${root.clientHeight}`;
+      if (!first && wide !== around) this.panes.dispose();
+      around = wide;
       pagesFor(this.settings).resize();
       if (!first) this.again(true);
     });
     let size = '';
+    let around = '';
     grown.observe(root);
     grown.observe(scroller.root);
     if (!scroller.inner) grown.observe(document.documentElement);
     const changed = new MutationObserver((all) => {
       // A script moving something a little every frame is no change to the page: the strip follows it by itself.
       const records = all.filter((r) => {
+        if (this.panes.own(r)) return false;
         if (r.attributeName !== 'style' || r.target === document.documentElement) return true;
         if (this.host.contains(r.target) || nudged(r.target as Element)) return false;
         if (patchOf(r.target as Element)) return true;

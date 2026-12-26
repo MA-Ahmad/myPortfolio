@@ -1,4 +1,5 @@
 import { keep } from './kept';
+import { canLift, heldBy, isLifted } from './panes';
 import { MOVERS, type Mover, slideOf, sliding } from './movers';
 import { written } from './written';
 import { isPatch, prune } from './patches';
@@ -28,7 +29,7 @@ type Side = { width: number; color: string; style: string };
 export type Paint = string;
 
 export type Op =
-  | (Common & { kind: 'fill'; paint: Paint; r: Radii; fit?: Fit })
+  | (Common & { kind: 'fill'; paint: Paint; r: Radii; fit?: Fit; /** A frame of another site, laid here as it is. */ pane?: HTMLIFrameElement })
   | (Common & { kind: 'shadow'; color: string; r: Radii; dx: number; dy: number; blur: number; spread: number; inset: boolean })
   | (Common & { kind: 'ring'; color: string; r: Radii; width: number })
   | (Common & { kind: 'sides'; sides: [Side, Side, Side, Side] })
@@ -737,6 +738,7 @@ class Reader {
   }
 
   private walk(element: Element, from: State) {
+    if (isLifted(element)) return;
     if (element.matches(NONE) || (this.settings.skip && element.matches(this.settings.skip))) return;
     if (!(this.source.first && this.source.last) && this.furniture(element)) return;
     const style = realm.win.getComputedStyle(element);
@@ -1224,10 +1226,13 @@ class Reader {
       into.push(op);
       return true;
     }
-    if (is(element, 'IFRAME')) {
-      if (this.framed(element, inner(), r, state)) return true;
-      into.push({ ...this.common(inner(), state), kind: 'fill', paint: 'rgba(127, 127, 127, 0.18)', r });
-      this.remarks.push(`iframe ${element.src.slice(0, 80)}`);
+    const held = heldBy(element);
+    if (held || is(element, 'IFRAME')) {
+      if (!held && this.framed(element as HTMLIFrameElement, inner(), r, state)) return true;
+      const frame = held ?? (element as HTMLIFrameElement);
+      const lifts = !!held || (!state.turn && state.alpha > 0.5 && canLift(frame, box));
+      into.push({ ...this.common(lifts ? box : inner(), state), kind: 'fill', paint: lifts ? 'transparent' : 'rgba(127, 127, 127, 0.18)', r, ...(lifts && { pane: frame }) });
+      this.remarks.push(`iframe ${frame.src.slice(0, 80)}`);
       return true;
     }
     if (is(element, 'INPUT') || is(element, 'TEXTAREA') || is(element, 'SELECT')) {

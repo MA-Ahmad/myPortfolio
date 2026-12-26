@@ -3,6 +3,7 @@ import {
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
   PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, WebGLRenderer
 } from 'three';
+import { framesOf, type Held } from './panes';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
 import { type Mover, everyOp, linkBox } from './movers';
@@ -168,6 +169,7 @@ export class Stage {
     if (!force && sign(scan) === this.signature) {
       // What a link belongs to may be another element by now.
       this.scan.links = scan.links;
+      this.frames = framesOf(scan);
       return false;
     }
     await this.pictures.load(everyOp(scan.ops), 700, this.late);
@@ -194,6 +196,7 @@ export class Stage {
     this.tiles = [];
     this.scan = scan;
     this.signature = sign(scan);
+    this.frames = framesOf(scan);
     this.resize();
     const { shared, pictures } = this;
     const half = scan.width / 2;
@@ -481,6 +484,8 @@ export class Stage {
     (shared.uRange.value as Vector2).set(path.top, path.bottom);
   }
 
+  /** The frames of other sites on it. */
+  frames: Held[] = [];
   /** When a tile was last painted. */
   private painted = 0;
   /** When the visitor last scrolled. */
@@ -698,7 +703,7 @@ export class Stage {
 }
 
 /** Films and canvases are left out: they change by themselves and hold no text. */
-const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'element' || key === 'on' ? undefined : value);
+const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'pane' || key === 'element' || key === 'on' ? undefined : value);
 /** What a list of things to paint says, but for what stirs all the time. */
 const told = (ops: Op[]) => JSON.stringify(ops.filter((op) => !op.idle), bare);
 const sign = (scan: Scan) => `${scan.width} ${scan.height} ${scan.links.length} ${told(scan.ops)}`;
