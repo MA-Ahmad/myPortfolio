@@ -48,6 +48,7 @@ const scan = () => {
     sections: scan.sections.map((s) => [s.name, s.targets.length])
   };
 };
+const scan2 = (tab) => tab.evaluate(scan);
 const press = (selector) => (tab) => tab.evaluate((selector) => {
   const view = __curved3d;
   view.press(view.stage.scan.links.findIndex((l) => l.element.matches(selector)), new MouseEvent('click'));
@@ -167,6 +168,56 @@ const PAGES = {
       });
     }),
     good: (now, [start, end]) => start.most === 120 && end.middle > start.middle + 30 && Math.abs(start.up) < 2 && Math.abs(end.down) < 2
+  },
+  // A page of one screen, laid out to its corners by bars fixed to the window.
+  corners: {
+    html: page('<main style="width:400px"><h1>One screen</h1></main><nav style="position:fixed;left:16px;bottom:16px"><a href="#">Bluesky</a></nav><div style="position:fixed;right:16px;bottom:16px">Berlin</div><div role="dialog" aria-label="Cookies" style="position:fixed;right:16px;top:16px">Cookies are used</div>'),
+    good: (now) => now.width === 1200 && /Bluesky/.test(now.words) && /Berlin/.test(now.words) && !/Cookies/.test(now.words)
+  },
+  // A scene that holds still over a long stretch and plays as it goes by: it is where the window is.
+  pinned: {
+    html: page(`<main style="width:auto"><h1>Start</h1>${filler}<section id="far" style="height:4000px"><div style="position:sticky;top:0;height:100vh;background:#cde"><h2 id="say">Scene</h2></div></section>${filler}</main><script>addEventListener('scroll',()=>say.style.color=scrollY>1500?'#c00':'#111')</script>`),
+    run: [async (tab) => {
+      const top = await tab.evaluate(() => (__curved3d.track.scrollTop = document.getElementById('far').offsetTop + 1500));
+      await tab.waitForTimeout(2500);
+      return tab.evaluate((top) => {
+        const { scan } = __curved3d.stage;
+        const all = [...scan.ops, ...scan.cuts.map((c) => c.op)];
+        return { off: all.filter((o) => o.text === 'Scene').map((o) => o.y - top), at: scan.sections.map((one) => one.name) };
+      }, top);
+    }],
+    good: (now, [{ off, at }]) => off.length > 0 && off.every((y) => y > 0 && y < 200) && at.includes('Scene')
+  },
+  // All of the page in one layer fixed to the window, over a long stretch with nothing on it.
+  staged: {
+    html: page(`<div style="height:6000px"></div><div style="position:fixed;inset:0;background:#123;color:#fff;padding:60px"><h1>All of it</h1><p id="far">Near</p></div><script>addEventListener('scroll',()=>far.textContent=scrollY>2000?'Further':'Near')</script>`),
+    run: [async (tab) => {
+      await tab.evaluate(() => (__curved3d.track.scrollTop = 3000));
+      await tab.waitForTimeout(2500);
+      return tab.evaluate(() => __curved3d.stage.scan.ops.filter((o) => /Further/.test(o.text ?? '')).map((o) => o.y));
+    }],
+    good: (now, [ys]) => /All of it/.test(now.words + now.raised) && ys.length === 1 && ys[0] > 3000 && ys[0] < 3400
+  },
+  // The page scrolls in a box, and the next one in another: it is that one the sheet goes by. And a page that keeps Esc to itself is left all the same.
+  boxes: {
+    html: page(`<div id="app"><div class="box"><main><h1>First</h1><a id="on" href="/next">Next</a>${filler}${filler}</main></div></div><script>document.addEventListener('keydown',(e)=>{e.preventDefault();e.stopPropagation()});on.onclick=(e)=>{e.preventDefault();history.pushState(0,'','/next');app.innerHTML='<div class="box"><main><h1>Second</h1>'+'<p>Other words.</p>'.repeat(60)+'</main></div>'}</script>`, 'html,body{height:100%;overflow:hidden}.box{height:100vh;overflow:auto}'),
+    run: [press('#on'), rest(2500), scan2, async (tab) => {
+      await tab.evaluate(() => __curved3d.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true })));
+      await tab.waitForTimeout(3000);
+      return tab.evaluate(() => !!document.querySelector('curved-3d'));
+    }],
+    good: (now, [next, there]) => /Other words/.test(next.words) && !/Some words/.test(next.words) && next.height > 2000 && !there
+  },
+  // Sections without headings start with a few words by themselves; letters that roll say a name three times; dashes are ornament.
+  spoken: {
+    html: page(`<main><h1><span style="display:inline-block">Roll.</span><span style="display:inline-block">Roll.</span><span style="display:inline-block">Roll.</span></h1><p>${words}</p>${['- Work -', 'Art', 'Contact'].map((name) => `<section style="margin-top:60px"><div style="font-size:13px">${name}</div><ul>${'<li>One item of it</li>'.repeat(4)}</ul><p>${words}</p></section>`).join('')}</main>`),
+    good: (now) => now.sections.map(([name]) => name).join() === 'Roll.,Work,Art,Contact'
+  },
+  // The name of the site drawn right across the foot is fitted to the sheet, not cut by its edges.
+  foot: {
+    html: page(`<main style="width:600px"><h1>Narrow</h1>${filler}</main><canvas id="c" width="1200" height="200" style="display:block;width:100vw;height:200px"></canvas><script>const g=c.getContext('2d');g.font='200px sans-serif';g.fillText('narrow',0,180,1200)</script>`),
+    run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; const op = scan.ops.find((o) => o.live?.id === 'c'); return op && [op.x, scan.width - op.x - op.w]; })],
+    good: (now, [edges]) => now.width < 1100 && edges?.every((by) => by > 0 && by < 40)
   },
   room: {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),

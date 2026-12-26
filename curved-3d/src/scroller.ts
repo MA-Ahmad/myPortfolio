@@ -2,8 +2,8 @@ import type { Settings } from './settings';
 
 /** Whatever a page scrolls in: usually its window, on some sites a box that fills it. */
 export class Scroller {
-  readonly root: HTMLElement;
-  readonly inner: boolean;
+  root!: HTMLElement;
+  inner!: boolean;
   private win: Window;
   private page: HTMLElement;
 
@@ -13,10 +13,22 @@ export class Scroller {
   ) {
     this.win = doc.defaultView!;
     this.page = doc.documentElement;
-    const asked = settings.scroller ? doc.querySelector<HTMLElement>(settings.scroller) : null;
-    const found = asked ?? this.find();
+    this.look(settings.scroller);
+  }
+
+  private look(asked?: string) {
+    const { doc } = this;
+    const found = (asked ? doc.querySelector<HTMLElement>(asked) : null) ?? this.find();
     this.inner = !!found && found !== doc.documentElement && found !== doc.body;
     this.root = this.inner ? found! : doc.body;
+  }
+
+  /** Another page of a site may scroll in another box, or as a whole. True if it is another one now. */
+  renew(asked?: string) {
+    const { root } = this;
+    if (this.inner ? root.isConnected && root.scrollHeight > root.clientHeight + 4 : this.page.scrollHeight > this.page.clientHeight + 40) return false;
+    this.look(asked);
+    return this.root !== root;
   }
 
   private find() {

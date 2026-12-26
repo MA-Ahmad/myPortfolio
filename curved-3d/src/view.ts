@@ -195,6 +195,7 @@ export class View {
     hush(1500);
     let back = scroller.top;
     let went = false;
+    const began = performance.now();
     const frame = () => new Promise((done) => requestAnimationFrame(done));
     // What is in the window comes first, as on the page.
     await frame();
@@ -211,7 +212,8 @@ export class View {
       if (this.abort.signal.aborted) return;
       // The page went somewhere itself meanwhile, such as to its top.
       if (Math.abs(scroller.top - this.put) > step / 3) [back, went] = [scroller.top, true];
-      if (top >= end) break;
+      // Nobody waits for it: where frames take long, or yet another page is on its way, the slower walk does the rest.
+      if (top >= end || performance.now() - began > 1200 || this.went > began) break;
     }
     // Where the visitor is by now, if they have moved on.
     if (!went && this.root.dataset.phase === 'open') back = Math.min(track.scrollTop, scroller.most);
@@ -435,6 +437,11 @@ export class View {
         return;
       }
       this.changed = false;
+      const old = this.scroller.root;
+      if (this.scroller.renew(this.settings.scroller)) {
+        this.grown?.unobserve(old);
+        this.grown?.observe(this.scroller.root);
+      }
       const began = performance.now();
       const reading = this.stage.refresh(force, moving);
       // Reading sets a few things aside for a moment, which is no change to the page.
@@ -571,6 +578,7 @@ export class View {
   private held = 0;
   private watch?: MutationObserver;
 
+  private grown?: ResizeObserver;
   private listen() {
     const { root, stage, overlay, track, scroller } = this;
     const { signal } = this.abort;
@@ -588,7 +596,8 @@ export class View {
       }, Math.max(160, this.gliding - performance.now()));
     }, { signal, passive: true });
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
-    (scroller.inner ? scroller.root : window).addEventListener('scroll', () => {
+    window.addEventListener('scroll', (event) => {
+      if (event.target !== (scroller.inner ? scroller.root : document)) return;
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
       if (this.fronts.open || this.sweeping || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
       this.put = -1;
@@ -606,7 +615,7 @@ export class View {
       // A page that jumps is followed at an even pace; one that glides there by itself is kept up with.
       if (by > 140) this.gliding = now + 900;
       track.scrollTo({ top: scroller.top, behavior: now < this.gliding && !this.reduced ? 'smooth' : 'instant' });
-    }, { signal, passive: true });
+    }, { signal, capture: true, passive: true });
 
     const free = () => {
       this.hands = performance.now();
@@ -702,12 +711,15 @@ export class View {
       const box = stage.scan.links[link] && linkBox(stage.scan.links[link]);
       if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
-    window.addEventListener('keydown', (event) => {
+    const leave = (event: KeyboardEvent) => {
       // What is open over the page goes first, and that is the page's own to close.
       if (event.key !== 'Escape' || event.defaultPrevented || this.fronts.open) return;
       if (this.panes.inFront) this.panes.release();
       else this.close();
-    }, { signal });
+    };
+    // On the sheet itself it is heard before the page can keep the key to itself, as some do all the time.
+    this.host.addEventListener('keydown', leave, { signal });
+    window.addEventListener('keydown', (event) => event.target !== this.host && leave(event), { signal });
 
     const grown = new ResizeObserver(() => {
       const now = `${root.clientWidth} ${root.clientHeight} ${scroller.height}`;
@@ -724,8 +736,10 @@ export class View {
     let size = '';
     let around = '';
     grown.observe(root);
-    grown.observe(scroller.root);
-    if (!scroller.inner) grown.observe(document.documentElement);
+    grown.observe(document.body);
+    if (scroller.inner) grown.observe(scroller.root);
+    else grown.observe(document.documentElement);
+    this.grown = grown;
     const changed = new MutationObserver((all) => {
       this.moveOn();
       if (this.root.dataset.phase === 'open' && !this.waking) {
@@ -755,7 +769,7 @@ export class View {
       }
     });
     this.watch = changed;
-    changed.observe(scroller.root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
+    changed.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
     changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
     const rest = window.setInterval(() => {
       if (settleSlides()) this.again(false, true);
@@ -767,7 +781,7 @@ export class View {
     }, 300);
     // A carousel sets off, or arrives.
     for (const type of ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend'] as const) {
-      scroller.root.addEventListener(type, (event) => {
+      document.body.addEventListener(type, (event) => {
         if (this.host.contains(event.target as Node)) return;
         if (patchOf(event.target as Element)) return;
         this.acts.wake(200);
@@ -777,21 +791,21 @@ export class View {
       }, { signal, passive: true });
     }
     // A part of the page scrolled by itself, or layers that give way to one another: from now on it is followed.
-    scroller.root.addEventListener('scroll', (event) => {
+    document.body.addEventListener('scroll', (event) => {
       const target = event.target as Element;
       if (target.nodeType === 1 && target !== scroller.root && !this.host.contains(target) && noteScroll(target)) this.again(false, true);
     }, { signal, capture: true, passive: true });
-    scroller.root.addEventListener('transitionrun', (event) => {
+    document.body.addEventListener('transitionrun', (event) => {
       const target = event.target as Element;
       if ((event as TransitionEvent).propertyName === 'opacity' && !this.host.contains(target) && noteFade(target)) this.again(false, true);
     }, { signal, capture: true, passive: true });
     // A picture that has only now arrived on the page, where ours of it failed before.
-    scroller.root.addEventListener('load', (event) => {
+    document.body.addEventListener('load', (event) => {
       const { currentSrc } = event.target as HTMLImageElement;
       if (currentSrc) void pictures.retry(currentSrc);
     }, { signal, capture: true });
     // A film that has begun since the page was read, where a still of it was read.
-    scroller.root.addEventListener('playing', (event) => {
+    document.body.addEventListener('playing', (event) => {
       if (!this.host.contains(event.target as Node) && !everyOp(stage.scan.ops).some((op) => op.kind === 'image' && op.live === event.target)) this.again(false, true);
     }, { signal, capture: true });
     this.observers.push(grown, changed, { disconnect: () => clearInterval(rest) });

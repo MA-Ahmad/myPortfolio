@@ -196,6 +196,11 @@ function span(readers: Reader[], view: number, asked?: number) {
   const width = Math.min(view, Math.max(360, Math.ceil(Math.max(middle - from, to - middle) + 40) * 2));
   const left = Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2)));
   if (parts || held.at?.view !== view) return { left, width };
+  // A column in the middle stays there, though the page before had more on one side.
+  if (!parts && near < view * 0.12) {
+    const half = Math.max(width / 2, view / 2 - held.at.left, held.at.left + held.at.width - view / 2);
+    return { left: Math.round(view / 2 - half), width: Math.round(half * 2) };
+  }
   const first = Math.min(left, held.at.left);
   return { left: first, width: Math.max(left + width, held.at.left + held.at.width) - first };
 }
