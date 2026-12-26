@@ -1,5 +1,5 @@
 import { Overlay } from './overlay';
-import { everyOp, linkBox, noteSlide, runs, settleSlides, slides } from './movers';
+import { everyOp, linkBox, noteSlide, runs, settleSlides, slides, turning } from './movers';
 import { nudged } from './live';
 import { Pages } from './pages';
 import { Panes } from './panes';
@@ -282,16 +282,22 @@ export class View {
    * Reads the page again a little after it changed, less and less often if it never rests. `soon` is for
    * what the visitor is waiting to see: the answer to a click, or a slide on its way.
    */
-  private again = (force = false, soon = false) => {
+  private again = (force = false, soon = false, wait = 0) => {
     if (!this.ready || this.root.dataset.phase !== 'open' || (this.waking && !force)) return;
     const now = performance.now();
-    const due = now + (soon ? Math.max(20, this.lastRead + Math.min(400, 80 + this.cost * 4) - now) : force ? 140 : 350 * 2 ** this.busy);
+    const due = now + (wait ? wait : soon ? Math.max(20, this.lastRead + Math.min(400, 80 + this.cost * 4) - now) : force ? 140 : 350 * 2 ** this.busy);
     // One that is on its way already comes no later for this.
     if (this.timer && this.due <= due && !force) return;
     clearTimeout(this.timer);
     this.due = due;
     this.timer = window.setTimeout(async () => {
       this.timer = 0;
+      // A carousel on its way is let through: it moves by itself, and a reading would hold it up.
+      if (!force && this.held < 12 && this.turns()) {
+        this.held++;
+        return this.again(force, soon, 70);
+      }
+      this.held = 0;
       // Reading takes a few frames, so it waits until the visitor has come to rest, but for the answer to a press.
       const calm = performance.now() - this.moved;
       const moving = () => performance.now() - this.pressed > 1500 && performance.now() - this.moved < REST_MS;
@@ -334,10 +340,23 @@ export class View {
     this.pressed = performance.now();
     this.waking = false;
     this.busy = 0;
+    // Before the first frame of a carousel's way, so that nothing is left to do while it moves.
+    if (this.root.dataset.phase === 'open' && this.turns()) this.now();
     this.again(false, true);
     for (const wait of [260, 700, 1400]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
   }
   private waits: number[] = [];
+  private turns = () => this.stage.scan.ops.some((op) => op.mover && turning(op.mover));
+  private now() {
+    void this.stage.refresh().then((changed) => {
+      this.watch?.takeRecords();
+      this.lastRead = performance.now();
+      if (changed) this.arrange();
+    });
+    this.watch?.takeRecords();
+  }
+  /** How often reading has just been put off for a carousel. */
+  private held = 0;
   private watch?: MutationObserver;
 
   private listen() {
@@ -498,6 +517,10 @@ export class View {
         this.again(false, true);
       }, { signal, passive: true });
     }
+    // A film that has begun since the page was read, where a still of it was read.
+    scroller.root.addEventListener('playing', (event) => {
+      if (!this.host.contains(event.target as Node) && !everyOp(stage.scan.ops).some((op) => op.kind === 'image' && op.live === event.target)) this.again(false, true);
+    }, { signal, capture: true });
     this.observers.push(grown, changed, { disconnect: () => clearInterval(rest) });
   }
 

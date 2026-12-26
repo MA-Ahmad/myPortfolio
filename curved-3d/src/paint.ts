@@ -1,3 +1,4 @@
+import { decoderOf } from './films';
 import { hold, still } from './live';
 import { type Box, type Clip, type Fit, type Op, type Paint, type Radii, isClear, splitList } from './read';
 
@@ -33,8 +34,7 @@ async function afresh(src: string) {
  * can take it apart, one from further on is kept instead.
  */
 async function midway(src: string) {
-  type Decoder = { tracks: { ready: Promise<void>; selectedTrack: { frameCount: number } | null }; completed: Promise<void>; decode(o: { frameIndex: number }): Promise<{ image: { displayWidth: number; displayHeight: number; close(): void } & CanvasImageSource }>; close(): void };
-  const { ImageDecoder } = window as unknown as { ImageDecoder?: new (o: { data: ArrayBuffer; type: string }) => Decoder };
+  const ImageDecoder = decoderOf();
   if (!ImageDecoder) return null;
   try {
     const answer = await fetch(src, { mode: 'cors', credentials: 'omit' });
@@ -699,7 +699,7 @@ async function sizeless(src: string, image: HTMLImageElement) {
 
 /** Whether a film or canvas may be copied: one that holds something from elsewhere would lock ours. */
 const checked = new WeakMap<Element, boolean>();
-function clean(live: HTMLCanvasElement | HTMLVideoElement) {
+export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
   let ok = checked.get(live);
   if (ok === undefined) {
     const one = document.createElement('canvas');
@@ -712,7 +712,8 @@ function clean(live: HTMLCanvasElement | HTMLVideoElement) {
     } catch {
       ok = false;
     }
-    checked.set(live, ok);
+    // One with nothing to show yet tells nothing.
+    if (!('readyState' in live) || live.readyState > 1) checked.set(live, ok);
   }
   return ok;
 }

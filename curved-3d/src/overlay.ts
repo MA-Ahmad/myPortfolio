@@ -1,5 +1,5 @@
 import type { Frame } from './stage';
-import type { Box, Note } from './read';
+import type { Box, Note, Section, Target } from './read';
 
 /**
  * Text and wires that face the screen but are tied to points of the sheet: ruler numbers, measures,
@@ -37,6 +37,9 @@ export class Overlay {
 
   private g: CanvasRenderingContext2D;
   private strength: number[] = [];
+  /** Where the lines of each section end now, on their way to where they should. */
+  private ends = new Map<string, { at: Target[]; since: number }>();
+  private last = 0;
   private areas: (Box & { note: Note })[] = [];
   /** Points along the wires on the screen, and how much room they leave each name and number. */
   private passed: Dot[] = [];
@@ -184,7 +187,10 @@ export class Overlay {
       this.strength[i] = (this.strength[i] ?? 0) + ((i === active ? 1 : 0) - (this.strength[i] ?? 0)) * 0.12;
     });
     const edge = -(scan.width / 2 + scan.gutter);
-    const wires = scan.sections.flatMap(({ targets }, i) => targets.map((target) => ({ target, i }))).flatMap(({ target, i }) => {
+    const now = performance.now();
+    const pull = 1 - Math.exp(-Math.min(50, now - this.last) / 110);
+    this.last = now;
+    const wires = scan.sections.map((section) => ({ targets: this.settled(section, now, pull) })).flatMap(({ targets }, i) => targets.map((target) => ({ target, i }))).flatMap(({ target, i }) => {
       const dot = dots[i];
       const lit = this.strength[i];
       if (!dot || lit < 0.01) return [];
@@ -243,6 +249,22 @@ export class Overlay {
       }
       g.restore();
     }
+  }
+
+  /** The ends of a section's lines. When the page changes under them they glide there, and wait a moment where they were if nothing is left to point at. */
+  private settled({ name, targets }: Section, now: number, pull: number): Target[] {
+    const was = this.ends.get(name);
+    if (!targets.length && was && now - was.since < 900) return was.at;
+    const same = was?.at.length === targets.length;
+    const at = targets.map((to, i) => {
+      const from = same ? was!.at[i] : undefined;
+      // Something far down the page has moved along with what is above it.
+      if (!from || Math.abs(from.y - to.y) > 700) return { ...to };
+      const near = (a: number, b: number) => (Math.abs(b - a) < 0.3 ? b : a + (b - a) * pull);
+      return { x: near(from.x, to.x), y: near(from.y, to.y), h: near(from.h, to.h), pale: to.pale };
+    });
+    this.ends.set(name, { at, since: now });
+    return at;
   }
 
   /** Whether a wire runs through a part of the screen; what is written there gives way to it, gently. */

@@ -1,6 +1,6 @@
 import { keep } from './kept';
 import { canLift, heldBy, isLifted } from './panes';
-import { MOVERS, type Mover, slideOf, sliding } from './movers';
+import { MOVERS, type Mover, pagesOf, slideOf, sliding } from './movers';
 import { written } from './written';
 import { isPatch, prune } from './patches';
 import { type Kind, Pieces } from './pieces';
@@ -374,7 +374,7 @@ class Reader {
   private movers = 0;
 
   /** Reads a part that slides, as it would lie with no slide at all. False when it is better read as it stands. */
-  private slide(element: Element, style: CSSStyleDeclaration, from: State) {
+  private slide(element: Element, style: CSSStyleDeclaration, from: State, pages: ReturnType<typeof pagesOf> = null) {
     if (this.mover || from.turn || this.movers >= MOVERS || style.position === 'fixed') return false;
     const by = slideOf(element);
     const own = element.getBoundingClientRect();
@@ -384,6 +384,12 @@ class Reader {
     const box = { x, y, w: Math.min(1e6, ...clips.map((c) => c.x + c.w)) - x, h: Math.min(1e6, ...clips.map((c) => c.y + c.h)) - y };
     if (box.w < 8 || box.h < 8) return false;
     const mover: Mover = { element, box, masks: from.masks, ops: [], on: from.solid };
+    if (pages) {
+      mover.slides = pages.slides;
+      this.paged.push(mover);
+      if (!this.plates.has(pages.window)) this.plates.set(pages.window, this.plate(pages.slides, box, from));
+      mover.on = this.plates.get(pages.window) ?? from.solid;
+    }
     const layer = new Layer(0);
     this.mover = mover;
     this.slid = by;
@@ -412,6 +418,57 @@ class Reader {
     (marker.z < 0 ? from.context.under : from.context.over).push(marker);
     marker.flow.push({ ...this.common(box, { ...from, clips: [], masks: undefined, alpha: 1 }), kind: 'fill', paint: 'rgba(0, 0, 0, 0)', r: FLAT, mover });
     return true;
+  }
+
+  /** The carousels that show one slide at a time, and what each one's slides pass over. */
+  private paged: Mover[] = [];
+  private plates = new Map<Element, Solid | null>();
+  /** The cards of slides that are all alike: painted once, on what stands under them. */
+  private faces = new Set<Element>();
+
+  /**
+   * Where each slide is a card, the card itself stands up and stays, and what is on it slides over it: one that
+   * rose and sank with every slide would never be still.
+   */
+  private plate(slides: Element[], room: Box, from: State): Solid | null {
+    const first = slides[0].getBoundingClientRect();
+    const faceOf = (slide: Element) => {
+      for (let at: Element | undefined = slide; at; ) {
+        const [box, own] = [at.getBoundingClientRect(), realm.win.getComputedStyle(at)];
+        if (box.width < first.width * 0.85 || box.height < room.h * 0.8) return null;
+        const has = this.surface(own, from.behind);
+        if (has.filled || has.lined || has.shadow) return at;
+        const inner: Element[] = [...at.children].filter((child) => child.getClientRects().length);
+        at = inner.length === 1 ? inner[0] : undefined;
+      }
+      return null;
+    };
+    const faces = slides.map(faceOf);
+    if (!faces[0]) return null;
+    const look = (face: Element | null) => {
+      if (!face) return '';
+      const own = realm.win.getComputedStyle(face);
+      const { width, height } = face.getBoundingClientRect();
+      return [Math.round(width), Math.round(height), own.backgroundColor, own.backgroundImage, own.border, own.borderRadius, own.boxShadow, own.opacity].join('|');
+    };
+    if (faces.some((face) => look(face) !== look(faces[0]))) return null;
+    const [style, at] = [realm.win.getComputedStyle(faces[0]), faces[0].getBoundingClientRect()];
+    const box = { x: room.x + at.left - first.left, y: room.y + at.top - first.top, w: at.width, h: at.height };
+    const [state, radii] = [{ ...from }, radiiOf(style, box)];
+    this.raise(faces[0], style, box, radii, state, this.surface(style, from.behind));
+    this.paintBox(from.layer.flow, style, box, radii, state, faces[0]);
+    for (const face of faces) this.faces.add(face!);
+    return state.solid === from.solid ? null : state.solid;
+  }
+
+  /** Where something is on the sheet. What is on a slide is where that slide has it when it is the one shown. */
+  private lies(element: Element): Box {
+    const box = this.boxOf(element.getBoundingClientRect());
+    const mover = this.paged.find((one) => one.element.contains(element));
+    const slide = mover?.slides!.find((one) => one.contains(element));
+    if (!mover || !slide) return box;
+    const own = this.boxOf(slide.getBoundingClientRect());
+    return { ...box, x: mover.box.x + box.x - own.x, y: mover.box.y + box.y - own.y };
   }
 
   /** A small thing that never rests, such as a dot that beats or a cursor that blinks. */
@@ -767,15 +824,32 @@ class Reader {
     }
   }
 
+  /** How an element looks, with the colours it is changing to: halfway there they would be read again and again. */
+  private styleOf(element: Element): CSSStyleDeclaration {
+    const style = realm.win.getComputedStyle(element);
+    const ends = this.moving.ends.get(element);
+    if (!ends) return style;
+    return new Proxy(style, {
+      get: (own, name) => {
+        if (typeof name === 'string' && name in ends) return ends[name];
+        // The letters go by this one, which follows the other unless the page says otherwise.
+        if (name === 'webkitTextFillColor' && ends.color && own.webkitTextFillColor === own.color) return ends.color;
+        const value = Reflect.get(own, name, own);
+        return typeof value === 'function' ? value.bind(own) : value;
+      }
+    });
+  }
+
   private walk(element: Element, from: State) {
     if (isLifted(element)) return;
     if (element.matches(NONE) || (this.settings.skip && element.matches(this.settings.skip))) return;
     if (!(this.source.first && this.source.last) && this.furniture(element)) return;
-    const style = realm.win.getComputedStyle(element);
+    const style = this.styleOf(element);
     if (style.display === 'none') return;
     if (style.display === 'contents') return this.inside(element, style, from);
 
-    if (this.moving.slides.has(element) && this.slide(element, style, from)) return;
+    const pages = this.mover ? null : pagesOf(element, style);
+    if ((pages || this.moving.slides.has(element)) && this.slide(element, style, from, pages)) return;
     if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from)) return;
     const state = { ...from };
     if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
@@ -871,7 +945,7 @@ class Reader {
     if (style.clipPath !== 'none' && !style.clipPath.startsWith('url') && style.display !== 'inline') state.clips = [...state.clips, { ...size, r: FLAT, turn: state.turn, path: style.clipPath }];
 
     // The box of the root is the page itself, painted as its ground.
-    if (visible && size.w > 0 && size.h > 0 && element !== realm.doc.documentElement) {
+    if (visible && size.w > 0 && size.h > 0 && element !== realm.doc.documentElement && !this.faces.has(element)) {
       const body = element === realm.doc.body && !stacks;
       const into = body ? this.page.own : state.layer.own.length || !(placed || stacks) ? state.layer.flow : state.layer.own;
       // Words with a ground of their own that run over onto another line have one on each.
@@ -1583,7 +1657,7 @@ class Reader {
   private sections(scope: Element, width: number, from: number, height: number): Section[] {
     const { settings } = this;
     let found: { name: string; y: number; at?: Element }[] = [];
-    const topOf = (element: Element) => this.boxOf(element.getBoundingClientRect()).y;
+    const topOf = (element: Element) => this.lies(element).y;
     const neat = (text: string) => {
       // A number says nothing on its own.
       if (!/\p{L}/u.test(text)) return '';
@@ -1708,6 +1782,13 @@ class Reader {
       ...this.solids.filter((s) => !s.on).map((s) => ({ x: s.x, y: s.y, w: s.w, h: s.h, top: s.top, solid: true })),
       ...this.raw.filter((op) => op.kind === 'fill' && op.pane && uncut(op)).map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: true }))
     ];
+    // A carousel is one thing, whichever of its slides is shown.
+    const paged = new Map([...new Map(this.paged.map((mover) => [Object.values(mover.box).join(), mover.box])).values()].map((box) => {
+      const on = this.solids.find((s) => !s.on && s.x < box.x + 8 && s.y < box.y + 8 && s.x + s.w > box.x + box.w - 8 && s.y + s.h > box.y + box.h - 8);
+      const mark = (on && marks.find((m) => m.solid && m.x === on.x && m.y === on.y && m.w === on.w)) || { x: box.x, y: box.y, w: box.w, h: box.h, top: on?.top ?? 0, solid: true };
+      if (!marks.includes(mark)) marks.push(mark);
+      return [mark, box] as const;
+    }));
     type Mark = (typeof marks)[number];
     /** Whether the page is light at a point: by the colour laid there, or over a picture by the words on it. */
     const paleAt = (x: number, y: number) => {
@@ -1740,10 +1821,11 @@ class Reader {
       const first = inside.reduce<Mark | null>((best, m) => (!best || m.y + m.h / 2 < best.y ? m : best), null);
       if (!first) return null;
       const row = leftmost(inside.filter((m) => m.y < first.y + first.h && m.y + m.h > first.y))!;
-      const piece = leftmost(inside.filter((m) => m.solid));
+      const piece = inside.find((m) => paged.has(m)) ?? leftmost(inside.filter((m) => m.solid));
+      if (piece && paged.has(piece)) return reach(piece);
       return reach(piece && piece.x < row.x - 6 ? piece : row);
     };
-    const boxOf = (element: Element) => this.boxOf(element.getBoundingClientRect());
+    const boxOf = (element: Element) => this.lies(element);
     /** One that leaves no trace in the layout has no box of its own, only children. */
     const traceless = (element: Element) => !element.getClientRects().length && realm.win.getComputedStyle(element).display === 'contents';
     /** The children of an element. Where each is wrapped in one without a trace, what is in the wrappers. */

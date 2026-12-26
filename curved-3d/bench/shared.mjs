@@ -67,7 +67,8 @@ export async function wire(target) {
     const headers = await response.allHeaders();
     for (const name of ['content-encoding', 'content-length', 'transfer-encoding', 'set-cookie']) delete headers[name];
     const body = response.status() === 200 ? await response.body().catch(() => null) : Buffer.alloc(0);
-    if (!body) return;
+    // The browser hands these over as text when they are sent as such, which spoils them.
+    if (!body || (/text\/plain/.test(headers['content-type']) && /\.(riv|lottie|glb|bin)$/.test(url))) return;
     writeFileSync(file, body);
     writeFileSync(`${file}.json`, JSON.stringify({ status: response.status(), headers }));
   });

@@ -30,6 +30,41 @@ function blank(live: Live) {
   }
 }
 
+const looks = new WeakMap<Live, string>();
+
+/**
+ * Whether a canvas shows something other than when this was last asked. One that is empty between two frames is
+ * copied on the way, so this has to be asked in the frame it is drawn in.
+ */
+export function capture(canvas: HTMLCanvasElement, first: boolean) {
+  if (!canvas.width || !canvas.height || !canvas.isConnected) return false;
+  probe ??= Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d', { willReadFrequently: true })!;
+  probe.clearRect(0, 0, 24, 24);
+  let data: Uint8ClampedArray;
+  try {
+    probe.drawImage(canvas, 0, 0, 24, 24);
+    ({ data } = probe.getImageData(0, 0, 24, 24));
+  } catch {
+    probe = null;
+    return false;
+  }
+  if (data.every((v, i) => i % 4 !== 3 || v === 0)) return false;
+  const print = String.fromCharCode(...data);
+  const same = looks.get(canvas) === print;
+  if (same && !first) return false;
+  looks.set(canvas, print);
+  // A canvas that had to be caught is always shown by its copy.
+  const copy = stills.get(canvas) ?? (looking.has(canvas) || empty.has(canvas) ? document.createElement('canvas') : null);
+  if (copy) {
+    if (copy.width !== canvas.width || copy.height !== canvas.height) [copy.width, copy.height] = [canvas.width, canvas.height];
+    const g = copy.getContext('2d')!;
+    g.clearRect(0, 0, copy.width, copy.height);
+    g.drawImage(canvas, 0, 0);
+    stills.set(canvas, copy);
+  }
+  return true;
+}
+
 /**
  * A WebGL canvas is empty again as soon as its frame is on the screen, so it has to be copied in the
  * same frame it is drawn. One that has nothing moving is asked to draw again, the way a window that

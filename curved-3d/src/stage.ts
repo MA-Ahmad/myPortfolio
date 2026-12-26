@@ -6,7 +6,7 @@ import {
 import { framesOf, type Held } from './panes';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
-import { type Mover, everyOp, linkBox } from './movers';
+import { type Mover, everyOp, linkBox, turning } from './movers';
 import { type Pictures, paint, put, reaches, settle } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
@@ -116,7 +116,7 @@ export class Stage {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setClearColor(0x000000, 0);
     this.scene.add(this.root);
-    this.strips = new Strips(this.renderer, pictures);
+    this.strips = new Strips(this.renderer, pictures, () => this.view, reduced);
     this.shared = {
       uPath: { value: null },
       uStart: { value: 0 },
@@ -207,6 +207,7 @@ export class Stage {
     const near = this.path.near;
     const limit = Math.min(this.renderer.capabilities.maxTextureSize, 3600);
     this.density = Math.min(3, Math.max(1.5, this.renderer.getPixelRatio() * near), limit / wide);
+    this.strips.density = this.density;
 
     const cuts = cutTiles(scan);
     // Where the pieces leave no gap to cut through, a picture reaches further, to hold all of its own.
@@ -224,6 +225,12 @@ export class Stage {
     const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
     // What is lifted off the page isn't left printed on it as well.
     const lifted = new Set(scan.cuts.filter((c) => c.op.kind === 'text').map((c) => c.op));
+    // Nor is what moves by itself, which is painted apart. Where it stood up as a drawing it keeps its height.
+    const moving = this.strips.pick(scan);
+    const floats = new Map<Op, Solid>();
+    for (const { op, on, lift, cy, delay, link } of scan.cuts) if (moving.has(op)) floats.set(op, { ...op, r: 0, lift, base: on?.top ?? 0, top: (on?.top ?? 0) + lift, cy, delay, link, kind: 'image', on, element: document.body });
+    scan.cuts = scan.cuts.filter((c) => !floats.has(c.op));
+    for (const [op, { bare }] of moving) if (bare || floats.has(op)) lifted.add(op);
     for (const [i, { from, to, background, doc }] of cuts.entries()) {
       const { top, end } = reach[i];
       const box: Box = { x: 0, y: top - EDGE, w: scan.width, h: end - top + EDGE * 2 };
@@ -317,7 +324,7 @@ export class Stage {
       if (last - after > 40) starlight(after, last + 240, (phone ? 5 : 6.5) * k, endColor, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
     }
 
-    objects.push(...this.strips.build(scan, base, told));
+    objects.push(...this.strips.build(scan, base, told, moving, floats));
     this.labels = buildShapes(lines, scan, phone, this.settings.shapes);
     this.things.set(measure(lines));
     objects.push(this.mesh(lines.geometry(), lineVertex, lineFragment, base, 5, { transparent: true, depthWrite: false }, true));
@@ -609,8 +616,10 @@ export class Stage {
     this.path.bend(this.open);
     const moving = now - this.moved < 140;
     // While the sheet lies still what is further on is painted, one tile at a time, so little is left for the way.
-    const ahead = this.progress === 1 && now - this.moved > 350 && now - this.painted > 90;
-    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
+    // Nor is it done while a carousel is on its way, which would be held up.
+    const turns = scanTurns(this.scan);
+    const ahead = this.progress === 1 && !turns && now - this.moved > 350 && now - this.painted > 90;
+    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
     this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom, now - this.moved < 300);
     // What passes under a pointer that lies still isn't pointed at.
     if (this.pointer && this.wanted) this.hit = moving ? NOTHING : this.pick(this.pointer);
@@ -704,8 +713,9 @@ export class Stage {
   }
 }
 
-/** Films and canvases are left out: they change by themselves and hold no text. */
-const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'pane' || key === 'element' || key === 'on' ? undefined : value);
+const scanTurns = (scan: Scan) => scan.ops.some((op) => op.mover && turning(op.mover));
+/** Films and canvases are left out: they change by themselves and hold no text. So is a tilt too slight to see. */
+const bare = (key: string, value: unknown) => (key === 'mover' && (value as Mover | undefined)?.again ? (value as Mover).at : key === 'live' || key === 'pane' || key === 'slides' || key === 'element' || key === 'on' ? undefined : key === 'turn' && value ? (value as number[]).map((v) => Math.round(v * 100)) : value);
 /** What a list of things to paint says, but for what stirs all the time. */
 const told = (ops: Op[]) => JSON.stringify(ops.filter((op) => !op.idle), bare);
 const sign = (scan: Scan) => `${scan.width} ${scan.height} ${scan.links.length} ${told(scan.ops)}`;

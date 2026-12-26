@@ -18,6 +18,8 @@ export type Mover = {
   again?: () => { ops: Op[]; x: number; y: number };
   /** Where that part itself lies on the sheet, somewhere inside its window. */
   at?: Box;
+  /** The slides of a carousel that shows one at a time (`pagesOf`). It is a strip at rest too, so that it answers a press at once. */
+  slides?: Element[];
 };
 
 /** The most strips at once: each has a picture of its own. */
@@ -91,14 +93,21 @@ export function settleSlides() {
 /** Whether an animation runs by the clock; one tied to the scrolling only looks as if it did. */
 export const runs = ({ playState, timeline }: Animation) => playState === 'running' && !(timeline && 'source' in timeline) && !(timeline && 'subject' in timeline);
 
-/** What moves on a page right now: what slides along, and what stirs where it is without end. */
+/** Whether a carousel is on its way to another slide. */
+export const turning = ({ element, slides }: Mover) => !!slides && element.isConnected && (driven.has(element) || element.getAnimations().some(runs));
+
+/** What moves on a page right now: what slides along, what stirs where it is without end, and the colours that others are on their way to. */
 export function sliding(doc: Document) {
   const slides = new Set<Element>();
   const idle = new Set<Element>();
+  const ends = new Map<Element, Record<string, string>>();
   for (const animation of doc.getAnimations?.() ?? []) {
     const effect = animation.effect as KeyframeEffect | null;
     if (!runs(animation) || !effect?.target || effect.pseudoElement) continue;
     const frames = effect.getKeyframes();
+    if ('transitionProperty' in animation) {
+      for (const [name, value] of Object.entries(frames[frames.length - 1] ?? {})) if (/color$|^boxShadow$/i.test(name)) ends.set(effect.target, { ...ends.get(effect.target), [name]: String(value) });
+    }
     const moves = frames.some((frame) => 'transform' in frame || 'translate' in frame);
     const plain = !frames.some((frame) => 'scale' in frame || 'rotate' in frame || /scale|rotate|skew/.test(String(frame.transform ?? '')));
     const lasting = effect.getComputedTiming().iterations === Infinity;
@@ -107,7 +116,36 @@ export function sliding(doc: Document) {
     else if (lasting) idle.add(effect.target);
   }
   for (const element of driven.keys()) if (element.ownerDocument === doc) slides.add(element);
-  return { slides, idle };
+  return { slides, idle, ends };
+}
+
+type Pages = { window: Element; slides: Element[] };
+
+/**
+ * What a carousel that shows one slide at a time moves to show the next: either the row its slides are in, or
+ * each slide by itself. Null for anything else, a row of several small cards among them.
+ */
+export function pagesOf(element: Element, style: CSSStyleDeclaration): Pages | null {
+  if (style.transform === 'none' && style.translate === 'none') return null;
+  const win = viewOf(element);
+  let window: Element | null = element.parentElement;
+  for (let i = 0; i < 3 && window && !/hidden|clip/.test(win.getComputedStyle(window).overflow); i++) window = window.parentElement;
+  if (!window || window.matches('body,html,main') || !/hidden|clip/.test(win.getComputedStyle(window).overflow)) return null;
+  const room = window.getBoundingClientRect();
+  if (room.width < 160 || room.height < 60 || (room.height > win.innerHeight * 0.95 && room.width > win.innerWidth * 0.95)) return null;
+  const whole = (box: DOMRect) => box.width > room.width * 0.8 && box.width < room.width * 1.1 && box.height < room.height * 1.1;
+  const along = (boxes: DOMRect[]) => {
+    const [x, y] = [Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left)), Math.max(...boxes.map((b) => b.bottom)) - Math.min(...boxes.map((b) => b.top))];
+    return x > room.width * 1.7 || (y > room.height * 1.7 && boxes.every((b) => b.height > room.height * 0.8));
+  };
+  const laid = (parent: Element) => [...parent.children].filter((child) => child.getClientRects().length && child.getBoundingClientRect().height > 20);
+  for (const [within, own] of [[element, true], [element.parentElement!, false]] as const) {
+    const slides = laid(within);
+    if (slides.length < 2 || slides.length > (own ? 24 : 8) || (!own && !slides.every((slide) => win.getComputedStyle(slide).transform !== 'none'))) continue;
+    const boxes = slides.map((slide) => slide.getBoundingClientRect());
+    if (boxes.every(whole) && along(boxes)) return { window, slides };
+  }
+  return null;
 }
 
 /** Every op of a scan, those on its movers too. */
