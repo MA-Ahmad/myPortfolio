@@ -26,6 +26,21 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 const pictures = new Pictures();
 let pages: { of: Settings; is: Pages } | null = null;
 
+/** Takes away the room the page keeps for its scrollbar, which would show beside the sheet. Gives back what puts it there again. */
+const barless = () => {
+  const { style } = document.documentElement;
+  const names = ['scrollbar-width', 'scrollbar-gutter'];
+  const had = names.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
+  const { overflowY } = getComputedStyle(document.documentElement);
+  if (window.innerWidth === document.documentElement.clientWidth && document.documentElement.getBoundingClientRect().width >= window.innerWidth - 0.5) return () => {};
+  if (overflowY !== 'hidden') style.setProperty('scrollbar-width', 'none', 'important');
+  style.setProperty('scrollbar-gutter', 'auto', 'important');
+  return () => {
+    for (const [name, value, priority] of had) value ? style.setProperty(name, value, priority) : style.removeProperty(name);
+    if (!style.length) document.documentElement.removeAttribute('style');
+  };
+};
+
 const frames = () => {
   let host = document.querySelector<HTMLElement>('[data-curved-3d-pages]');
   if (!host) {
@@ -77,9 +92,11 @@ export class View {
   private busy = 0;
   private address = location.href;
   private settled: () => void = () => {};
+  private unbar: () => void;
   readonly closed = new Promise<void>((done) => (this.settled = done));
 
   constructor(private settings: Settings) {
+    this.unbar = barless();
     const text = { back: 'Back to flat', sections: 'Sections', ...settings.text };
     this.scroller = new Scroller(document, settings);
     const shadow = this.host.attachShadow({ mode: 'open' });
@@ -245,6 +262,7 @@ export class View {
     this.panes.dispose();
     this.stage.dispose();
     this.host.remove();
+    this.unbar();
     pages?.is.close();
     this.settings.onClose?.();
     this.settled();

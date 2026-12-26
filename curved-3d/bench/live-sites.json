@@ -29,5 +29,21 @@
   { "name": "ashish", "chunk": 3, "url": "https://www.ashishgogula.in/" },
   { "name": "comeau", "chunk": 3, "url": "https://www.joshwcomeau.com/" },
   { "name": "akoder", "chunk": 3, "url": "https://akoder.xyz/" },
-  { "name": "licenseseat", "chunk": 4, "url": "https://licenseseat.com/" }
+  { "name": "licenseseat", "chunk": 4, "url": "https://licenseseat.com/" },
+  { "name": "wallis", "chunk": 5, "url": "https://wallis.dev/" },
+  { "name": "steveruiz", "chunk": 5, "url": "https://www.steveruiz.me/" },
+  { "name": "pranav", "chunk": 5, "url": "https://pranavbirajdar.com/" },
+  { "name": "leerob", "chunk": 5, "url": "https://leerob.com/" },
+  { "name": "timlrx", "chunk": 5, "url": "https://www.timlrx.com/" },
+  { "name": "delba", "chunk": 6, "url": "https://delba.dev/" },
+  { "name": "kllawing", "chunk": 6, "url": "https://kllawingco.netlify.app/" },
+  { "name": "francois", "chunk": 6, "url": "https://francoisbest.com/" },
+  { "name": "lewis", "chunk": 6, "url": "https://lewiskori.com/" },
+  { "name": "logan", "chunk": 6, "url": "https://loganliffick.com/" },
+  { "name": "simonknott", "chunk": 6, "url": "https://simonknott.de/" },
+  { "name": "juanm04", "chunk": 7, "url": "https://juanm04.com/" },
+  { "name": "rauno", "chunk": 7, "url": "https://rauno.me/" },
+  { "name": "ashutosh", "chunk": 7, "url": "https://ashutoshhathidara.com/home" },
+  { "name": "devfolio", "chunk": 7, "url": "https://developerfolio.js.org/" },
+  { "name": "ticker", "chunk": 7, "url": "https://www.tickeranalysts.com/" }
 ]

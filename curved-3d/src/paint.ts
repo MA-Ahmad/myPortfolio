@@ -177,12 +177,15 @@ export class Pictures {
   }
 }
 
+const SHADOWS = /drop-shadow\((?:[^()]|\([^()]*\))*\)/g;
+
 /** How far past its box something is painted. */
 const spill = (op: Op) => {
   const blur = /blur\(([\d.]+)px\)/.exec(op.filter);
   const soft = blur ? Number(blur[1]) * 3 : 0;
   const turned = op.turn ? Math.max(op.w, op.h) : 0;
-  return soft + turned + (op.kind === 'shadow' ? op.blur * 1.5 + Math.abs(op.spread) + Math.max(Math.abs(op.dx), Math.abs(op.dy)) : 0);
+  const cast = op.filter.includes('drop-shadow') ? [...op.filter.matchAll(SHADOWS)].reduce((sum, [one]) => Math.max(sum, [...one.matchAll(/(-?[\d.]+)px/g)].reduce((all, [, n]) => all + Math.abs(Number(n)) * 1.5, 0)), 0) : 0;
+  return cast + soft + turned + (op.kind === 'shadow' ? op.blur * 1.5 + Math.abs(op.spread) + Math.max(Math.abs(op.dx), Math.abs(op.dy)) : 0);
 };
 
 export const reaches = (op: Op, area: Box) => {
@@ -274,7 +277,18 @@ export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures
     if (op.blend) g.globalCompositeOperation = op.blend as GlobalCompositeOperation;
     if (op.filter && 'filter' in g) g.filter = op.filter.replace(/(-?[\d.]+)px/g, (_, n) => `${Number(n) * scale}px`);
     if (op.turn) about(g, op, op.turn);
-    draw(g, op, scale, pictures);
+    // A glow goes on past its own shape, so that is cut out first and blurred after.
+    const soft = /blur\((?!0px)/.test(op.filter) && 'filter' in g && ((op.kind === 'fill' && op.paint.includes('gradient(')) || (op.kind === 'image' && op.r.some((v) => v > 0))) && op.w > 1 && op.h > 1;
+    if (soft) {
+      const k = Math.min(scale, 640 / Math.max(op.w, op.h));
+      const sheet = document.createElement('canvas');
+      sheet.width = Math.max(1, Math.round(op.w * k));
+      sheet.height = Math.max(1, Math.round(op.h * k));
+      const c = sheet.getContext('2d')!;
+      c.setTransform(sheet.width / op.w, 0, 0, sheet.height / op.h, (-op.x * sheet.width) / op.w, (-op.y * sheet.height) / op.h);
+      draw(c, op, k, pictures);
+      g.drawImage(sheet, op.x, op.y, op.w, op.h);
+    } else draw(g, op, scale, pictures);
   } catch {
     // A colour or shape this browser's canvas doesn't know: that piece alone is left out.
   }
@@ -642,6 +656,29 @@ function draw(g: CanvasRenderingContext2D, drawn: Op, scale: number, pictures: P
         }
         g.fillStyle = side.color;
         g.beginPath();
+        if (op.round) {
+          // Each side has its share of the band between the outer and the inner shape, up to where it meets the next.
+          const [T, R, B, L] = op.round.by;
+          const m = Math.min(w, h) / 2;
+          const inwards = (across: number, down: number) => (across || down ? [(m * across) / Math.max(across, down), (m * down) / Math.max(across, down)] : [m, m]);
+          const [tl, tr, br, bl] = [inwards(L, T), inwards(R, T), inwards(R, B), inwards(L, B)];
+          const corners = [[x, y, x + tl[0], y + tl[1]], [X, y, X - tr[0], y + tr[1]], [X, Y, X - br[0], Y - br[1]], [x, Y, x + bl[0], Y - bl[1]]];
+          const [from, to] = [corners[i], corners[(i + 1) % 4]];
+          const band = new Path2D();
+          rounded(band, op, op.round.r);
+          const inner = op.round.r.map((v, n) => ({ x: Math.max(0, v - [L, R, R, L][n]), y: Math.max(0, v - [T, T, B, B][n]) }));
+          if (w > L + R && h > T + B) band.roundRect(x + L, y + T, w - L - R, h - T - B, inner);
+          const share = new Path2D();
+          share.moveTo(from[0], from[1]);
+          share.lineTo(to[0], to[1]);
+          share.lineTo(to[2], to[3]);
+          share.lineTo(from[2], from[3]);
+          share.closePath();
+          g.save();
+          g.clip(share);
+          g.fill(band, 'evenodd');
+          return g.restore();
+        }
         faces[i].forEach(([px, py], n) => (n ? g.lineTo(px, py) : g.moveTo(px, py)));
         g.fill();
       });
@@ -760,7 +797,8 @@ export function printCuts(canvas: HTMLCanvasElement, { items, w, h }: Packed, de
     g.rect(x, y, op.w + pad * 2, op.h + pad * 2);
     g.clip();
     g.translate(x + pad - op.x, y + pad - op.y);
-    put(g, { ...op, clips: op.clips.filter((c) => !!c.path) }, density, pictures);
+    // Standing up it casts a shadow of its own.
+    put(g, { ...op, filter: op.filter.replace(SHADOWS, '').trim(), clips: op.clips.filter((c) => !!c.path) }, density, pictures);
     g.restore();
   }
 }
