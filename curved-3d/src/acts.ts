@@ -24,10 +24,12 @@ export type Act = {
   room: Box | null;
   /** What it is seen through. */
   clip: Box | null;
-  /** How far the sheet is behind the page. */
+  /** Whether the sheet is behind the page with it, as with all that had to be painted first, and how far. */
+  late: boolean;
   delay: number;
-  /** Coming back at once is only believed if it lasts: a script may put things back a moment before it takes them away. */
+  /** Turning round at once is only believed if it lasts: a script may put things back for a moment between its own steps. */
   doubt: Shot | null;
+  doubts: number;
   /** On its way off the page. */
   leaving: boolean;
   /** Lies in its place, while others are still on their way. */
@@ -63,6 +65,8 @@ export class Acts {
   all: Act[] = [];
   private awake = 0;
   private latest = 0;
+  private looked = 0;
+  private shown = 0;
   private seen = new WeakMap<Element, { key: string; at: number; times: number; alone: number }>();
   private habits = new WeakSet<Element>();
   private texture = new DataTexture(new Float32Array(ACTS * 4 * 4), ACTS, 4, RGBAFormat, FloatType);
@@ -134,7 +138,7 @@ export class Acts {
 
   private add(element: HTMLElement) {
     if (this.all.length >= ACTS || acting.has(element) || this.habits.has(element) || !this.fits(element)) return;
-    const act: Act = { element, shots: [], last: performance.now(), rest: null, room: null, clip: null, delay: 0, doubt: null, leaving: false, done: false, stays: false, fresh: true };
+    const act: Act = { element, shots: [], last: clock(), rest: null, room: null, clip: null, late: false, delay: 0, doubt: null, doubts: 0, leaving: false, done: false, stays: false, fresh: true };
     const shot = this.shot(element);
     if (!shot) return;
     act.shots.push(shot);
@@ -174,11 +178,13 @@ export class Acts {
       const { opacity } = getComputedStyle(at);
       if (opacity !== '1') alpha *= parseFloat(opacity);
     }
-    return { t: performance.now(), l: box.left, r: box.right, top: box.top + down, b: box.bottom + down, alpha };
+    return { t: clock(), l: box.left, r: box.right, top: box.top + down, b: box.bottom + down, alpha };
   }
 
   /** Follows the page. Called in every frame, before the sheet is drawn. */
   follow(now: number) {
+    const before = this.looked;
+    this.looked = now;
     if (now < this.awake) {
       for (const animation of document.getAnimations()) {
         const { target, pseudoElement } = (animation.effect ?? {}) as KeyframeEffect;
@@ -195,16 +201,19 @@ export class Acts {
         act.leaving = true;
         continue;
       }
-      const before = act.shots[act.shots.length - 2];
-      if ((act.leaving || (before && last.alpha < before.alpha - 0.05)) && shot.alpha > last.alpha + 0.3 && !(act.doubt && now - act.doubt.t > 300)) {
+      const by = shot.alpha - last.alpha;
+      const was = act.shots.length > 1 ? last.alpha - act.shots[act.shots.length - 2].alpha : 0;
+      if (Math.abs(by) > 0.3 && by * was < 0 && (act.doubt || act.last > before - 1) && !(act.doubts > 3 && now - act.doubt!.t > 300)) {
+        act.doubts++;
         act.doubt ??= shot;
         continue;
       }
       act.doubt = null;
+      act.doubts = 0;
       const moved = Math.abs(shot.l - last.l) + Math.abs(shot.r - last.r) + Math.abs(shot.top - last.top) + Math.abs(shot.b - last.b);
       if (moved > 0.05 || Math.abs(shot.alpha - last.alpha) > 0.002) {
-        // It stood still until just now.
-        if (now - last.t > 60 && act.shots.length > 1) act.shots.push({ ...last, t: now - 17 });
+        // It stood still until it was last looked at; a busy moment in between is no rest.
+        if (before - last.t > 40 && act.shots.length > 1) act.shots.push({ ...last, t: before });
         act.shots.push(shot);
         act.last = now;
         act.done = act.stays = false;
@@ -246,6 +255,10 @@ export class Acts {
     const { playing } = this;
     const data = this.texture.image.data as Float32Array;
     let ended = false;
+    // A frame that took long is made up for by falling a little further behind, not by a leap.
+    const lost = Math.max(0, now - this.shown - 34);
+    this.shown = now;
+    if (lost && lost < 1000) for (const act of playing) if (act.late && !act.done) act.delay = Math.min(BEHIND_MS, act.delay + lost);
     playing.forEach((act, i) => {
       const rest = act.rest!;
       const at = act.done ? null : this.at(act, now);
@@ -269,10 +282,11 @@ export class Acts {
 
   /** Takes them on for the sheet as it is now. `delay` for those that had to be painted first. */
   play(acts: Act[], late: boolean) {
-    const now = performance.now();
+    const now = clock();
     for (const act of acts) {
       act.fresh = false;
       act.delay = late ? Math.min(BEHIND_MS, Math.max(0, now - act.shots[0].t)) : 0;
+      act.late = late;
     }
     this.playing = [...this.playing.filter((act) => !acts.includes(act)), ...acts].sort((a, b) => (a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1)).slice(0, ACTS);
     this.found = this.found.filter((act) => !acts.includes(act));
@@ -371,6 +385,8 @@ const beside = (element: Element) => {
   const { left, right } = element.getBoundingClientRect();
   return left >= innerWidth * 0.98 || right <= innerWidth * 0.02;
 };
+/** The time the page's animations are at, which after a busy moment is behind the clock on the wall. */
+const clock = () => Number(document.timeline.currentTime ?? performance.now());
 const between = (a: Shot, b: Shot, k: number): Shot => ({
   t: a.t + (b.t - a.t) * k, l: a.l + (b.l - a.l) * k, r: a.r + (b.r - a.r) * k, top: a.top + (b.top - a.top) * k, b: a.b + (b.b - a.b) * k, alpha: a.alpha + (b.alpha - a.alpha) * k
 });

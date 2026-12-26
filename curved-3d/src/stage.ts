@@ -790,7 +790,7 @@ export class Stage {
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
     const began = performance.now();
-    this.acts.follow(began);
+    this.acts.follow(now);
     if (this.acts.found.length) this.onAct('new');
     this.widen(began);
     const dt = Math.min(50, now - this.last);
