@@ -1,0 +1,113 @@
+import { runs } from './movers';
+
+/**
+ * Small parts of the page that change by themselves again and again where they stand: logos that give way
+ * to others, a word that is typed, a dot that beats. Each gets a picture of its own that is read and painted
+ * afresh as it changes, so that the rest of the sheet can be left alone.
+ */
+type Patch = { dirty: boolean; w: number; h: number; last: number; bursts: number };
+type Stir = { since: number; last: number; bursts: number; w: number; h: number };
+
+const patches = new Map<Element, Patch>();
+const stirs = new WeakMap<Element, Stir>();
+/** Regions that turned out to change the page around them. */
+const unfit = new WeakSet<Element>();
+const PATCHES = 8;
+const APART_MS = 260;
+const STALE_MS = 20_000;
+
+let quiet = 0;
+/** What stirs in the next while was set off by the visitor, and is no habit of the page. */
+export const hush = (ms: number) => (quiet = Math.max(quiet, performance.now() + ms));
+
+const small = (box: DOMRect, win: Window) => box.width >= 4 && box.height >= 4 && box.height <= 420 && box.width * box.height <= Math.min(420_000, win.innerWidth * win.innerHeight * 0.35);
+
+function regionOf(target: Element): Element | null {
+  const win = target.ownerDocument.defaultView!;
+  const html = target.closest('svg')?.parentElement ?? target;
+  // What changes may itself be gone in a moment; what holds it stays.
+  let at = html.parentElement;
+  while (at && (at.matches('span,b,i,em,strong,small,a,button') || unfit.has(at) || !at.getClientRects().length)) at = at.parentElement;
+  if (!at || at.matches('body,html,main')) return null;
+  let box = at.getBoundingClientRect();
+  if (!small(box, win)) return null;
+  for (let up = at.parentElement; up && !up.matches('body,html,main,header,nav,section,article,footer,li,a,button'); up = up.parentElement) {
+    const wider = up.getBoundingClientRect();
+    const { backgroundColor, borderTopWidth, boxShadow } = win.getComputedStyle(up);
+    if (!small(wider, win) || wider.height > box.height * 1.25 + 8 || boxShadow !== 'none' || borderTopWidth !== '0px' || !/transparent|, 0\)$/.test(backgroundColor)) break;
+    [at, box] = [up, wider];
+  }
+  return at;
+}
+
+export const patchOf = (element: Element | null): Element | null => {
+  for (let at = element; at && patches.size; at = at.parentElement) if (patches.has(at)) return at;
+  return null;
+};
+export const isPatch = (element: Element) => patches.has(element);
+
+/**
+ * Something about `target` changed by itself. `known` when it lies in a patch, which will be painted again;
+ * `found` when that made one, and the page has to be read for it. `flat` says whether nothing stands up there.
+ */
+export function stir(target: Element | null, flat: (region: Element) => boolean): 'known' | 'found' | null {
+  if (!target?.isConnected) return null;
+  const now = performance.now();
+  const within = patchOf(target);
+  if (within) {
+    const patch = patches.get(within)!;
+    const { width, height } = within.getBoundingClientRect();
+    if (Math.abs(width - patch.w) < 1.5 && Math.abs(height - patch.h) < 1.5) {
+      if (now - patch.last > APART_MS) patch.bursts++;
+      Object.assign(patch, { dirty: true, last: now });
+      return 'known';
+    }
+    // It pushes what is round it about, so more of the page has to be taken in.
+    patches.delete(within);
+    unfit.add(within);
+    return 'found';
+  }
+  if (now < quiet) return null;
+  const region = regionOf(target);
+  if (!region) return null;
+  const { width: w, height: h } = region.getBoundingClientRect();
+  const was = stirs.get(region);
+  if (!was) {
+    stirs.set(region, { since: now, last: now, bursts: 1, w, h });
+    return null;
+  }
+  if (Math.abs(was.w - w) > 1.5 || Math.abs(was.h - h) > 1.5) {
+    if (was.bursts > 1) unfit.add(region);
+    Object.assign(was, { w, h, last: now });
+    return null;
+  }
+  if (now - was.last > APART_MS) Object.assign(was, { bursts: was.bursts + 1, since: now });
+  was.last = now;
+  if (was.bursts < 2 && !(now - was.since > 200 && flat(region))) return null;
+  if (patches.size >= PATCHES) {
+    const [oldest] = [...patches].sort((a, b) => a[1].last - b[1].last)[0];
+    if (now - patches.get(oldest)!.last < STALE_MS / 2) return null;
+    patches.delete(oldest);
+  }
+  for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
+  patches.set(region, { dirty: true, w, h, last: now, bursts: was.bursts });
+  return 'found';
+}
+
+/** Forgets the ones that stirred once and never again. */
+export function prune() {
+  for (const [element, { last, bursts }] of patches) if (!element.isConnected || (bursts < 3 && performance.now() - last > STALE_MS)) patches.delete(element);
+}
+
+/** Whether it has changed since this was last asked, or is changing now. */
+export function changing(element: Element) {
+  const patch = patches.get(element);
+  const dirty = !patch || patch.dirty;
+  if (patch) patch.dirty = false;
+  return dirty || element.getAnimations({ subtree: true }).some(runs);
+}
+
+export const touch = (element: Element) => {
+  const patch = patches.get(element);
+  if (patch) patch.dirty = true;
+};
