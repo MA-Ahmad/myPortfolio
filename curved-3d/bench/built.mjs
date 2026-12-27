@@ -245,6 +245,57 @@ const PAGES = {
     html: page(`<main style="width:auto"><h1>Room for a scroll bar</h1>${filler}${filler}</main>`, 'html{scrollbar-gutter:stable}'),
     run: [(tab) => tab.evaluate(() => document.documentElement.clientWidth === innerWidth)],
     good: (now, [full]) => full
+  },
+  // A menu at the side of the window goes beside the start of the page; one at its foot goes to the foot of the page.
+  side: {
+    html: page(`<nav style="position:fixed;left:16px;top:200px;padding:12px"><a href="/a" style="display:block">Sideways</a><a href="/b" style="display:block">Downwards</a></nav><main style="width:600px"><h1>Two menus</h1>${filler}${filler}</main><nav style="position:fixed;left:480px;bottom:16px;width:240px;padding:12px;background:#eee;border-radius:20px"><a href="/c">Bottommost</a> <a href="/d">Rightmost</a></nav>`),
+    run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; const at = (word) => scan.ops.find((o) => o.text?.includes(word))?.y; return [at('Sideways'), at('Bottommost'), scan.height]; })],
+    good: (now, [[side, foot, height]]) => side < 400 && foot > height - 200 && (now.words.match(/Sideways/g) ?? []).length === 1
+  },
+  // What only shows under the pointer lies unseen over a card; the back of a card that turns is behind it.
+  unseen: {
+    html: page(`<main><h1>Cards with two sides</h1><div class="card" style="position:relative"><p>Seen words</p><div style="position:absolute;inset:0;background:#000;color:#fff;opacity:0">Pointed at</div></div><div style="perspective:600px;margin-top:40px"><div class="card" style="position:relative;transform-style:preserve-3d;height:160px"><div style="position:absolute;inset:0;backface-visibility:hidden">Front side</div><div style="position:absolute;inset:0;backface-visibility:hidden;transform:rotateY(180deg)">Back side</div></div></div>${filler}</main>`),
+    run: [rest(1500)],
+    good: (now) => /Seen words/.test(now.words) && /Front side/.test(now.words) && !/Pointed at|Back side/.test(now.words)
+  },
+  // A page that puts a new body in place of the old one keeps its sheet, and the sheet shows the new page.
+  body: {
+    html: page(`<main><h1>Old body</h1>${filler}</main>`),
+    run: [(tab) => tab.evaluate(() => {
+      const body = document.createElement('body');
+      body.innerHTML = '<main><h1>New body</h1><h2>Rest</h2><p>What the new page says.</p></main>';
+      document.body.replaceWith(body);
+    }), rest(4000), (tab) => tab.evaluate(() => [document.body.contains(document.querySelector('curved-3d'))])],
+    good: (now, [[there]]) => there && /New body/.test(now.words) && !/Old body/.test(now.words)
+  },
+  // A foot that lies still behind the page and is uncovered at the end belongs to the end of the sheet.
+  behind: {
+    html: page(`<main style="width:auto;background:#fff;position:relative;z-index:2;margin-bottom:300px;padding:40px 200px"><h1>Over the foot</h1>${filler}${filler}</main><footer style="position:fixed;left:0;right:0;bottom:0;height:300px;background:#124;color:#fff;padding:40px 200px">Uncovered at last</footer>`),
+    run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; return [scan.ops.find((o) => /Uncovered/.test(o.text ?? ''))?.y, scan.height]; })],
+    good: (now, [[at, height]]) => at > height - 320
+  },
+  // A meadow across the whole foot of a narrow page keeps its height and loses its ends.
+  meadow: {
+    html: page(`<main style="width:560px"><h1>Narrow</h1>${filler}</main><img alt="" style="display:block;width:100vw;height:340px;object-fit:cover" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==">`),
+    run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; const op = scan.ops.find((o) => o.kind === 'image'); return op && [op.h, op.x, op.x + op.w - scan.width]; })],
+    good: (now, [at]) => now.width < 1100 && at && at[0] > 330 && at[1] <= 1 && at[2] >= -1
+  },
+  // Numbers that the page's own rules count.
+  counted: {
+    html: page(`<main><h1>Counted</h1><section class="n">First part</section><section class="n">Second part</section>${filler}</main>`, '.n{counter-increment:part;margin:20px 0}.n::before{content:counter(part,decimal-leading-zero) " ";}'),
+    good: (now) => /01/.test(now.words) && /02/.test(now.words)
+  },
+  // Something that changes while the sheet is being built is on it all the same.
+  early: {
+    html: page(`<main><h1>Early</h1><p id="p">Before</p>${filler}</main><script>new MutationObserver((_,o)=>{if(document.querySelector('curved-3d')){o.disconnect();setTimeout(()=>p.textContent='Meanwhile changed',60)}}).observe(document.documentElement,{childList:true,subtree:true})</script>`),
+    run: [rest(1500)],
+    good: (now) => /Meanwhile changed/.test(now.words) && !/Before/.test(now.words)
+  },
+  // A page far too long to be read in one go is read around the window, and further on as it is scrolled.
+  endless: {
+    html: page(`<main id="m"><h1>Endless</h1></main><script>m.insertAdjacentHTML('beforeend',Array.from({length:260},(_,n)=>'<h2>Entry '+n+'</h2><p style="height:200px">Words of entry '+n+'</p>').join(''))</script>`),
+    run: [scan2, async (tab) => { await tab.evaluate(() => { const { track, stage } = __curved3d; track.scrollTop = (track.scrollHeight - track.clientHeight) * 0.95; }); await tab.waitForTimeout(5000); }],
+    good: (now, [first]) => /entry 3\b/.test(first.words) && !/entry 250\b/.test(first.words) && /entry 245\b/.test(now.words)
   }
 };
 

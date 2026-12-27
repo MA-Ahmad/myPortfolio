@@ -205,7 +205,8 @@ function span(readers: Reader[], view: number, asked?: number) {
   const left = Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2)));
   if (parts || held.at?.view !== view) return { left, width };
   // Once the new page has arrived, one that is clearly narrower gets a sheet of its own size.
-  if (held.at.loose && width < held.at.width * 0.94) return { left, width };
+  // A page with next to nothing on it is still waiting for what it has to say.
+  if (held.at.loose && width < held.at.width * 0.94 && readers.some((reader) => !reader.slight())) return { left, width };
   // A column in the middle stays there, though the page before had more on one side.
   if (!parts && near < view * 0.12) {
     const half = Math.max(width / 2, view / 2 - held.at.left, held.at.left + held.at.width - view / 2);
@@ -213,6 +214,26 @@ function span(readers: Reader[], view: number, asked?: number) {
   }
   const first = Math.min(left, held.at.left);
   return { left: first, width: Math.max(left + width, held.at.left + held.at.width) - first };
+}
+
+/** How wide the sheet lies now, and since when. */
+export const steady: { at: { left: number; width: number; view: number; path: string; tall: number; since: number } | null } = { at: null };
+
+/**
+ * Once the sheet has lain still for a while it stays as wide as it is: a label that drifts past its edge, or one that
+ * is gone, is no reason for the whole page to change size. Only a page that has clearly got wider or longer is.
+ */
+function keepSteady(found: { left: number; width: number }, readers: Reader[], { scroller, settings }: Source) {
+  const now = performance.now();
+  const { at } = steady;
+  const tall = scroller.most + scroller.view;
+  const path = location.pathname + location.search;
+  if (settings.width || readers.some((reader) => reader.anchor())) return found;
+  const same = at && at.view === scroller.width && at.path === path && Math.abs(at.tall - tall) < tall * 0.03;
+  if (same && at.left === found.left && at.width === found.width) return found;
+  if (same && now - at.since > 3000 && (!held.at || held.at.loose) && readers.every((reader) => reader.beyond(at.left, at.left + at.width) < 0.06)) return { left: at.left, width: at.width };
+  steady.at = { ...found, view: scroller.width, path, tall, since: now };
+  return found;
 }
 
 /** Reads each page and sets them one below the other on a single sheet. */
@@ -241,7 +262,7 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
     else if (source.first) return null;
   }
   const view = sources[0].scroller.width;
-  const { left, width } = span(readers, view, sources[0].settings.width);
+  const { left, width } = keepSteady(span(readers, view, sources[0].settings.width), readers, sources[0]);
   let y = 0;
   const parts = readers.map((reader) => {
     enter(reader.source.doc);
@@ -296,14 +317,15 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
 type Page = Omit<Scan, 'left' | 'width' | 'height' | 'gutter' | 'parts'> & { from: number; to: number; doc: Document; shift: number };
 
 /** What a page holds to the window, or may. One with many thousands of parts isn't gone through again each time. */
-const hung = new WeakMap<Element, { of: number; at: number; found: HTMLElement[] }>();
+const hung = new WeakMap<Element, { of: number; at: number; took: number; found: HTMLElement[] }>();
 function hanging({ root }: Scroller): HTMLElement[] {
   const all = root.getElementsByTagName('*');
   const had = hung.get(root);
-  if (had && had.of === all.length && performance.now() - had.at < (had.of > 6000 ? 8000 : 40)) return had.found;
+  if (had && had.of === all.length && performance.now() - had.at < (had.of > 6000 ? Math.max(8000, had.took * 12) : 40)) return had.found;
   const { defaultView } = root.ownerDocument;
+  const from = performance.now();
   const found = [...all].filter((element) => /sticky|fixed/.test(defaultView!.getComputedStyle(element).position)) as HTMLElement[];
-  hung.set(root, { of: all.length, at: performance.now(), found });
+  hung.set(root, { of: all.length, at: performance.now(), took: performance.now() - from, found });
   return found;
 }
 
@@ -683,7 +705,7 @@ class Reader {
     const [x, y] = [Math.max(-1e4, ...clips.map((c) => c.x)), Math.max(-1e4, ...clips.map((c) => c.y))];
     const box = { x, y, w: Math.min(1e6, ...clips.map((c) => c.x + c.w)) - x, h: Math.min(1e6, ...clips.map((c) => c.y + c.h)) - y };
     if (box.w < 8 || box.h < 8) return false;
-    const mover: Mover = { element, box, masks: from.masks, ops: [], on: from.solid };
+    const mover: Mover = { element, box, masks: cornered(from.masks, clips, box), ops: [], on: from.solid };
     if (pages) {
       mover.slides = pages.slides;
       this.paged.push(mover);
@@ -743,7 +765,7 @@ class Reader {
       const [room, at] = [window.getBoundingClientRect(), ref.getBoundingClientRect()];
       const rest = restOf(found, ref);
       const layer = new Layer(0);
-      const mover: Mover = { element: alone ? ref : element, box: { ...box }, masks: from.masks, ops: [], on: from.solid, slides: all };
+      const mover: Mover = { element: alone ? ref : element, box: { ...box }, masks: cornered(from.masks, clips, box), ops: [], on: from.solid, slides: all };
       this.mover = mover;
       this.slid = { x: at.left - room.left - rest.x, y: at.top - room.top - rest.y };
       mover.ride = {
@@ -871,7 +893,7 @@ class Reader {
     const apart = { ...from, clips: [], held: [], masks: undefined, link: -1, solid: null };
     let own: Reader | null = null;
     const mover: Mover = {
-      element, box, at: { ...at }, masks: from.masks, ops: [], on: from.solid,
+      element, box, at: { ...at }, masks: cornered(from.masks, clips, box), ops: [], on: from.solid,
       again: () => {
         enter(source.doc);
         own ??= new Reader(source, pictures, moving);
@@ -1114,6 +1136,23 @@ class Reader {
     };
   }
 
+  /** How much of what is on it lies outside a stretch of its width. */
+  beyond(from: number, to: number) {
+    let [all, out] = [0, 0];
+    for (const op of this.raw) {
+      if ((op.kind !== 'text' && op.kind !== 'image') || op.alpha < 0.5 || op.w > this.scroller.width * 0.9) continue;
+      const much = Math.min(op.h, 400) * op.w;
+      all += much;
+      if (op.x + op.w > to + 4 || op.x < from - 4) out += much;
+    }
+    return all ? out / all : 0;
+  }
+
+  /** Whether there is hardly anything on it, as on one that only says that it is loading. */
+  slight() {
+    return this.scroller.most < 4 && this.raw.filter((op) => op.kind === 'text' || op.kind === 'image' || op.kind === 'ring').length < 6;
+  }
+
   /** Whether a picture fills its box as a view does, rather than being drawn on an empty ground as large letters are. */
   private scenery(op: Extract<Op, { kind: 'image' }>) {
     const from = op.live && clean(op.live) ? op.live : this.pictures.get(op.src);
@@ -1194,7 +1233,7 @@ class Reader {
         // Where it begins before the rest of the page does, the sheet does too, by as much on both sides.
         const start = Math.min(...past.map((one) => (one.op.mover?.ride ? Math.max(0, ...one.op.mover.ride.slides.slice(0, 1).map((s) => s.x)) : one.from)));
         const by = low - start;
-        if (start > 40 && by > 60 && by < (high - low) * 0.4) row = [start - 24, high + by + 24];
+        if (start > 40 && by > 60 && by < (high - low) * 0.5) row = [start - 24, high + by + 24];
       }
     }
     // Nor does one drawn right across the foot of the page: that is fitted to the sheet instead.
@@ -1237,6 +1276,14 @@ class Reader {
       const says = spans.filter((span) => span.text && span.from >= op.x && span.to <= op.x + op.w && span.y >= op.y && span.y <= op.y + op.h).length;
       if (says > 3) [from, to] = [Math.min(from, op.x), Math.max(to, op.x + op.w)];
     }
+    // Nor is one without a surface left behind when it stands as high as the window.
+    if (this.source.first && this.source.last && view >= 768)
+      for (const menu of realm.doc.querySelectorAll('nav,aside')) {
+        const box = menu.getBoundingClientRect();
+        if (box.height < this.scroller.view * 0.6 || box.width < 100 || box.width > view * 0.25 || box.left < -2 || box.right > view + 2 || (box.left > view * 0.08 && box.right < view * 0.92) || (box.left >= from && box.right <= to)) continue;
+        const words = spans.filter((span) => span.text && span.op.alpha > 0.4 && span.from >= box.left - 2 && span.to <= box.right + 2 && span.op.element && menu.contains(span.op.element));
+        if (words.length > 3) [from, to] = [Math.min(from, box.left), Math.max(to, box.right)];
+      }
     // A drawing of the site's own across the foot, such as its name in large letters, isn't cut at the edges either.
     if (to - from < view * 0.98)
       this.banner.push(...this.raw.filter((op): op is Extract<Op, { kind: 'image' }> => op.kind === 'image' && !!op.live && !this.banner.includes(op) && op.live.tagName === 'CANVAS' && op.w > view * 0.95 && op.h < this.scroller.view * 0.9 && op.y + op.h > this.scroller.height - 160 && !read.some((span) => span.y > op.y && span.y < op.y + op.h)));
@@ -1565,6 +1612,8 @@ const far = (part: Element) => {
       this.offset.y = y;
       return;
     }
+    // On a page of one screen the buttons in a corner at its foot wait too, until it is known how wide the rest is.
+    if (position === 'fixed' && !this.framing && !this.pinned && !this.staged && rect.width < 240 && rect.height < 90 && rect.top > this.scroller.view * 0.8 && (rect.right < this.scroller.width * 0.16 || rect.left > this.scroller.width * 0.84) && this.leads(element, style, rect)) return void this.menus.push([element, state]);
     this.place(element, style, box, state, from, placed, floating);
   }
 
@@ -1578,6 +1627,9 @@ const far = (part: Element) => {
   private hangs: [Element, State][] = [];
 
   private hang() {
+    // One at a single side is an advertisement or a widget of the site's, which floats over it and stays off.
+    const middles = this.hangs.map(([element]) => element.getBoundingClientRect()).map((box) => box.left + box.width / 2);
+    if (!middles.some((x) => x < this.scroller.width / 2) || !middles.some((x) => x > this.scroller.width / 2)) return;
     const y = this.offset.y;
     this.offset.y = 0;
     for (const [element, state] of this.hangs) {
@@ -1644,7 +1696,13 @@ const far = (part: Element) => {
       const left = rect.left + rect.width / 2 < scroller.width / 2;
       const own = new Layer(0);
       let by = 0;
-      if (foot) {
+      if (foot && scroller.most < 4) {
+        // Right where it is, or closer in where the page is a column in the middle.
+        this.offset.y = 0;
+        const amid = Math.abs(reach.from + reach.to - scroller.width) / 2 < scroller.width * 0.12;
+        if (amid) by = Math.max(reach.from - rect.left, 0) + Math.min(reach.to - rect.right, 0);
+        else [edge.from, edge.to] = [Math.min(edge.from, rect.left), Math.max(edge.to, rect.right)];
+      } else if (foot) {
         this.offset.y = scroller.height + BESIDE - rect.top;
         by = Math.max(reach.from - rect.left, 0) + Math.min(reach.to - rect.right, 0);
         this.extra = Math.max(this.extra, Math.round(rect.height) + BESIDE * 2);
@@ -1668,6 +1726,11 @@ const far = (part: Element) => {
     }
     this.slid = slid;
     this.offset.y = y;
+    // A page in the middle of the screen stays in the middle of the sheet.
+    if (Math.abs(reach.from + reach.to - scroller.width) / 2 < scroller.width * 0.06) {
+      const more = Math.max(reach.from - edge.from, edge.to - reach.to);
+      if (more < (reach.to - reach.from) * 0.4) [edge.from, edge.to] = [Math.max(0, reach.from - more), Math.min(scroller.width, reach.to + more)];
+    }
     this.reach = edge;
     this.raw = this.page.flat([]);
     // The ground the page ends on goes on under it.
@@ -1757,7 +1820,7 @@ const far = (part: Element) => {
     const stays = !arriving && this.lasting(element, opacity);
     if (arriving || element === this.alone || stays) opacity = 1;
     // It is read where it will lie once it is there.
-    const off = arriving && opacity < 0.05 && !floating && !state.turn && !this.mover && !acting.has(element) ? slideOf(element) : null;
+    const off = arriving && parseFloat(style.opacity) < 0.05 && !floating && !state.turn && !this.mover && !acting.has(element) ? slideOf(element) : null;
     if (off && (off.x || off.y) && Math.abs(off.x) + Math.abs(off.y) < 240) {
       const { slid } = this;
       this.slid = { x: slid.x + off.x, y: slid.y + off.y };
@@ -2393,7 +2456,7 @@ const far = (part: Element) => {
     // Thin letters have no sides, which would read as a second line: links, and small dark titles, whose sides are as dark as they are.
     const light = (color: string) => toRgb(color, state.behind).reduce((sum, v) => sum + v, 0);
     // Nor has a drawing of thin lines.
-    if (op.kind === 'image' && op.src && op.w > 80 && op.h > 24 && this.pictures.fine(op.src)) lift = Math.min(lift, 1.7);
+    if (op.kind === 'image' && op.src && op.w > 50 && op.h > 20 && this.pictures.fine(op.src)) lift = Math.min(lift, 1.7);
     const low = (op.kind === 'image' && lift < 2) || op.kind === 'text' && (lift < 2.6 || (op.h < 40 && !op.paint.includes('gradient(') && light(op.paint) < light(state.behind)));
     this.cuts.push({ op, lift, low, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
   }
@@ -3106,7 +3169,19 @@ const far = (part: Element) => {
       if (piece && paged.has(piece)) return reach(piece);
       return reach(piece && piece.x < row.x - 6 ? piece : row);
     };
-    const boxOf = (element: Element) => this.lies(element);
+    // Asked again and again, once for every section.
+    const places = new Map<Element, Box>();
+    const boxOf = (element: Element) => {
+      let box = places.get(element);
+      if (!box) places.set(element, (box = this.lies(element)));
+      return box;
+    };
+    const said = new Map<Element, boolean>();
+    const marked = (element: Element, box: Box) => {
+      let any = said.get(element);
+      if (any === undefined) said.set(element, (any = marks.some((m) => inBox(m, box))));
+      return any;
+    };
     /** One that leaves no trace in the layout has no box of its own, only children. */
     const traceless = (element: Element) => !element.getClientRects().length && look(element).display === 'contents';
     /** The children of an element. Where each is wrapped in one without a trace, what is in the wrappers. */
@@ -3125,7 +3200,7 @@ const far = (part: Element) => {
         if (box.h < 12 || box.w < 60 || box.y < top || box.y + box.h > end + 30) continue;
         const kind = `${child.tagName} ${within.matches('ul,ol,dl') ? '' : child.getAttribute('class') ?? ''}`;
         // One that has yet to come into view shows nothing so far, and is still an item like the ones that do.
-        if (!marks.some((m) => inBox(m, box))) {
+        if (!marked(child, box)) {
           if (box.h > 80 && child.textContent!.trim()) waiting.add(kind);
           continue;
         }
@@ -3358,6 +3433,7 @@ const far = (part: Element) => {
       }
       return notes;
     }
+    let cards = 0;
     for (const solid of this.solids) {
       if (solid.kind !== 'image' || solid.w < 140 || solid.w > width * 0.62) continue;
       // The nearest thing round the picture that has one heading is its card.
@@ -3369,10 +3445,13 @@ const far = (part: Element) => {
       // One title over several pictures is the section's, not the name of any of them.
       const others = this.solids.filter((other) => other !== solid && other.kind === 'image' && !other.on && card.contains(other.element) && other.w > solid.w * 0.6);
       if (others.length > 1) continue;
+      cards++;
       add(solid, name, solid.link >= 0 ? solid.link : this.links.findIndex((l) => card.contains(l.element)), solid.top);
     }
     // One title over many cards is theirs together, however each of them is built.
-    return notes.filter((note) => notes.every((other) => other === note || other.text !== note.text));
+    const own = notes.filter((note) => notes.every((other) => other === note || other.text !== note.text));
+    // One of many that alone gets its name looks like a word gone astray.
+    return own.length < cards * 0.4 ? [] : own;
   }
 }
 
@@ -3393,8 +3472,14 @@ function wordsOf(element: Element) {
   const range = realm.doc.createRange();
   let said = '';
   let end: DOMRect | null = null;
+  // Letters that come in one by one, for the eye only, beside the same words whole for a screen reader: said once.
+  const bare = (text: string | null) => (text ?? '').replace(/\s+/g, '');
+  const eye = [...element.querySelectorAll('[aria-hidden=true]')].filter((one) => !one.parentElement!.closest('[aria-hidden=true]'));
+  const shown = eye.map((one) => bare(one.textContent)).join('');
+  const twice = !!shown && shown + shown === bare(element.textContent);
   while (walker.nextNode()) {
     const text = walker.currentNode as Text;
+    if (twice && text.parentElement!.closest('[aria-hidden=true]')) continue;
     if (!text.data.trim()) {
       said += ' ';
       continue;
@@ -3408,6 +3493,9 @@ function wordsOf(element: Element) {
     if (aside) continue;
     range.selectNodeContents(text);
     const box = range.getBoundingClientRect();
+    // Nor is what a sign beside it says to a screen reader only.
+    const sign = said.trim() && text.parentElement!.closest('a,button');
+    if (sign && sign !== element && element.contains(sign) && text.parentElement!.getBoundingClientRect().width <= 1.5) continue;
     if (end && (box.left - end.right > 2 || box.top >= end.bottom - 2 || (box.left < end.right - 4 && box.top > end.top + end.height * 0.4))) said += ' ';
     said += text.data;
     end = box;
@@ -3415,8 +3503,29 @@ function wordsOf(element: Element) {
   return said;
 }
 
+/** What moves is cut off by a straight box. Where the round corners of what holds it cut into that, they do so as a mask. */
+function cornered(masks: State['masks'], clips: readonly Clip[], box: Box): State['masks'] {
+  const round = clips.filter((c) => {
+    if (c.path) return false;
+    const [left, top, right, bottom] = [box.x - c.x, box.y - c.y, c.x + c.w - box.x - box.w, c.y + c.h - box.y - box.h];
+    return [[left, top], [right, top], [right, bottom], [left, bottom]].some(([x, y], i) => c.r[i] > 4 && x < c.r[i] * 0.29 && y < c.r[i] * 0.29);
+  });
+  if (!round.length) return masks;
+  const cut = round.map(({ x, y, w, h, r }) => ({ x, y, w, h, r, turn: null, paint: '#fff', fit: { size: 'auto', position: '0% 0%', repeat: 'repeat' } }));
+  return [...(masks ?? []), ...cut];
+}
+
+/** What a title is called where its letters are for the eye only. */
+function named(element: Element) {
+  const label = element.matches('h1,h2,h3') && element.getAttribute('aria-label')?.trim();
+  if (!label || !element.textContent!.trim()) return '';
+  const walker = realm.doc.createTreeWalker(element, 4);
+  while (walker.nextNode()) if ((walker.currentNode as Text).data.trim() && !walker.currentNode.parentElement!.closest('[aria-hidden=true]')) return '';
+  return label;
+}
+
 /** The same, in the letters it is shown in. */
-const titled = (element: Element) => cased(wordsOf(element), look(element).textTransform === 'capitalize' ? 'capitalize' : 'none');
+const titled = (element: Element) => named(element) || cased(wordsOf(element), look(element).textTransform === 'capitalize' ? 'capitalize' : 'none');
 
 /** A shadow with no blur and no spread is a line along one side: a divider, not an edge. */
 function goesRound(shadow: string) {

@@ -226,12 +226,25 @@ export class Pictures {
   }
   private thin = new Map<string, boolean>();
 
+  private guessed = new Map<string, boolean>();
+  /** Whether a picture has turned out to be of another shape than was thought before it came. Says so once. */
+  mistaken(src: string) {
+    const guess = this.guessed.get(src);
+    if (guess === undefined || !this.found.get(src)) return false;
+    this.guessed.delete(src);
+    return this.seeThrough(src) !== guess;
+  }
+
   /** Whether the page shows through a picture's corners, so that it has a shape of its own. */
   seeThrough(src: string) {
     const known = this.clear.get(src);
     if (known !== undefined) return known;
     const image = this.found.get(src);
-    if (!image) return /\.svg([?#]|$)/.test(src);
+    if (!image) {
+      const guess = /\.svg([?#]|$)/.test(src);
+      this.guessed.set(src, guess);
+      return guess;
+    }
     const n = 24;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = n;

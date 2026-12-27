@@ -13,7 +13,7 @@ import { Twins } from './twins';
 import { hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
-import { type Op, held, sight } from './read';
+import { type Op, held, steady, sight } from './read';
 import type { Settings } from './settings';
 import { Stage } from './stage';
 import { CSS_TEXT } from './style';
@@ -43,6 +43,17 @@ const barless = () => {
     for (const [name, value, priority] of had) value ? style.setProperty(name, value, priority) : style.removeProperty(name);
     if (!style.length) document.documentElement.removeAttribute('style');
   };
+};
+
+/**
+ * As it changes pages, a browser lays the parts a site has named for that over everything in the window, the sheet too.
+ * Without their names they stay on their page, and only the window as a whole changes over.
+ */
+const nameless = () => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('body,body *{view-transition-name:none!important}');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  return () => void (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((one) => one !== sheet));
 };
 
 const frames = () => {
@@ -100,6 +111,7 @@ export class View {
   private address = location.href;
   private settled: () => void = () => {};
   private unbar: () => void;
+  private rename = nameless();
   readonly closed = new Promise<void>((done) => (this.settled = done));
 
   constructor(private settings: Settings) {
@@ -162,6 +174,7 @@ export class View {
       this.list.querySelectorAll('button').forEach((button, i) => (i === index ? button.setAttribute('aria-current', 'true') : button.removeAttribute('aria-current')));
     };
     stage.onAct = (what) => (what === 'done' ? this.finish() : this.begin());
+    stage.onShape = () => this.again(false, true);
     stage.onClosed = () => {
       this.root.dataset.phase = 'gone';
       setTimeout(() => this.remove(), 200);
@@ -189,7 +202,7 @@ export class View {
    */
   private sweep = async () => {
     const { scroller, track } = this;
-    if (this.sweeping || this.waking || this.sweeps < 1) return;
+    if (this.sweeping || this.waking || this.sweeps < 1 || this.late()) return;
     const step = window.innerHeight * 0.85;
     if (scroller.most < 40) return;
     this.sweeps--;
@@ -229,11 +242,18 @@ export class View {
     this.land();
   };
 
+  /** Which page has got its own width by now. */
+  private settledIn = -1e4;
+
   /** Another page is on the sheet: gone past once, it gets a sheet of its own width. */
   private async arrived() {
+    if (this.late()) return;
     const at = this.went;
     await this.sweep();
-    if (at !== this.went || this.abort.signal.aborted || this.acts.leaves) return;
+    if (at !== this.went || this.abort.signal.aborted || this.settledIn === at) return;
+    // Until what is on its way has come to rest, it can't be told how wide the page is.
+    if (this.acts.leaves || this.sweeping || this.waking) return void this.waits.push(window.setTimeout(() => at === this.went && void this.arrived(), 900));
+    this.settledIn = at;
     // The new page may have a room for its scroll bar where the one before had none.
     this.unbar();
     this.unbar = barless();
@@ -255,7 +275,7 @@ export class View {
     const { scroller } = this;
     const start = performance.now();
     // Not under the visitor's hands: it waits for them to rest.
-    if (this.sweeping || start - this.moved < 900 || start - this.pressed < 2500) {
+    if (this.sweeping || this.late() || start - this.moved < 900 || start - this.pressed < 2500) {
       this.waits.push(window.setTimeout(this.wake, 1000));
       return;
     }
@@ -305,7 +325,8 @@ export class View {
     if (this.abort.signal.aborted) return;
     // Cut short by a scroll, it is gone over again at the next long rest.
     if ((this.moved > start || this.gone) && ++this.woken < 6) this.waits.push(window.setTimeout(this.wake, 1500));
-    to(this.moved > start ? Math.min(this.track.scrollTop, scroller.most) : from);
+    // Where the page went meanwhile after a press is where it is to be.
+    if (this.pressed < start || Math.abs(scroller.top - this.put) < 1) to(this.moved > start || this.pressed > start ? Math.min(this.track.scrollTop, scroller.most) : from);
     // What was taken away or hidden while it was out of sight needs a moment to come back.
     for (const wait of [500, 1200])
       this.waits.push(
@@ -354,9 +375,10 @@ export class View {
     this.hovers.dispose();
     this.stage.dispose();
     this.acts.dispose();
-    held.at = null;
+    held.at = steady.at = null;
     this.host.remove();
     this.unbar();
+    this.rename();
     pages?.is.close();
     this.settings.onClose?.();
     this.settled();
@@ -480,7 +502,7 @@ export class View {
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
       if (changed) this.arrange();
       this.land();
-      if (changed && performance.now() - this.went < 5000) void this.arrived();
+      if (changed && performance.now() - this.went < (this.settledIn === this.went ? 5000 : 20_000)) void this.arrived();
     }, due - now);
   };
 
@@ -510,7 +532,7 @@ export class View {
     this.coming = false;
     if (changed) this.arrange();
     this.land();
-    if (performance.now() - this.went < 5000) void this.arrived();
+    if (performance.now() - this.went < (this.settledIn === this.went ? 5000 : 20_000)) void this.arrived();
   }
 
   /** Everything that was on its way has come to rest. */
@@ -542,7 +564,26 @@ export class View {
     this.acts.wake(3000);
     this.overlay.leave();
     this.sweeps = 3;
+    const says = this.stage.scan.ops.flatMap((op) => (op.kind === 'text' && op.element && op.text.trim().length > 2 && !op.element.closest('nav,header,footer') ? [[op.element, op.text.trim()] as const] : []));
+    this.old = says.length > 5 ? says.slice(0, 60) : null;
     this.rewake();
+  }
+
+  /** What the page before said. Some sites change the address long before they put the new page there. */
+  private old: (readonly [Element, string])[] | null = null;
+  /** Whether that is still all there is. Once it isn't, the new page is taken for one that has just arrived. */
+  private late() {
+    const { old } = this;
+    if (!old) return false;
+    const now = performance.now();
+    if (now - this.went < 30_000 && old.filter(([at, said]) => at.isConnected && at.textContent!.includes(said)).length > old.length * 0.7) return true;
+    this.old = null;
+    if (now - this.went > 300) {
+      this.went = this.stage.turned = now;
+      this.sweeps = 3;
+      this.rewake();
+    }
+    return false;
   }
 
   /** Takes what changed by itself for a part to be drawn apart, if it is one. True when that is all there is to do. */
@@ -636,7 +677,9 @@ export class View {
     window.addEventListener('scroll', (event) => {
       if (event.target !== (scroller.inner ? scroller.root : document)) return;
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
-      if (this.fronts.open || this.sweeping || this.strolling || Math.abs(scroller.top - this.put) < 1 || performance.now() - this.walked < 500) return;
+      // A page that goes to its top right after a press means it, whoever was under way there.
+      const top = scroller.top < 1 && this.put > 40 && performance.now() - this.pressed < 4000 && !this.sweeping;
+      if (this.fronts.open || Math.abs(scroller.top - this.put) < 1 || (!top && (this.sweeping || this.strolling || performance.now() - this.walked < 500))) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
@@ -790,6 +833,7 @@ export class View {
     this.grown = grown;
     const changed = new MutationObserver((all) => {
       this.moveOn();
+      this.late();
       if (this.root.dataset.phase === 'open' && !this.waking) {
         for (const r of all) {
           if (this.host.contains(r.target) || this.fronts.own(r)) continue;
@@ -869,7 +913,7 @@ export class View {
         if (patchOf(event.target as Element)) return;
         this.acts.wake(200);
         if (event instanceof TransitionEvent && this.follows.has(event.target as Element) && /transform|translate|scale|opacity/.test(event.propertyName)) return;
-        if (event instanceof TransitionEvent && !/transform|translate|height|opacity|display/.test(event.propertyName)) return;
+        if (event instanceof TransitionEvent && !/transform|translate|height|opacity|display|filter/.test(event.propertyName)) return;
         this.again(false, true);
       }, { signal, passive: true });
     }

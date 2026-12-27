@@ -12,7 +12,7 @@ import { type Mover, everyOp, linkBox, turning } from './movers';
 import { type Pictures, paint, printCuts, reaches } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
-import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held } from './read';
+import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held, steady } from './read';
 import type { Scroller } from './scroller';
 import type { Settings } from './settings';
 import { actFragment, actVertex, cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
@@ -196,13 +196,16 @@ export class Stage {
       this.scan.links = scan.links;
       this.follow(scan);
       this.frames = framesOf(scan);
-      this.scan.ops.forEach((op, i) => (op.element = scan.ops[i]?.element));
-      this.scan.solids.forEach((solid, i) => (solid.element = scan.solids[i]?.element ?? solid.element));
+      const same = scan;
+      this.scan.ops.forEach((op, i) => (op.element = same.ops[i]?.element));
+      this.scan.solids.forEach((solid, i) => (solid.element = same.solids[i]?.element ?? solid.element));
       this.enter();
       return false;
     }
     await this.pictures.load(everyOp(scan.ops), patience, this.late);
     if (this.dead) return false;
+    // Told by its shape only now that it is there.
+    if (everyOp(scan.ops).filter((op) => op.kind === 'image' && !!op.src && this.pictures.mistaken(op.src)).length && !busy()) scan = this.read() ?? scan;
     // The visitor may have moved on while its pictures came.
     if (busy()) return null;
     this.build(scan);
@@ -229,6 +232,7 @@ export class Stage {
   loosen() {
     if (!held.at || held.at.loose) return false;
     held.at.loose = true;
+    steady.at = null;
     return true;
   }
 
@@ -345,9 +349,12 @@ export class Stage {
     this.pages.read(this.scroller, this.pictures);
   }
 
+  /** A picture that came late has a shape of its own: the page has to be read with it. */
+  onShape: () => void = () => {};
   private carryOn = () => {};
   private late = (src: string | HTMLCanvasElement | HTMLVideoElement) => {
     this.strips.late(src);
+    if (typeof src === 'string' && this.pictures.mistaken(src)) this.onShape();
     if (this.scan?.ops.some((op) => op.kind === 'image' && (op.src === src || op.live === src) && op.w > this.scan!.width * 0.9)) this.carryOn();
     for (const tile of this.tiles) if (tile.ops.some((op) => (op.kind === 'image' && (op.src === src || op.live === src)) || op.masks?.some((mask) => mask.src === src))) tile.stale = true;
   };
@@ -577,7 +584,7 @@ export class Stage {
   /** When another page of the site came: that one is painted a screen at a time rather than piece by piece. */
   turned = -1e4;
   /** Paints the tiles in view, then those about to be, for no longer than `budget` ms. */
-  private develop(budget: number, ahead: number, further = false) {
+  private develop(budget: number, ahead: number, further = false, all = 0) {
     const { path, middle, tiles } = this;
     const [low, high] = [middle + path.top, middle + path.bottom];
     const far = (tile: Tile) => Math.max(0, low - tile.to, tile.from - high);
@@ -586,7 +593,8 @@ export class Stage {
     for (const tile of wanted) {
       this.paint(tile);
       this.painted = performance.now();
-      if (this.painted - start > budget) break;
+      // Another page is there in one go, not one half before the other.
+      if (this.painted - start > (all > 0 && far(tile) === 0 ? all : budget)) break;
     }
     // What is long out of sight gives its memory back.
     const kept = tiles.filter((tile) => tile.map);
@@ -866,7 +874,7 @@ export class Stage {
     // Nor is it done while a carousel is on its way, which would be held up.
     const turns = scanTurns(this.scan);
     const ahead = this.progress === 1 && !turns && now - this.moved > 350 && now - this.painted > 90;
-    this.develop(this.progress < 1 ? 0 : now - this.turned < 3000 ? 24 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
+    this.develop(this.progress < 1 ? 0 : now - this.turned < 3000 ? 24 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead, now - this.turned < 3000 && !moving && !turns ? 140 : 0);
     this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom, now - this.moved < 300);
     // What passes under a pointer that lies still isn't pointed at.
     if (this.pointer && this.wanted) this.hit = moving ? NOTHING : this.pick(this.pointer);
