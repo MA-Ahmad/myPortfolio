@@ -1,5 +1,6 @@
 import { holding, onPage, onSheet } from './holds';
 import { giveBack, lentBy, onBorrowed } from './borrow';
+import { canLive, refusedFor } from './alive';
 import { Acts, acting } from './acts';
 import { zoomOf } from './look';
 import { Overlay } from './overlay';
@@ -11,7 +12,7 @@ import { Fronts } from './fronts';
 import { Hovers, type Under } from './hovers';
 import { Panes } from './panes';
 import { Twins } from './twins';
-import { answer, hush, patchOf, stir } from './patches';
+import { answer, hush, patchOf, scrub, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
 import { type Op, held, steady, sight } from './read';
@@ -22,6 +23,8 @@ import { CSS_TEXT } from './style';
 /** What tells a thing on the page from another, wherever it lies. */
 const wordOf = (op: Op) => (op.kind === 'text' ? op.text : op.kind === 'image' ? op.src : op.kind);
 
+/** How a script changes a drawing. */
+const DRAWN = ['d', 'points', 'transform', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'offset', 'fill', 'stroke-dashoffset', 'stroke-dasharray', 'values', 'baseFrequency'];
 /** How long the sheet lies still before the page is read again. */
 const REST_MS = 420;
 
@@ -150,7 +153,7 @@ export class View {
     find('nav').setAttribute('aria-label', text.sections);
     find('.stage').append(this.canvas);
     // Throws where there is no WebGL, and the page simply stays as it is.
-    if (settings.debug) Object.assign(window, { __curved3d: this });
+    if (settings.debug) Object.assign(window, { __curved3d: this, __refused: refusedFor });
     this.acts = new Acts(this.host, () => onSheet(this.stage?.scan?.holds ?? [], this.scroller.top), this.reduced);
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced, this.acts);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
@@ -177,6 +180,7 @@ export class View {
     this.arrange();
     track.scrollTop = scroller.top;
     stage.onFrame = (frame) => {
+      this.pace(performance.now());
       overlay.draw(frame);
       this.twins.draw(frame);
       this.panes.draw(frame, stage.frames);
@@ -521,6 +525,23 @@ export class View {
   private missed = false;
   /** Whether a scene is playing in a window that stands still on the sheet. */
   private plays = false;
+  /**
+   * Whether the page underneath goes along with every step of the sheet, rather than once that rests: what it moves by
+   * how far it is scrolled then goes on as on the page itself. Only where the browser draws that, and is quick enough.
+   */
+  along = canLive();
+  private steps = { n: 0, sum: 0 };
+  private pace(now: number) {
+    const by = now - this.paced;
+    this.paced = now;
+    if (!this.along || this.settings.debug || by > 200 || now - this.moved > 100) return;
+    this.steps.n++;
+    this.steps.sum += by;
+    if (this.steps.n < 90) return;
+    if (this.steps.sum / this.steps.n > 26) this.along = false;
+    this.steps = { n: 0, sum: 0 };
+  }
+  private paced = 0;
   private inScene = () => !!holding(this.stage.scan?.holds ?? [], this.track.scrollTop);
   private again = (force = false, soon = false, wait = 0) => {
     // What changes while it bends is read once it lies there.
@@ -755,8 +776,9 @@ export class View {
         this.halt();
         // Unless it is the page that leads: put back a step, it would stop where it is.
         if (performance.now() > Math.max(this.gliding, this.led + 450) && !this.leads()) this.sync();
-        this.again(false, true);
-      }
+        const scene = holding(stage.scan.holds, track.scrollTop);
+        if (!scene || !stage.strips.livesIn(scene.element)) this.again(false, true);
+      } else if (this.along && !this.sweeping && !this.waking && !this.strolling && performance.now() > Math.max(this.gliding, this.led + 450) && !this.leads()) this.sync();
       clearTimeout(this.syncing);
       this.syncing = window.setTimeout(() => {
         this.syncing = 0;
@@ -958,8 +980,10 @@ export class View {
       this.moveOn();
       this.late();
       if (this.root.dataset.phase === 'open' && !this.waking) {
+        const scrolled = performance.now() - this.moved < 500;
         for (const r of all) {
           if (this.host.contains(r.target) || this.fronts.own(r)) continue;
+          if (scrolled && this.along && r.type === 'attributes' && r.target !== document.documentElement && r.target !== document.body && !this.follows.has(r.target as Element) && !inCarousel(r.target as Element) && scrub(r.target as Element)) this.again(false, true);
           if (this.hovers.answering && r.type === 'attributes' && r.target.nodeType === 1 && /^(style|class|data-state)$/.test(r.attributeName!) && !this.follows.has(r.target as Element) && noteAnswer(r.target as Element)) this.answers(r.target as Element);
           if (r.addedNodes.length) this.acts.enter(r.addedNodes);
           else if (r.attributeName === 'style' && !this.follows.has(r.target as Element)) this.acts.note(r.target as Element);
@@ -986,7 +1010,7 @@ export class View {
     });
     this.watch = changed;
     const watch = () => {
-      changed.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
+      changed.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state', ...(canLive() ? DRAWN : [])] });
       changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
     };
     watch();

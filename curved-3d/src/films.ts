@@ -1,10 +1,12 @@
 import { follow } from './borrow';
-import { capture } from './live';
+import { capture, caught } from './live';
 import { clean, type Pictures } from './paint';
 import type { Op } from './read';
 
 /** The shortest time between two pictures of one film, and how often one that has come to rest is looked at. */
-const STEP_MS = 33;
+const STEP_MS = 12;
+/** A canvas in motion is only now and then looked at, to see whether it still is: that stops the graphics card. */
+const LOOK_MS = 900;
 const REST_MS = 300;
 /** All of them together take no more than this out of a frame. */
 const BUDGET_MS = 4;
@@ -76,7 +78,7 @@ class Reel {
 }
 
 /** One picture on the sheet that goes on moving, as it does on the page. */
-export type Film = { op: Op & { kind: 'image' }; next: number; rest: number; time: number; ready: boolean; /** What painting it once has lately taken. */ cost: number; paint: (from: Film['op']) => void };
+export type Film = { /** When a canvas was last looked at. */ looked?: number; op: Op & { kind: 'image' }; next: number; rest: number; time: number; ready: boolean; /** What painting it once has lately taken. */ cost: number; paint: (from: Film['op']) => void };
 
 /** Keeps the films on the sheet going: those in sight, a little at a time, and none while the sheet itself moves. */
 export class Films {
@@ -131,21 +133,33 @@ export class Films {
       film.time = video.currentTime;
       film.paint(op);
     }
-    if (!canvases.length || this.asked) return;
+    this.waiting = canvases;
+    if (canvases.length) this.copy();
+  }
+
+  private waiting: Film[] = [];
+  /** A WebGL canvas can only be copied in the frame it is drawn, after the page has drawn it: this comes last in each. */
+  private copy() {
+    if (this.asked) return;
     this.asked = true;
-    // A WebGL canvas can only be copied in the frame it is drawn, after the page has drawn it: this comes last in the next one.
     setTimeout(() => requestAnimationFrame(() => {
       this.asked = false;
       const began = performance.now();
-      for (const film of canvases) {
-        if (performance.now() - began > BUDGET_MS) break;
+      const films = this.waiting;
+      this.waiting = [];
+      for (const film of films) {
         const at = performance.now();
-        const changed = capture(film.op.live as HTMLCanvasElement, !film.ready);
+        if (at - began > BUDGET_MS) break;
+        const sure = film.ready && film.rest === 0 && at - (film.looked ?? 0) < LOOK_MS;
+        const changed = sure ? caught(film.op.live as HTMLCanvasElement) : capture(film.op.live as HTMLCanvasElement, !film.ready);
+        if (!sure) film.looked = at;
         // One that has not changed for a while is looked at less often.
         film.rest = changed ? 0 : film.rest + 1;
         film.next = at + (film.rest > 6 ? REST_MS : Math.max(STEP_MS, film.cost * SHARE));
         if (changed) film.paint(film.op);
       }
+      // On to the next frame at once, for as long as there are any.
+      if (films.length) this.copy();
     }));
   }
 }

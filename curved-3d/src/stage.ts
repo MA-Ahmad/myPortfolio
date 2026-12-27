@@ -4,6 +4,7 @@ import {
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
   PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
 } from 'three';
+import { mayLive } from './alive';
 import { carried, topOf, whereOf } from './carousels';
 import { framesOf, type Held } from './panes';
 import type { Act, Acts } from './acts';
@@ -840,7 +841,10 @@ export class Stage {
     if (this.scan.ops.some((op) => op.mover?.slides && element.contains(op.mover.element))) return false;
     const down = onSheet(this.scan.holds, this.scroller.top) + this.scan.parts[0].shift;
     const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
-    return !this.scan.cuts.some((cut) => inside(cut.op)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !(s.w > right - left && s.h > bottom - top));
+    // What stands up in a part that the browser draws lies down for that; only what is no part of it is in its way.
+    const own = mayLive(element);
+    const mine = (one: Element | undefined) => own && !!one && element.contains(one);
+    return !this.scan.cuts.some((cut) => inside(cut.op) && !mine(cut.op.element)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !mine(s.element) && !(s.w > right - left && s.h > bottom - top));
   }
 
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */

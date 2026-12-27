@@ -10,7 +10,8 @@ import { carried, footOf, topOf, whereOf } from './carousels';
 import { Films, type Film } from './films';
 import { type Mover, everyOp } from './movers';
 import { type Pictures, clean, printCuts, put, putAll, reaches, settle } from './paint';
-import { changing, touch } from './patches';
+import { Alive, mayLive, refusedFor, waits } from './alive';
+import { changing, touch, wrong } from './patches';
 import { type Box, type Cut, type Op, type Scan, type Solid, cutTo, inverse, ledge } from './read';
 import { cutFragment, cutVertex, lineFragment, lineVertex, solidFragment, solidVertex, stripFragment, stripVertex } from './shaders';
 
@@ -28,7 +29,11 @@ const SHARE = 4;
 const NEWS = 60;
 /** The most pictures that move by themselves, and how many points one of them is painted with. */
 const MOST = 40;
-const FILM = 1.4e6;
+const FILM = 2.2e6;
+/** What painting one may take, in ms, for it to go on while the sheet moves. */
+const EASY = 2.5;
+/** How many points a part drawn by the browser has at most. */
+const LIVE = 9e6;
 
 let count = 0;
 const names = new WeakMap<Element, number>();
@@ -45,10 +50,13 @@ type Chunk = {
   packed: Packed | null;
   cuts: Texture | null;
 };
-type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number; /** Since when a part that changes stands somewhere else than where it was read. */ away?: number };
+type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number; /** Since when a part that changes stands somewhere else than where it was read. */ away?: number; /** Such a part drawn by the browser itself. */ live?: Alive | null; /** Drawn in the opposite of what lies under it. */ inverted: boolean; /** What of it was last drawn, and what lies under that: the ground of the part itself. */ drawn?: number; under?: HTMLCanvasElement };
 
 /** What is blended with what lies under it needs that to be right: by itself it would cover it. */
 const blended = (op: Op) => !!op.blend || !!op.group;
+
+/** What is drawn in the opposite of its ground as a whole, for itself. */
+const plainly = (op: Op): Op => (inverse(op) ? { ...op, blend: '', group: undefined } : op);
 
 /** The sliding parts of a sheet, and whatever the page lays over them. */
 export class Strips {
@@ -103,7 +111,7 @@ export class Strips {
         const box = this.film(before, op as Film['op'], null, on, base, half, scan.width);
         const above = box ? over(box, on) : [];
         if (above.length) this.add(before, null, on, box!, above, undefined, base, half, sign);
-        const turned = box ? over(box, on, inverse).map((one) => ({ ...one, blend: '', group: undefined })) : [];
+        const turned = box ? over(box, on, inverse).map(plainly) : [];
         if (turned.length) this.add(before, null, on, box!, turned, undefined, base, half, sign, null, null, true);
         return;
       }
@@ -121,7 +129,9 @@ export class Strips {
       if (ride) ride.cuts = ride.cuts.filter((cut) => !moving.has(cut.op));
       // What stands up as itself isn't printed on the sheet as well.
       const up = new Set(ride?.cuts.filter((cut) => cut.op.kind === 'text').map((cut) => cut.op));
-      this.add(before, mover, on, box, mover.ops.filter((one) => !moving.get(one)?.bare && !up.has(one)), mover.masks, base, half, sign);
+      // Set in the opposite of its ground, a part that changes is so as well.
+      const turned = !!mover.again && inverse(op);
+      this.add(before, mover, on, box, (turned ? mover.ops.map(plainly) : mover.ops).filter((one) => !moving.get(one)?.bare && !up.has(one)), mover.masks, base, half, sign, mover, null, turned);
       mover.ops.forEach((one, j) => {
         if (!moving.has(one)) return;
         const card = ride?.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, cutTo(one)) ? s : best), null) ?? null;
@@ -150,7 +160,8 @@ export class Strips {
     const key = `${ride ? `rides ${nameOf(rides!.element)} ${ride.solids.length} ${ride.cuts.length}` : mover ? 'on' : rides ? `along ${nameOf(rides.element)}` : inverted ? 'turned' : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
     const kept = before.get(key);
     before.delete(key);
-    const strip: Strip = { key, mover, rides, film: null, foot, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0 };
+    const strip: Strip = { key, mover, rides, film: null, foot, box, ops, inverted, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0, live: kept?.live };
+    if (kept) kept.live = null;
     if (kept) kept.fade = null;
     if (!strip.fade && masks?.length) strip.fade = this.fade(box, masks);
     const uniforms = {
@@ -160,7 +171,7 @@ export class Strips {
       ...placeOf(rides, half),
       uFade: { value: strip.fade },
       uFaded: { value: strip.fade ? 1 : 0 }, uActOf: { value: -1 },
-      uNear: { value: mover ? 0.00003 : 0.00004 }
+      uNear: { value: mover ? (again ? 0.00012 : 0.00003) : 0.00004 }
     };
     const [across, down] = again ? [1, 1] : [Math.max(1, Math.ceil((ends.r - ends.x) / CHUNK)), Math.max(1, Math.ceil((ends.b - ends.y) / CHUNK))];
     const [w, h] = [(ends.r - ends.x) / across, (ends.b - ends.y) / down];
@@ -206,7 +217,7 @@ export class Strips {
     const film: Film = kept?.film ?? { op, next: 0, rest: 0, time: -1, ready: false, cost: 0, paint: () => {} };
     film.op = op;
     const masks = rides?.masks;
-    const strip: Strip = { key, mover: null, rides, film, foot, box, ops: [op], chunks: [], fade: kept?.fade ?? null, stale: false, next: 0, news: 0 };
+    const strip: Strip = { key, mover: null, rides, film, foot, box, ops: [op], inverted: false, chunks: [], fade: kept?.fade ?? null, stale: false, next: 0, news: 0 };
     if (kept) kept.fade = null;
     if (!strip.fade && masks?.length) strip.fade = this.fade(box, masks);
     const map = kept?.chunks[0].map ?? null;
@@ -265,6 +276,7 @@ export class Strips {
         continue;
       }
       if (mover?.again) {
+        if (this.lives(strip)) continue;
         // It keeps still for as long as the sheet moves.
         if (moving && strip.chunks[0].map) strip.chunks[0].mesh.visible = true;
         else this.renew(strip);
@@ -305,8 +317,57 @@ export class Strips {
       }
       strip.stale = false;
     }
-    // While the sheet moves they keep still.
-    if (!moving && playing.length) this.films.update(playing, performance.now());
+    // While the sheet moves only those go on that take next to nothing to paint.
+    const now = performance.now();
+    const on = moving ? playing.filter((film) => film.ready && film.cost < EASY) : playing;
+    if (on.length) this.films.update(on, now);
+  }
+
+  /** Shows a part that changes as the browser itself draws it at this moment, where it can. */
+  private lives(strip: Strip) {
+    const mover = strip.mover!;
+    const [chunk] = strip.chunks;
+    const { element } = mover;
+    // It was read once, so that it is known what is in it, and had its pictures fetched.
+    if (!chunk.map || !element.isConnected || this.passing()) return !!strip.live && !strip.live.dead && !!chunk.map;
+    if (strip.live?.burst) {
+      strip.live.dispose();
+      strip.live = null;
+    }
+    if (!strip.live || strip.live.dead) {
+      if (strip.live?.dead || !mayLive(element) || !(element instanceof HTMLElement)) return refusedFor(element) && wrong(element), false;
+      if (waits(element)) return false;
+      const { ops, dx, dy } = mover.again!();
+      if (Math.hypot(dx, dy) > 0.5) return false;
+      strip.live = Alive.of(element, ops, this.pictures, Math.min(SHARP, Math.sqrt(LIVE / Math.max(1, element.offsetWidth * element.offsetHeight))));
+      if (!strip.live) return false;
+      strip.drawn = 0;
+      const own = ops.filter((op) => op.element === element && op.kind !== 'text');
+      strip.under = undefined;
+      if (own.length) {
+        const { box, at } = { box: strip.box, at: mover.at! };
+        const wide = wider(box);
+        const under = (strip.under = canvasOf(wide, Math.min(SHARP, 4096 / wide.w, 4096 / wide.h)));
+        const g = pen(under, wide);
+        const from = mover.again!();
+        g.translate(at.x - from.x, at.y - from.y);
+        putAll(g, own, SHARP, this.pictures);
+      }
+    }
+    const { live } = strip;
+    if (live.playing) live.again();
+    chunk.mesh.visible = true;
+    if (!live.version || live.version === strip.drawn) return !!live.version;
+    strip.drawn = live.version;
+    const wide = wider(strip.box);
+    const canvas = chunk.map.image as HTMLCanvasElement;
+    const g = pen(canvas, wide);
+    g.clearRect(wide.x, wide.y, wide.w, wide.h);
+    if (strip.under) g.drawImage(strip.under, wide.x, wide.y, wide.w, wide.h);
+    const border = element as HTMLElement;
+    g.drawImage(live.canvas, mover.at!.x + border.clientLeft - live.room.x, mover.at!.y + border.clientTop - live.room.y, live.w, live.h);
+    chunk.map.needsUpdate = true;
+    return true;
   }
 
   /** Paints a part that changes as it is now, if it did. */
@@ -325,7 +386,9 @@ export class Strips {
       const all = [...mover.element.querySelectorAll('img')].filter((one) => one.complete && one.currentSrc).slice(0, 80);
       if (all.length > 1) void this.pictures.load(all.map((one) => ({ kind: 'image', src: one.currentSrc }) as Op), 0, () => {});
     }
-    const { ops, x, y, dx, dy } = mover.again!();
+    const fresh = mover.again!();
+    const { x, y, dx, dy } = fresh;
+    const ops = strip.inverted ? fresh.ops.map(plainly) : fresh.ops;
     const missing = ops.some((op) => op.kind === 'image' && op.src && !this.pictures.known(op.src));
     if (missing) {
       strip.news++;
@@ -355,6 +418,11 @@ export class Strips {
     chunk.mesh.visible = true;
     const now = performance.now();
     strip.next = Math.max(strip.next, now + (now - began) * SHARE - 14);
+  }
+
+  /** Whether something in an element is drawn by the browser. */
+  livesIn(element: Element) {
+    return this.all.some(({ live, mover }) => !!live && !live.dead && element.contains(mover!.element));
   }
 
   /** Whether the page underneath is being gone past out of sight. */
@@ -474,6 +542,7 @@ export class Strips {
   }
 
   private drop(strip: Strip) {
+    strip.live?.dispose();
     strip.fade?.dispose();
     for (const chunk of strip.chunks) {
       this.empty(chunk);

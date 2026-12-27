@@ -94,6 +94,18 @@ export function capture(canvas: HTMLCanvasElement, first: boolean) {
   const same = looks.get(canvas) === print;
   if (same && !first) return false;
   looks.set(canvas, print);
+  copyOf(canvas);
+  return true;
+}
+
+/** The same for one that is known to be in motion: there is no need to look. */
+export function caught(canvas: HTMLCanvasElement) {
+  if (!canvas.width || !canvas.height || !canvas.isConnected) return false;
+  copyOf(canvas);
+  return true;
+}
+
+function copyOf(canvas: HTMLCanvasElement) {
   // A canvas that had to be caught is always shown by its copy.
   const copy = stills.get(canvas) ?? (looking.has(canvas) || empty.has(canvas) ? document.createElement('canvas') : null);
   if (copy) {
@@ -103,7 +115,6 @@ export function capture(canvas: HTMLCanvasElement, first: boolean) {
     g.drawImage(canvas, 0, 0);
     stills.set(canvas, copy);
   }
-  return true;
 }
 
 /**

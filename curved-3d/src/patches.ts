@@ -1,3 +1,4 @@
+import { canLive, mayLive } from './alive';
 import { runs } from './movers';
 
 /**
@@ -57,7 +58,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean)
   if (within) {
     const patch = patches.get(within)!;
     const { width, height } = within.getBoundingClientRect();
-    if (Math.abs(width - patch.w) < 1.5 && Math.abs(height - patch.h) < 1.5) {
+    if (patch.bursts >= 99 || (Math.abs(width - patch.w) < 1.5 && Math.abs(height - patch.h) < 1.5)) {
       if (now - patch.last > APART_MS) patch.bursts++;
       Object.assign(patch, { dirty: true, last: now });
       return 'known';
@@ -109,7 +110,13 @@ export function answer(target: Element, flat: (region: Element) => boolean): boo
   const own = target.closest('svg') ?? target;
   const may = (one: Element | null): one is Element => !!one && !one.matches('body,html,main') && !unfit.has(one) && fits(one.getBoundingClientRect(), win);
   // What holds it, for that stays where it is; else the part itself.
-  let region = [regionOf(target), own.parentElement, own].find((one) => may(one) && flat(one)) ?? null;
+  // A menu that opens out of a bar isn't held by that.
+  const at = own.getBoundingClientRect();
+  const holds = (one: Element) => {
+    const { left, top, right, bottom } = one.getBoundingClientRect();
+    return one === own || (at.left > left - 24 && at.right < right + 24 && at.top > top - 24 && at.bottom < bottom + 24);
+  };
+  let region = [regionOf(target), own.parentElement, own].find((one) => may(one) && holds(one) && flat(one)) ?? null;
   if (!region) {
     // A part that stands up, or has pieces on it that do, is left to those; but a card on which several things play at once lies flat for that.
     for (const [one, at] of scene) if (now - at > 1500 || !one.isConnected) scene.delete(one);
@@ -134,6 +141,50 @@ export function answer(target: Element, flat: (region: Element) => boolean): boo
   }
   patches.set(region, { dirty: true, w, h, last: now, bursts: 1 });
   return true;
+}
+
+/** Parts that go by how far the page is scrolled: how long each has been seen to change while it was, all in all. */
+const scrubs = new WeakMap<Element, { last: number; sum: number }>();
+const SCRUB_MS = 650;
+
+/** The part of the page round something that goes with the scrolling: as little of it as can be drawn by the browser. */
+function around(target: Element): Element | null {
+  const win = target.ownerDocument.defaultView!;
+  for (let at = (target.closest('svg') ?? target).parentElement; at && !at.matches('body,html,main'); at = at.parentElement) {
+    if (unfit.has(at) || !mayLive(at)) continue;
+    const { width, height } = at.getBoundingClientRect();
+    if (width < 4 || height < 4) continue;
+    if (width > win.innerWidth * 1.3 || height > win.innerHeight * 1.6) return null;
+    // It may not be what moves itself, nor hold still while the rest goes by.
+    if (scrubs.get(at)?.sum || win.getComputedStyle(at).position === 'sticky') continue;
+    return at;
+  }
+  return null;
+}
+
+/** An element was written to while the page was scrolled. True when that has gone on for so long that it is drawn apart from now on. */
+export function scrub(target: Element): boolean {
+  if (!canLive() || patchOf(target)) return false;
+  const now = performance.now();
+  const known = scrubs.get(target) ?? { last: now, sum: 0 };
+  scrubs.set(target, known);
+  if (now - known.last < 240) known.sum += now - known.last;
+  known.last = now;
+  if (known.sum < SCRUB_MS) return false;
+  const region = around(target);
+  if (!region) return false;
+  for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
+  if (patches.size >= PATCHES * 2) return false;
+  const { width: w, height: h } = region.getBoundingClientRect();
+  patches.set(region, { dirty: true, w, h, last: now, bursts: 99 });
+  return true;
+}
+
+/** The browser can't draw this one by itself. One that goes with the scrolling is looked for again further out. */
+export function wrong(region: Element) {
+  if ((patches.get(region)?.bursts ?? 0) < 99) return;
+  patches.delete(region);
+  unfit.add(region);
 }
 
 /** Forgets the ones that stirred once and never again. */

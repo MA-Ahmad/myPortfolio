@@ -1043,12 +1043,15 @@ class Reader {
     for (let at: Element = this.scope; at.parentElement && at !== realm.doc.body; at = at.parentElement)
       for (const beside of at.parentElement.children) {
         const box = beside.getBoundingClientRect();
-        if (beside === at || box.height < 8 || box.top >= 60) continue;
+        if (beside === at || box.height < 8) continue;
+        // A panel at the side may begin below the bar at the top.
+        const tall = box.height > this.scroller.view * 0.7 && box.bottom > this.scroller.view * 0.95;
+        if (box.top >= (tall ? this.scroller.view * 0.25 : 60)) continue;
         if (box.height < 180 && box.width > 200) {
           this.offset.y = this.tucked(beside, box);
           this.walk(beside, state);
           this.offset.y = 0;
-        } else if (box.height > this.scroller.view * 0.9) this.behind(beside, box, state);
+        } else if (tall) this.behind(beside, box, state);
       }
     this.offset.y = y;
   }
@@ -1077,7 +1080,7 @@ class Reader {
       if (last) own.over.push(Object.assign(new Layer(1e9), { flow: [{ ...last, kind: 'fill', x: 0, y: scroller.view - fade, w: scroller.width, h: fade + 1, clips: [], masks: undefined, alpha: 1, turn: null, filter: '', blend: '', r: FLAT, mover: undefined, paint: `linear-gradient(rgb(${clear} / 0), rgb(${clear}))` }] }));
     }
     const flows = !/fixed|absolute/.test(look(element).position);
-    if (panel && flows) for (const op of own.flat([])) if (op.kind === 'fill' && op.h > scroller.view * 0.9 && op.x < box.left + 2 && op.w > box.width - 2) op.h = Math.max(op.h, scroller.height);
+    if (panel && flows) for (const op of own.flat([])) if (op.kind === 'fill' && op.h > box.height * 0.97 && op.x < box.left + 2 && op.w > box.width - 2) op.h = Math.max(op.h, scroller.height - op.y);
   }
 
   /** The bars held to the top of the window. */
@@ -1290,7 +1293,16 @@ class Reader {
     if ((this.scroller.most < 4 && this.onScreen) || this.staged) return { from: 0, to: view };
     let spans: { from: number; to: number; y: number; much: number; text: boolean; op: Op; off: boolean }[] = [];
     for (const op of this.raw) {
-      if (op.alpha < 0.25 || (op.w > view * 0.9 && !op.mover?.ride) || op.y + op.h <= 0) continue;
+      if (op.alpha < 0.25 || op.y + op.h <= 0) continue;
+      if (op.mover?.again) {
+        // A part that is drawn apart is as wide as what is in it, however wide its box.
+        const { box } = op.mover;
+        const inner = op.mover.ops.filter((one) => one.alpha > 0.25 && one.kind !== 'shadow' && (one.kind !== 'fill' || !isClear(one.paint)) && one.w < view * 0.9).map(cutTo).filter((one) => one.w > 1 && one.h > 1);
+        const [from, to] = [Math.max(box.x, Math.min(...inner.map((one) => one.x))), Math.min(box.x + box.w, Math.max(...inner.map((one) => one.x + one.w)))];
+        if (to - from > 2) spans.push({ from, to, y: op.y, much: Math.min(op.h, 400) * (to - from), text: false, op, off: false });
+        continue;
+      }
+      if (op.w > view * 0.9 && !op.mover?.ride) continue;
       // A canvas nobody gave a size was never drawn on.
       if (op.kind === 'image' && op.live?.tagName === 'CANVAS' && !op.live.hasAttribute('width') && op.live.width === 300 && op.live.height === 150) continue;
       if (op.kind !== 'text' && op.kind !== 'image' && op.kind !== 'ring' && !op.mover) continue;
