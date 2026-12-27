@@ -8,7 +8,7 @@ import { type Row, carouselOf, restOf, straighten } from './carousels';
 import { MOVERS, type Mover, pagesOf, slideOf, sliding } from './movers';
 import { written } from './written';
 import { acting, leaving } from './acts';
-import { isPatch, prune } from './patches';
+import { early, isPatch, prune, scaleOf } from './patches';
 import { type Kind, Pieces } from './pieces';
 import { type Pictures, clean } from './paint';
 import type { Scroller } from './scroller';
@@ -574,19 +574,41 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
   };
 }
 
+/** How far beside or below its place something waits. */
+const slid = (part: HTMLElement) => {
+  const [, x, y] = /translate\((-?[\d.]+)px(?:, *(-?[\d.]+)px)?/.exec(had.get(part) ?? '') ?? [];
+  return Math.hypot(parseFloat(x ?? '0'), parseFloat(y ?? '0'));
+};
+/** How a part was moved when it was first found waiting. */
+const had = new WeakMap<Element, string>();
+
+/** Something small that gives way, as the page is scrolled, to larger words that come in in its place: on the sheet, where those lie from the start, there is no room for both. */
+const beaten = (element: Element) => {
+  if (!early.size || !/scale\(/.test((element as HTMLElement).style?.transform ?? '') || early.has(element as HTMLElement)) return false;
+  const own = element.getBoundingClientRect();
+  return [...early].some((part) => {
+    if (slid(part) < 40 || !part.textContent!.trim() || part.contains(element) || element.contains(part)) return false;
+    const box = part.getBoundingClientRect();
+    return own.height < box.height * 0.6 && own.left < box.right && own.right > box.left - box.height && own.top < box.bottom && own.bottom > box.top;
+  });
+};
+
 /** What waits drawn very small and out of sight, mostly below the window, to grow as it is scrolled to, is read as large as it will be. */
 function tiny(scroller: Scroller) {
   const back: (() => void)[] = [];
   for (const part of scroller.root.querySelectorAll<HTMLElement>('[style*="scale("]')) {
     const { transform, opacity } = part.style;
     // Words as small as a third of themselves can't be meant to be read, seen or not.
-    const scale = parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1');
-    if (!(parseFloat(opacity) <= 0.02 ? scale < 0.7 : scale < 0.35 && part.textContent!.trim()) || part.getBoundingClientRect().top < scroller.view * 0.2) continue;
+    const scale = scaleOf(part);
+    // Once shown at its full size it stays so until it has grown that far.
+    if (early.has(part) ? scale >= 0.98 : !(parseFloat(opacity) <= 0.02 ? scale < 0.7 : scale < 0.35 && part.textContent!.trim()) || part.getBoundingClientRect().top < scroller.view * 0.2) continue;
     // A slide in a stack of them, or the other of two icons in one place, is small because its turn hasn't come.
-    if (/rotate/.test(transform) || part.style.zIndex || part.offsetHeight < 40 || /absolute|fixed/.test(look(part).position) || part.closest('nav,button')) continue;
+    if (/rotate/.test(transform) || part.style.zIndex || part.offsetHeight < (part.querySelector('svg') && !part.textContent!.trim() ? 16 : 40) || /absolute|fixed/.test(look(part).position) || part.closest('nav,button')) continue;
     let up: Element | null = part.parentElement;
     while (up && look(up).position !== 'fixed') up = up.parentElement;
     if (up) continue;
+    if (!early.has(part)) had.set(part, transform);
+    early.add(part);
     const was = part.getAttribute('style')!;
     part.style.setProperty('transition', 'none', 'important');
     part.style.setProperty('transform', 'none', 'important');
@@ -2111,6 +2133,7 @@ const far = (part: Element) => {
     const space = spaceOf(style, from.space);
     state.space = style.transformStyle === 'preserve-3d' ? space : undefined;
     if (space && style.backfaceVisibility === 'hidden' && turnedOver(space)) return;
+    if (beaten(element)) return;
     let opacity = parseFloat((!this.mover && this.moving.ends.get(element)?.opacity) || style.opacity);
     // The opening fades as the page comes over it, which on the sheet it never does.
     // Of a scene that plays in the window each part shows as far as it does there, and so does the still over a film.
@@ -2256,6 +2279,8 @@ const far = (part: Element) => {
     if (is(element, 'IMG') || is(element, 'PICTURE')) return !(floating && (this.waits(element) || this.turned(element, opacity) || this.idle(element)));
     // A film with nothing to show yet, such as the visitor's own camera.
     if (is(element, 'VIDEO') && element.readyState < 2 && !element.poster) return false;
+    // Growing as it slides in from beside its place, it goes by the scrolling: neither by the pointer, nor by what is read aloud.
+    if (early.has(element as HTMLElement) && !element.closest('[inert]') && slid(element as HTMLElement) >= 40) return true;
     if (opacity >= 0.9 || element.closest('[inert],[aria-hidden=true]') || element.matches(':disabled,[aria-disabled=true]')) return false;
     const inline = (element as HTMLElement).style?.opacity;
     // One of several that take turns in the same place, where another shows now.

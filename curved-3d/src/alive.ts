@@ -51,8 +51,8 @@ export function mayLive(element: Element) {
 export const waits = (element: Element) => performance.now() < (waiting.get(element)?.at ?? 0);
 export const refusedFor = (element: Element) => refused.get(element);
 
-/** Drawing something with a hidden back can bring the tab down (seen in 159 on a menu whose words turn over). */
-const turned = (one: Element) => getComputedStyle(one).backfaceVisibility === 'hidden';
+/** Drawing something with a hidden back can bring the tab down (seen in 159 on a menu whose words turn over). An icon does no harm. */
+const turned = (one: Element) => !(one instanceof SVGElement) && getComputedStyle(one).backfaceVisibility === 'hidden';
 
 /** Where things lie, to hold against how they lie later. */
 const places = (element: Element) => {

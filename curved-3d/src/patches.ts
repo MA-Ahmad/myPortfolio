@@ -21,6 +21,18 @@ let quiet = 0;
 /** What stirs in the next while was set off by the visitor, and is no habit of the page. */
 export const hush = (ms: number) => (quiet = Math.max(quiet, performance.now() + ms));
 
+/** What waits drawn very small to grow as it is scrolled to. The sheet shows it at its full size from the start (`tiny` in `read.ts`). */
+export const early = new Set<HTMLElement>();
+export const scaleOf = (part: HTMLElement) => parseFloat(/scale\(([\d.]+)/.exec(part.style.transform)?.[1] ?? '1');
+/** Whether it still grows there: seen apart now, it would shrink on the sheet and grow once more. */
+function grows(region: Element) {
+  for (const part of early) {
+    if (!part.isConnected || scaleOf(part) >= 0.98) early.delete(part);
+    else if (region.contains(part) || part.contains(region)) return true;
+  }
+  return false;
+}
+
 const small = (box: DOMRect, win: Window) => box.width >= 4 && box.height >= 4 && box.height <= Math.max(420, Math.min(640, win.innerHeight * 0.7)) && box.width * box.height <= Math.min(420_000, win.innerWidth * win.innerHeight * 0.35);
 
 function regionOf(target: Element, drawn = false): Element | null {
@@ -72,7 +84,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean,
   }
   if (now < quiet) return null;
   const region = regionOf(target, drawn);
-  if (!region) return null;
+  if (!region || grows(region)) return null;
   const { width: w, height: h } = region.getBoundingClientRect();
   const was = stirs.get(region);
   if (!was) {
@@ -132,7 +144,7 @@ export function answer(target: Element, flat: (region: Element) => boolean): boo
     if (!region) return false;
     scene.clear();
   }
-  if (patches.has(region)) return false;
+  if (patches.has(region) || grows(region)) return false;
   const { width: w, height: h } = region.getBoundingClientRect();
   for (const other of patches.keys()) if (other.contains(region)) return false;
   for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
@@ -174,7 +186,7 @@ export function scrub(target: Element): boolean {
   known.last = now;
   if (known.sum < SCRUB_MS) return false;
   const region = around(target);
-  if (!region) return false;
+  if (!region || grows(region)) return false;
   for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
   if (patches.size >= PATCHES * 2) return false;
   const { width: w, height: h } = region.getBoundingClientRect();

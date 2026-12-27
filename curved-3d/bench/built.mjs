@@ -426,6 +426,32 @@ const PAGES = {
     html: page(`<div style="display:flex;flex-direction:column;height:100vh;overflow:hidden"><header style="height:64px;padding:16px">Brand</header><div style="display:flex;flex:1;min-height:0"><div style="width:220px;background:#eee"><nav style="height:100%;overflow-y:auto"><a href="#a">Games</a><br><a href="#b">Support</a></nav></div><div style="flex:1;overflow-y:auto"><main style="width:auto;padding:20px"><h1>Wins</h1>${filler}${filler}${filler}</main></div></div></div>`),
     good: (now) => /Games/.test(now.words) && /Support/.test(now.words) && now.links.includes('Games')
   },
+  // Large words that wait drawn tiny and grow as they are scrolled to are full size on the sheet from the start, and stay so on the way down.
+  grows: {
+    html: page(`<main><h1>Grow</h1>${filler}${filler}${filler}<div style="height:140px"><div id="g" style="font:700 90px/140px sans-serif;width:500px;transform:translateX(120px) scale(0.15)">Growing</div></div>${filler}${filler}<div style="height:500px"></div></main><script>let k=.15;const put=()=>{const b=g.parentElement.getBoundingClientRect(),to=Math.min(1,Math.max(.15,1.15-(b.top-innerHeight*.35)/(innerHeight*.6)));requestAnimationFrame(put);if(Math.abs(to-k)<.002){if(k===to)return;k=to}else k+=(to-k)*.05;g.style.transform='translateX('+(1-k)*140+'px) scale('+k+')'};put()</script>`),
+    run: [
+      (tab) => tab.evaluate(async () => {
+        const track = document.querySelector('curved-3d').shadowRoot.querySelector('.track');
+        const widths = [];
+        for (let i = 0; i <= 260; i++) {
+          track.scrollTop = ((track.scrollHeight - track.clientHeight) * i) / 260;
+          await new Promise((done) => setTimeout(done, 45));
+          const { ops } = __curved3d.stage.scan;
+          const op = ops.flatMap((o) => (o.mover ? o.mover.ops : [o])).find((o) => o.text === 'Growing');
+          // Drawn by the browser, it is as large as the page has it.
+          const live = __curved3d.stage.strips.all.some((s) => s.live && s.mover.element.contains(document.getElementById('g')));
+          widths.push(live ? -Math.round(parseFloat(/scale\(([\d.]+)/.exec(document.getElementById('g').style.transform)[1]) * 100) : op ? Math.round((op.w / 500) * 100) : 0);
+        }
+        return { widths, end: document.getElementById('g').style.transform };
+      })
+    ],
+    good: (now, [{ widths, end }]) => /scale\(1\)/.test(end) && widths.every((w) => w === widths[0] || w === -100)
+  },
+  // Rows whose names slide in from beside while they are scrolled to, hidden from what is read aloud, and are gone again after: all there from the start.
+  rows: {
+    html: page(`<main style="width:1160px"><h1>Rows</h1><p>${words}</p>${['Alpha', 'Bravo', 'Delta'].map((name) => `<div class="row" style="display:flex;justify-content:space-between;align-items:center;height:260px"><h2 style="font-size:44px;margin:0"><span style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden">${name}</span><span class="in" aria-hidden="true" data-x="-80" style="display:inline-block">${name}</span></h2><div style="width:300px;height:200px;background:#223"></div><h2 class="in" aria-hidden="true" data-x="80" style="font-size:44px;margin:0">Open${name}</h2></div>`).join('')}${filler}${filler}</main><script>const put=()=>document.querySelectorAll('.in').forEach((e)=>{const b=e.closest('.row').getBoundingClientRect(),on=scrollY>60&&b.top>80&&b.top<300;e.style.opacity=on?1:0;e.style.transform=on?'translate(0px, 0px) scale(1)':'translate('+e.dataset.x+'px, 0px) scale(0)'});addEventListener('scroll',put);put()</script>`),
+    good: (now) => now.width > 1150 && ['Alpha', 'Bravo', 'Delta'].every((name) => now.words.split(name).length === 3)
+  },
   // A small drawing that moves on by itself beside a mark that stands up: the mark goes on standing.
   beside: {
     html: page(`<main><div style="display:grid;height:260px;position:relative"><svg id="mark" width="300" height="160"><path d="M10 150V10l70 90 70-90v140" fill="#fff" stroke="#111" stroke-width="3"/></svg><h2>Standing</h2><div style="position:absolute;right:0;top:0"><svg width="60" height="60"><path id="leg" stroke="#c00"/></svg></div></div>${filler}</main><script>const f=()=>{leg.setAttribute('d','M5 5L50 '+(30+Math.sin(performance.now()/200)*20));requestAnimationFrame(f)};f()</script>`),
