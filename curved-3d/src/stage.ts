@@ -213,8 +213,13 @@ export class Stage {
     return true;
   }
 
+  /** How long the page last took to read. */
+  hard = 0;
   private read() {
-    return this.acts.rested(() => this.pages.read(this.scroller, this.pictures));
+    const from = performance.now();
+    const found = this.acts.rested(() => this.pages.read(this.scroller, this.pictures));
+    this.hard = performance.now() - from;
+    return found;
   }
 
   /** Whether an element of the page, or something in it, is on the sheet. */

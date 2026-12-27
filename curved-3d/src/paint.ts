@@ -301,7 +301,26 @@ export function putAll(g: CanvasRenderingContext2D, ops: Op[], scale: number, pi
   for (let i = 0; i < ops.length; i++) {
     const { group } = ops[i];
     if (!group) {
-      put(g, ops[i], scale, pictures);
+      // Pieces under one mask are masked together: a letter in an envelope would need a sheet for each of its words.
+      let n = 1;
+      while (i + n < ops.length && alike(ops[i], ops[i + n])) n++;
+      const colour = n > 1 || !('filter' in g) ? 0 : tinted(ops, i);
+      if (n > 1) masked(g, ops.slice(i, i + n), scale, pictures);
+      else if (colour > 3) {
+        // So are those under one filter that only changes colours.
+        const sheet = Object.assign(document.createElement('canvas'), { width: g.canvas.width, height: g.canvas.height }).getContext('2d')!;
+        settle(sheet);
+        sheet.setTransform(g.getTransform());
+        for (const op of ops.slice(i, i + colour)) put(sheet, { ...op, filter: '' }, scale, pictures);
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.filter = ops[i].filter;
+        g.drawImage(sheet.canvas, 0, 0);
+        g.restore();
+        n = colour;
+      }
+      else put(g, ops[i], scale, pictures);
+      i += n - 1;
       continue;
     }
     const sheet = Object.assign(document.createElement('canvas'), { width: g.canvas.width, height: g.canvas.height }).getContext('2d')!;
@@ -317,6 +336,17 @@ export function putAll(g: CanvasRenderingContext2D, ops: Op[], scale: number, pi
   }
 }
 
+const alike = (a: Op, b: Op) => !!a.masks?.length && a.masks.length === b.masks?.length && !a.blend && !b.blend && !b.group && a.masks.every((mask, i) => mask === b.masks![i]);
+
+/** How many pieces from here on have the same filter, one of those that take each dot by itself. */
+const tinted = (ops: Op[], from: number) => {
+  const { filter } = ops[from];
+  if (!filter || /blur|drop-shadow|opacity|url/.test(filter)) return 0;
+  let n = 0;
+  while (from + n < ops.length && ops[from + n].filter === filter && !ops[from + n].masks?.length && !ops[from + n].blend && !ops[from + n].group) n++;
+  return n;
+};
+
 /** A way of blending by the name a canvas has for it. */
 const mode = (blend: string) => (blend === 'plus-lighter' ? 'lighter' : blend) as GlobalCompositeOperation;
 
@@ -325,13 +355,18 @@ export function settle(g: CanvasRenderingContext2D) {
   g.textBaseline = 'alphabetic';
 }
 
-/** Paints one piece by itself, takes away what its masks hide, and lays down what is left. */
-function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
+/** Paints pieces that have the same masks by themselves, takes away what the masks hide, and lays down what is left. */
+function masked(g: CanvasRenderingContext2D, ops: Op[], scale: number, pictures: Pictures) {
+  const [op] = ops;
   const t = g.getTransform();
-  const by = spill(op) + 1;
-  const [x, y] = [Math.max(0, Math.floor(t.a * (op.x - by) + t.e)), Math.max(0, Math.floor(t.d * (op.y - by) + t.f))];
-  const w = Math.min(g.canvas.width, Math.ceil(t.a * (op.x + op.w + by) + t.e)) - x;
-  const h = Math.min(g.canvas.height, Math.ceil(t.d * (op.y + op.h + by) + t.f)) - y;
+  const far = ops.map((one) => ({ one, by: spill(one) + 1 }));
+  const left = Math.min(...far.map(({ one, by }) => one.x - by));
+  const top = Math.min(...far.map(({ one, by }) => one.y - by));
+  const right = Math.max(...far.map(({ one, by }) => one.x + one.w + by));
+  const foot = Math.max(...far.map(({ one, by }) => one.y + one.h + by));
+  const [x, y] = [Math.max(0, Math.floor(t.a * left + t.e)), Math.max(0, Math.floor(t.d * top + t.f))];
+  const w = Math.min(g.canvas.width, Math.ceil(t.a * right + t.e)) - x;
+  const h = Math.min(g.canvas.height, Math.ceil(t.d * foot + t.f)) - y;
   if (w <= 0 || h <= 0) return;
   const sheet = () => {
     const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -341,7 +376,7 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
     return c;
   };
   const piece = sheet();
-  put(piece, { ...op, masks: undefined, blend: '' }, scale, pictures);
+  for (const one of ops) put(piece, { ...one, masks: undefined, blend: '' }, scale, pictures);
   /** The strength one mask leaves everything with, or null where it can't be told. */
   const shape = (mask: Mask): CanvasRenderingContext2D | null | undefined => {
     const c = sheet();
@@ -421,7 +456,7 @@ function through(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: P
 
 /** Paints one piece, inside whatever cuts it off. */
 export function put(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pictures) {
-  if (op.masks?.length) return masked(g, op, scale, pictures);
+  if (op.masks?.length) return masked(g, [op], scale, pictures);
   g.save();
   try {
     for (const c of op.clips) {

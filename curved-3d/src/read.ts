@@ -3306,20 +3306,20 @@ const far = (part: Element) => {
       const box = boxOf(one);
       return box.y < 120 && box.h < 160 ? [box] : [];
     });
-    const targets = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
+    const targets = (at: Element | undefined, top: number, end: number, opening: boolean, name: string): Target[] => {
       const shown = at && !opening && captions.get(at);
       if (shown) {
         const y = shown.y + Math.min(shown.h / 2, 150);
         return [{ x: Math.max(0, shown.x) - 4 - width / 2, y, h: 0, pale: paleAt(shown.x - 14, y) }];
       }
-      const found = listed(at, top, end, opening);
+      const found = listed(at, top, end, opening, name);
       const head = opening ? null : at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
       const laid = head && overlaid(head, end);
       if (laid) return laid;
       const own = head && column(head, top, end);
       return own && (own.points || found.some((t) => t.x + width / 2 < own.x - 20)) ? own.to : found;
     };
-    const listed = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
+    const listed = (at: Element | undefined, top: number, end: number, opening: boolean, name: string): Target[] => {
       const own = at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
       const inside = heads.filter((h) => topOf(h) > top - 30 && topOf(h) < end).sort((a, b) => topOf(a) - topOf(b));
       const tries = own ? [own] : at && !at.contains(scope) && bare(at) ? [] : [inside.find((h) => h.matches('h1')), ...inside].filter((h) => h !== undefined);
@@ -3332,6 +3332,11 @@ const far = (part: Element) => {
           head = h;
           break;
         }
+      }
+      // A part with a name of its own starts with its first item, not under the title of that item.
+      if (own && own !== at && head === own && word && !opening && !titled(own).toLowerCase().startsWith(name.toLowerCase().slice(0, 12))) {
+        const under = word.y;
+        if (this.raw.some((op) => op.kind === 'image' && op.h > 100 && op.y > top - 30 && op.y + op.h < under + 10)) word = null;
       }
       // The opening of a page is about the name it starts with. A page that is all one part has its items to tell.
       if (opening && word && head?.matches('h1') && (found.length > 1 || end - top < this.scroller.view * 2)) return [reach({ ...word, top: tops.get(word) ?? 0, solid: false })];
@@ -3406,7 +3411,7 @@ const far = (part: Element) => {
       const top = i === 0 ? from : Math.max(from, y);
       const end = found[i + 1]?.y ?? height;
       const last = i === found.length - 1 && foot > top + 120 && foot < end && !(at && at.closest('footer')) ? foot - 4 : end;
-      return { name, x: 0, y: top, w: width, h: end - top, targets: targets(at, top, last, this.source.first && i === 0) };
+      return { name, x: 0, y: top, w: width, h: end - top, targets: targets(at, top, last, this.source.first && i === 0, name) };
     });
   }
 

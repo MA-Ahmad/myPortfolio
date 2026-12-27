@@ -472,10 +472,12 @@ export class View {
       this.held = 0;
       // Reading takes a few frames, so it waits until the visitor has come to rest, but for the answer to a press.
       const calm = performance.now() - this.moved;
-      const moving = () => performance.now() - this.pressed > 1500 && performance.now() - this.moved < REST_MS;
+      // A page that takes long to read waits for a longer rest: between two flicks it would be in the way.
+      const rest = REST_MS + (this.stage.hard > 200 ? Math.min(1500, this.stage.hard * 1.5) : 0);
+      const moving = () => performance.now() - this.pressed > 1500 && performance.now() - this.moved < rest;
       if (moving() || (performance.now() - this.pressed > 1500 && (!soon && !force && performance.now() - this.stirred < 450))) {
         this.changed = true;
-        this.due = performance.now() + Math.max(60, REST_MS - calm);
+        this.due = performance.now() + Math.max(60, rest - calm);
         this.timer = window.setTimeout(() => {
           this.timer = 0;
           this.again(force, soon);
