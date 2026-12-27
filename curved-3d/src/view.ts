@@ -7,10 +7,10 @@ import { inCarousel, noteFade, noteScroll, riding } from './carousels';
 import { nudged } from './live';
 import { Pages } from './pages';
 import { Fronts } from './fronts';
-import { Hovers } from './hovers';
+import { Hovers, type Under } from './hovers';
 import { Panes } from './panes';
 import { Twins } from './twins';
-import { hush, patchOf, stir } from './patches';
+import { answer, hush, patchOf, stir } from './patches';
 import { Pictures } from './paint';
 import { Scroller } from './scroller';
 import { type Op, held, steady, sight } from './read';
@@ -25,6 +25,21 @@ const wordOf = (op: Op) => (op.kind === 'text' ? op.text : op.kind === 'image' ?
 const REST_MS = 420;
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const middleOf = (element: Element) => {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  return { x: x + width / 2, y: y + height / 2 };
+};
+
+/** Whether an element whose style or class was written has indeed another shape or place than when this was last asked. */
+const shapes = new WeakMap<Element, string>();
+const noteAnswer = (element: Element) => {
+  const { transform, translate, scale, rotate, opacity, filter, clipPath, width, height } = getComputedStyle(element);
+  const now = [transform, translate, scale, rotate, opacity, filter, clipPath, width, height].join();
+  const was = shapes.get(element);
+  shapes.set(element, now);
+  return was !== undefined ? was !== now : !!(element as HTMLElement).style?.cssText;
+};
 
 /** Kept between visits, so a second look opens at once. */
 const pictures = new Pictures();
@@ -140,11 +155,7 @@ export class View {
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
     this.twins = new Twins(find('.twins'), pictures, this.reduced);
     this.fronts = new Fronts(this.host);
-    this.hovers = new Hovers(() => {
-      this.pressed = performance.now();
-      this.again(false, true);
-      this.waits.push(window.setTimeout(() => this.again(false, true), 320));
-    });
+    this.hovers = new Hovers(() => this.again(false, true), this.answers);
     this.panes = new Panes(shadow, this.back.parentElement!, this.reduced);
     document.body.append(this.host);
     // On a page that is zoomed the view itself is not.
@@ -167,8 +178,8 @@ export class View {
       overlay.draw(frame);
       this.twins.draw(frame);
       this.panes.draw(frame, stage.frames);
-      if (this.root.dataset.phase === 'open') this.hovers.over(stage.scan.links[frame.hit.link]?.element ?? null);
-      this.root.toggleAttribute('data-hot', frame.hit.link >= 0 || (!!this.over && !!this.panes.at(this.over)));
+      this.mouse();
+      this.root.toggleAttribute('data-hot', frame.hit.link >= 0 || (this.hand && !!this.over) || (!!this.over && !!this.panes.at(this.over)));
     };
     overlay.onActive = (index) => {
       this.list.querySelectorAll('button').forEach((button, i) => (i === index ? button.setAttribute('aria-current', 'true') : button.removeAttribute('aria-current')));
@@ -191,6 +202,44 @@ export class View {
     this.waits.push(window.setTimeout(this.wake, this.reduced ? 100 : 1600));
     return true;
   }
+
+  /** Where the mouse was when the page was last told of it, and what was on the sheet then. */
+  private hand = false;
+  private told: { x: number; y: number; scan: unknown } | null = null;
+
+  /** What a point of the screen stands for: a small link far away is meant by what is just beside it as well. */
+  private aimed(point: { x: number; y: number }): Under | null {
+    const { stage } = this;
+    const under = stage.under(point);
+    const link = stage.scan.links[stage.pick(point).link]?.element;
+    if (!link || link.ownerDocument !== document || (under && link.contains(under.element))) return under;
+    return { element: link, ...middleOf(link) };
+  }
+
+  /** Tells the page what the mouse is on, but for while the sheet moves under it. */
+  private mouse() {
+    const { hovers, stage, over } = this;
+    if (this.root.dataset.phase !== 'open' || this.waking || this.sweeping || this.fronts.open) return;
+    hovers.watch();
+    if (!over || this.panes.at(over)) {
+      if (this.told) hovers.over(null);
+      this.told = null;
+      return;
+    }
+    if (performance.now() - this.moved < 130 || this.syncing || (this.told && this.told.x === over.x && this.told.y === over.y && this.told.scan === stage.scan)) return;
+    this.told = { ...over, scan: stage.scan };
+    const on = this.aimed(over);
+    hovers.over(on);
+    // Not everything that can be pressed is a link or a button by name.
+    this.hand = !!on && getComputedStyle(on.element).cursor === 'pointer';
+  }
+
+  /** The page has set something in motion in answer to the mouse or a press: from now on that is shown as it goes. */
+  private answers = (element: Element) => {
+    if (this.host.contains(element) || element === document.body || inCarousel(element) || this.stage.carries(element)) return;
+    if (patchOf(element)) return void stir(element, (region) => this.stage.flat(region));
+    if (answer(element, (region) => this.stage.flat(region))) this.again(false, true);
+  };
 
   /** Whether the page is being gone past at this moment, and how often that may still be done for this one. */
   private sweeping = false;
@@ -224,7 +273,7 @@ export class View {
       await frame();
       await frame();
       sight(scroller);
-      if (this.abort.signal.aborted) return;
+      if (this.abort.signal.aborted || this.halted > began) return;
       // The page went somewhere itself meanwhile, such as to its top.
       if (Math.abs(scroller.top - this.put) > step / 3) [back, went] = [scroller.top, true];
       // Nobody waits for it: where frames take long, or yet another page is on its way, the slower walk does the rest.
@@ -241,6 +290,20 @@ export class View {
     this.jump = back;
     this.land();
   };
+
+  /**
+   * The visitor presses something while the page is being gone past: it is put back at once and left alone, so that
+   * where the press takes it is where it goes.
+   */
+  private halt() {
+    if (!this.sweeping && !this.strolling) return;
+    this.halted = performance.now();
+    this.sweeping = this.waking = this.strolling = false;
+    this.scroller.to(Math.min(this.track.scrollTop, this.scroller.most));
+    this.put = this.scroller.top;
+    this.rewake();
+  }
+  private halted = -1e4;
 
   /** Which page has got its own width by now. */
   private settledIn = -1e4;
@@ -295,6 +358,7 @@ export class View {
       // The visitor is already some way down: what it has at its top is what tells whether it takes things away.
       to(0);
       await new Promise((done) => setTimeout(done, 400));
+      if (this.halted > start) return;
     }
     const much = (element: Element) => element.getElementsByTagName('*').length;
     const shown = [...scroller.root.getElementsByTagName('*')].filter((element) => {
@@ -312,9 +376,11 @@ export class View {
         if (this.abort.signal.aborted || this.root.dataset.phase !== 'open' || this.moved > start || this.pressed > start || performance.now() - start > (slow ? 9000 : 1500)) break;
         to(Math.min(top, end));
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        if (this.halted > start) return;
         sight(scroller);
         if (!slow) continue;
         await new Promise((done) => setTimeout(done, 320));
+        if (this.halted > start) return;
         if (this.moved > start || this.pressed > start) break;
         this.stage.glance();
         this.again(false, true);
@@ -419,6 +485,8 @@ export class View {
     this.scroller.to(top);
     this.put = this.scroller.top;
   };
+  /** When the page last moved by itself and the sheet went along. */
+  private led = -1e4;
   /** Until when the sheet is gliding to where the page has jumped. */
   private gliding = 0;
   /** When the visitor last scrolled the sheet themselves. */
@@ -485,11 +553,7 @@ export class View {
         return;
       }
       this.changed = false;
-      const old = this.scroller.root;
-      if (this.scroller.renew(this.settings.scroller)) {
-        this.grown?.unobserve(old);
-        this.grown?.observe(this.scroller.root);
-      }
+      this.renew();
       const began = performance.now();
       const reading = this.stage.refresh(force, moving);
       // Reading sets a few things aside for a moment, which is no change to the page.
@@ -519,6 +583,14 @@ export class View {
     if (acts.found.length && !acts.leaves) void this.arrive();
   }
 
+  /** Another page of the site may scroll in another box than the one before, which is gone. */
+  private renew() {
+    const old = this.scroller.root;
+    if (!this.scroller.renew(this.settings.scroller)) return;
+    this.grown?.unobserve(old);
+    this.grown?.observe(this.scroller.root);
+  }
+
   private coming = false;
   /** Reads the page with what waits to come in, and lets that come. */
   private async arrive() {
@@ -527,6 +599,7 @@ export class View {
     clearTimeout(this.timer);
     this.timer = 0;
     this.changed = false;
+    this.renew();
     const reading = this.stage.refresh();
     this.watch?.takeRecords();
     const changed = await reading;
@@ -563,6 +636,7 @@ export class View {
     this.went = this.stage.turned = performance.now();
     this.busy = this.named = 0;
     this.stage.hold();
+    this.hovers.renew();
     this.acts.wake(3000);
     this.overlay.leave();
     this.sweeps = 3;
@@ -613,6 +687,7 @@ export class View {
     hush(1500);
     this.acts.wake();
     this.pressed = performance.now();
+    steady.touched = 0;
     this.waking = this.strolling = false;
     this.busy = 0;
     // Before the first frame of a carousel's way, so that nothing is left to do while it moves.
@@ -673,19 +748,21 @@ export class View {
         if (known && (known.from > 0 && track.scrollTop < known.from + innerHeight * 6 || track.scrollTop > known.to - innerHeight * 8)) return this.again(false, true);
         if (this.changed || document.getAnimations().some((animation) => animation.timeline !== document.timeline)) this.again();
         // Not while it is on its way to where the page went: that would pull the page back.
-      }, Math.max(160, this.gliding - performance.now()));
+      }, Math.max(160, this.gliding - performance.now(), this.led + 450 - performance.now()));
     }, { signal, passive: true });
     // Its own scroll bar, the keyboard and links to a place on the page still move the page itself.
     window.addEventListener('scroll', (event) => {
       if (event.target !== (scroller.inner ? scroller.root : document)) return;
       // Nor does the walk past all of it, which the visitor isn't to notice, take the sheet along.
-      // A page that goes to its top right after a press means it, whoever was under way there.
-      const top = scroller.top < 1 && this.put > 40 && performance.now() - this.pressed < 4000 && !this.sweeping;
+      // A page that jumps right after a press means it, whoever was under way there.
+      const since = performance.now() - this.pressed;
+      const top = !this.sweeping && (scroller.top < 1 && this.put > 40 ? since < 4000 : since < 700 && Math.abs(scroller.top - this.put) > 40);
       if (this.fronts.open || Math.abs(scroller.top - this.put) < 1 || (!top && (this.sweeping || this.strolling || performance.now() - this.walked < 500))) return;
       this.put = -1;
       const now = performance.now();
       const by = Math.abs(scroller.top - Math.min(track.scrollTop, scroller.most));
       if (by <= 1 || now - this.hands < 300) return;
+      this.led = now;
       this.moveOn();
       // Another page begins where it begins: nothing glides there, and not before it can be seen.
       if (now - this.went < 1200) {
@@ -777,6 +854,25 @@ export class View {
       if (note) stage.point(note.link);
       else if (onControls(event)) stage.point(-1);
     }, { signal });
+    // Held down, a thing may be dragged, or answer before it is let go.
+    root.addEventListener('pointerdown', (event) => {
+      this.holding = null;
+      if (event.pointerType !== 'mouse' || event.button !== 0 || onControls(event) || this.root.dataset.phase !== 'open' || this.fronts.open) return;
+      const point = pointOf(event);
+      if (this.panes.at(point) || overlay.noteAt(point)) return;
+      const index = stage.pick(point).link;
+      const link = stage.scan.links[index];
+      if (link && (link.field || link.element.ownerDocument !== document)) return;
+      const on = this.aimed(point);
+      if (!on) return;
+      this.halt();
+      this.holding = { index, on, x: point.x, y: point.y };
+      this.fronts.expect();
+      this.hovers.press(on, event);
+    }, { signal });
+    window.addEventListener('pointerup', (event) => {
+      if (this.hovers.pressing) this.hovers.release(stage.under(pointOf(event)), event);
+    }, { signal, capture: true });
     root.addEventListener('pointerleave', () => {
       this.over = null;
       stage.setPointer(null);
@@ -790,7 +886,13 @@ export class View {
         const point = pointOf(event);
         const frame = type === 'click' && this.panes.at(point);
         if (frame) return this.panes.bring(frame);
-        this.press(overlay.noteAt(point)?.link ?? stage.pick(point).link, event);
+        const { holding } = this;
+        this.holding = null;
+        // Something was dragged, and not pressed.
+        if (holding && type === 'click' && Math.hypot(holding.x - point.x, holding.y - point.y) > 6) return this.answer();
+        this.heard = !!holding;
+        this.press(holding?.index ?? overlay.noteAt(point)?.link ?? stage.pick(point).link, event, holding?.on ?? stage.under(point));
+        this.heard = false;
       }, { signal });
     }
     // A link pressed with the keyboard, or by a script, sets off the same.
@@ -839,6 +941,7 @@ export class View {
       if (this.root.dataset.phase === 'open' && !this.waking) {
         for (const r of all) {
           if (this.host.contains(r.target) || this.fronts.own(r)) continue;
+          if (this.hovers.answering && r.type === 'attributes' && r.target.nodeType === 1 && /^(style|class|data-state)$/.test(r.attributeName!) && !this.follows.has(r.target as Element) && noteAnswer(r.target as Element)) this.answers(r.target as Element);
           if (r.addedNodes.length) this.acts.enter(r.addedNodes);
           else if (r.attributeName === 'style' && !this.follows.has(r.target as Element)) this.acts.note(r.target as Element);
         }
@@ -942,11 +1045,14 @@ export class View {
   }
 
   /** Passes a click back to the element it was meant for. */
-  private press(index: number, event: MouseEvent) {
+  private press(index: number, event: MouseEvent, on: Under | null = null) {
+    this.halt();
+    // The button going down was no hand on the scroll bar: where the page jumps to now, the sheet goes too.
+    this.hands = 0;
     const link = this.stage.scan.links[index];
     // Beside every link: whatever is open on the page closes, as it would there.
     if (!link) {
-      if (event.type === 'click') this.tap(document.body, event);
+      if (event.type === 'click') this.tap((on?.element as HTMLElement | undefined) ?? document.body, event, on);
       return this.answer();
     }
     const { element, field } = link;
@@ -972,16 +1078,19 @@ export class View {
       copy.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey, button }));
       return copy.remove();
     }
-    this.tap(element, event);
+    this.tap(on && element.contains(on.element) ? (on.element as HTMLElement) : element, event, on && element.contains(on.element) ? on : null);
     const anchor = element.closest<HTMLAnchorElement>('a[href]');
     this.answer(!!anchor && anchor.origin === location.origin && anchor.pathname !== location.pathname);
   }
 
   /** The whole of a press as the page would see it: some menus open as the button goes down, not as it comes up. */
-  private tap(element: HTMLElement, { ctrlKey, metaKey, shiftKey, altKey, button }: MouseEvent) {
+  private tap(element: HTMLElement, { ctrlKey, metaKey, shiftKey, altKey, button }: MouseEvent, on: Under | null = null) {
     this.fronts.expect();
-    const box = element.getBoundingClientRect();
-    const how = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+    this.hovers.expect();
+    const { x, y } = on ?? middleOf(element);
+    const how = { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, ctrlKey, metaKey, shiftKey, altKey, button, clientX: x, clientY: y };
+    // The page has heard of the button going down and up as that happened.
+    if (this.heard) return void element.dispatchEvent(new MouseEvent('click', how));
     const pointer = { ...how, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     element.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
     element.dispatchEvent(new MouseEvent('mousedown', { ...how, buttons: 1 }));
@@ -989,6 +1098,10 @@ export class View {
     element.dispatchEvent(new MouseEvent('mouseup', how));
     element.dispatchEvent(new MouseEvent('click', how));
   }
+
+  /** What the button went down on, and where. */
+  private holding: { index: number; on: Under; x: number; y: number } | null = null;
+  private heard = false;
 
   /** What the reader made of the page, for whoever sets it up. */
   report() {

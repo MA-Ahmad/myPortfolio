@@ -31,7 +31,10 @@ export class Fronts {
   expect() {
     if (!('showPopover' in this.host)) return;
     if (!this.open) {
+      this.before = new Map();
       this.before = this.over();
+      // Windows that lay in one of those already are none that were opened.
+      this.before = new Map([...this.over(), ...this.before]);
       this.from = location.pathname;
     }
     this.timers.forEach(clearTimeout);
@@ -54,6 +57,8 @@ export class Fronts {
           const { width, height } = at.getBoundingClientRect();
           fills ||= width > innerWidth * 0.7 && height > innerHeight * 0.7;
         }
+        // On a page that is a desk of windows, a new one lies over the others without being held to the window.
+        for (let at: Element | null = root && !this.before.has(root) ? null : element; at && at !== document.body; at = at.parentElement) if (at !== root && this.pane(at)) [root, fills] = [at as HTMLElement, true];
         if (!root || root.hasAttribute('data-curved-3d-ignore')) continue;
         if (fills || root.matches(ASKS) || root.querySelector(ASKS)) large.add(root);
         const at = found.indexOf(root);
@@ -66,6 +71,18 @@ export class Fronts {
       return visibility === 'visible' && parseFloat(opacity) > 0.004;
     });
     return new Map(seen.map((root) => [root, large.has(root)]));
+  }
+
+  private pane(at: Element) {
+    if (!(at instanceof HTMLElement)) return false;
+    const { position, zIndex } = getComputedStyle(at);
+    if (position !== 'absolute' || !(parseInt(zIndex, 10) > 0)) return false;
+    const { width, height, left, top } = at.getBoundingClientRect();
+    // A shade over another window is none.
+    if (!at.textContent!.trim() && !at.querySelector('iframe,img,video,canvas')) return false;
+    // One that scrolls by itself is read onto the sheet instead.
+    if ([...at.querySelectorAll('div,main,section')].slice(0, 60).some((one) => one.scrollHeight > one.clientHeight + 40 && one.clientHeight > innerHeight * 0.45 && /auto|scroll/.test(getComputedStyle(one).overflowY))) return false;
+    return width > innerWidth * 0.4 && width < innerWidth * 0.97 && height > innerHeight * 0.45 && height < innerHeight * 0.97 && left > -1 && top > -1 && left + width < innerWidth + 1 && top + height < innerHeight + 1;
   }
 
   private from = '';
@@ -99,6 +116,8 @@ export class Fronts {
     if (root.hasAttribute('popover') || root.matches(':modal')) return;
     const style = getComputedStyle(root);
     const had = GIVEN.map((name) => style.getPropertyValue(name));
+    const was = root.getBoundingClientRect();
+    const free = style.position === 'absolute';
     root.setAttribute('popover', 'manual');
     try {
       root.showPopover();
@@ -113,6 +132,13 @@ export class Fronts {
       root.style.setProperty(name, i < 6 ? 'auto' : had[i], 'important');
       ours.push(name);
     }
+    const is = root.getBoundingClientRect();
+    // Up there it no longer stands in what held it on the page.
+    if (free && Math.abs(is.left - was.left) + Math.abs(is.top - was.top) + Math.abs(is.width - was.width) + Math.abs(is.height - was.height) > 2)
+      for (const [name, value] of [['left', was.left], ['top', was.top], ['width', was.width], ['height', was.height]] as const) {
+        root.style.setProperty(name, `${value}px`, 'important');
+        ours.push(name);
+      }
     this.up.set(root, ours);
   }
 

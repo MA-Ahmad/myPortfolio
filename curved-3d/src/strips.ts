@@ -8,7 +8,7 @@ import { Films, type Film } from './films';
 import { type Mover, everyOp } from './movers';
 import { type Pictures, clean, printCuts, put, putAll, reaches, settle } from './paint';
 import { changing, touch } from './patches';
-import type { Box, Cut, Op, Scan, Solid } from './read';
+import { type Box, type Cut, type Op, type Scan, type Solid, cutTo, ledge } from './read';
 import { cutFragment, cutVertex, lineFragment, lineVertex, solidFragment, solidVertex, stripFragment, stripVertex } from './shaders';
 
 /** One picture holds this much of a strip at most. */
@@ -42,7 +42,7 @@ type Chunk = {
   packed: Packed | null;
   cuts: Texture | null;
 };
-type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number };
+type Strip = { key: string; mover: Mover | null; /** The sliding part it goes along with. */ rides: Mover | null; film: Film | null; /** The piece of a carousel it lies on, where that may go down. */ foot: Solid | null; box: Box; ops: Op[]; chunks: Chunk[]; fade: Texture | null; stale: boolean; /** For a part read again and again: when it may be next, and how many of its pictures were new. */ next: number; news: number; /** Since when a part that changes stands somewhere else than where it was read. */ away?: number };
 
 /** What is blended with what lies under it needs that to be right: by itself it would cover it. */
 const blended = (op: Op) => !!op.blend || !!op.group;
@@ -82,16 +82,20 @@ export class Strips {
     const before = new Map(this.all.map((strip) => [strip.key, strip]));
     this.all = [];
     const half = scan.width / 2;
-    this.gutter = scan.gutter;
+    // In a scene that goes by sideways the next film along is cut off by the edge like everything else.
+    this.gutter = scan.scene ? 0 : scan.gutter;
     const standing = new Set(scan.solids);
     const raised = new Set(scan.cuts.map((cut) => cut.op));
+    const places = new Map<Element, number>();
+    scan.ops.forEach((op, i) => op.element && !places.has(op.element) && places.set(op.element, i));
+    const first = (element: Element) => places.get(element) ?? Infinity;
     scan.ops.forEach((op, i) => {
       const { mover } = op;
       const over = (box: Box, on: Solid | null) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && !blended(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
       if (!mover) {
         if (!moving.has(op)) return;
         // It lies on the highest piece that holds all of it that shows: one may be larger than the card that cuts it to size.
-        const seen = shown(op);
+        const seen = cutTo(op);
         const on = lifted.get(op) ?? scan.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, seen) ? s : best), null);
         const box = this.film(before, op as Film['op'], null, on, base, half, scan.width);
         const above = box ? over(box, on) : [];
@@ -100,6 +104,11 @@ export class Strips {
       }
       let on = mover.on;
       while (on && !standing.has(on)) on = on.on;
+      // One that wanders about on the page by itself goes over the cards it was laid over, not in under them.
+      if (!mover.ride && !on && mover.box.w * mover.box.h < scan.width * 1600) {
+        const under = ledge(mover.box, scan.solids, (solid) => first(solid.element) < i, 1);
+        if (under) on = { ...under, top: under.top + 0.6, link: -1 };
+      }
       const x = Math.max(0, mover.box.x);
       const box = { ...mover.box, x, w: Math.min(scan.width, mover.box.x + mover.box.w) - x };
       if (box.w < NOTHING_SMALL || box.h < NOTHING_SMALL) return;
@@ -110,7 +119,7 @@ export class Strips {
       this.add(before, mover, on, box, mover.ops.filter((one) => !moving.get(one)?.bare && !up.has(one)), mover.masks, base, half, sign);
       mover.ops.forEach((one, j) => {
         if (!moving.has(one)) return;
-        const card = ride?.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, shown(one)) ? s : best), null) ?? null;
+        const card = ride?.solids.reduce<Solid | null>((best, s) => (s.top > (best?.top ?? 0) && holds(s, cutTo(one)) ? s : best), null) ?? null;
         const at = this.film(before, one as Film['op'], mover, card ?? on, base, half, scan.width, card);
         const above = at ? mover.ops.slice(j + 1).filter((other) => !moving.has(other) && !up.has(other) && other.alpha > 0.02 && reaches(other, one)) : [];
         if (above.length) this.add(before, null, card ?? on, box, above, mover.masks, base, half, sign, mover, card);
@@ -302,7 +311,13 @@ export class Strips {
     const began = performance.now();
     if (began < strip.next || !mover.element.isConnected) return;
     if (chunk.map && (strip.news > NEWS || !changing(mover.element))) return;
-    const { ops, x, y } = mover.again!();
+    if (!this.flips.has(mover.element)) {
+      // The pictures it is made to move with, one shown at a time, are all fetched before their turn comes.
+      this.flips.add(mover.element);
+      const all = [...mover.element.querySelectorAll('img')].filter((one) => one.complete && one.currentSrc).slice(0, 80);
+      if (all.length > 1) void this.pictures.load(all.map((one) => ({ kind: 'image', src: one.currentSrc }) as Op), 0, () => {});
+    }
+    const { ops, x, y, dx, dy } = mover.again!();
     const missing = ops.some((op) => op.kind === 'image' && op.src && !this.pictures.known(op.src));
     if (missing) {
       strip.news++;
@@ -312,6 +327,12 @@ export class Strips {
       if (chunk.map) return touch(mover.element);
     }
     const { at } = mover;
+    // One that also walks about is taken along, and found again where it comes to rest.
+    const place = chunk.mesh.material.uniforms.uPlace.value as Vector4;
+    if (Math.hypot(dx - place.x, dy - place.y) > 0.3) {
+      place.set(dx, dy, 1, 1);
+      strip.away = Math.hypot(place.x, place.y) > 6 ? began : 0;
+    }
     // As much of it as the sheet has room for, like the piece it is shown on.
     const { box } = strip;
     const wide = { x: box.x - PAD, y: box.y - PAD, w: box.w + PAD * 2, h: box.h + PAD * 2 };
@@ -326,6 +347,15 @@ export class Strips {
     chunk.mesh.visible = true;
     const now = performance.now();
     strip.next = Math.max(strip.next, now + (now - began) * SHARE - 14);
+  }
+
+  private flips = new WeakSet<Element>();
+
+  /** Whether a part that changes has walked off, and come to rest elsewhere: it may lie over other cards there. */
+  astray(now: number) {
+    const gone = this.all.filter(({ away }) => away && now - away > 450);
+    for (const strip of gone) strip.away = 0;
+    return gone.length > 0;
   }
 
   /** Says of each strip which of the parts in motion it goes along with (`Stage.act`). */
@@ -463,7 +493,7 @@ function show({ mesh, up }: Chunk, on: boolean) {
   for (const one of up) one.visible = on;
 }
 
-const holds = (s: Box, op: Box) => op.x > s.x - 2 && op.y > s.y - 2 && op.x + op.w < s.x + s.w + 2 && op.y + op.h < s.y + s.h + 2;
+export const holds = (s: Box, op: Box) => op.x > s.x - 2 && op.y > s.y - 2 && op.x + op.w < s.x + s.w + 2 && op.y + op.h < s.y + s.h + 2;
 
 /** Cuts a carousel into lengths for a picture each, never through a slide. */
 function lengths(slides: Box[], ends: { x: number; y: number; r: number; b: number }): Box[] {
@@ -486,14 +516,6 @@ function brightness(css: string) {
   g.fillRect(0, 0, 1, 1);
   const [r, green, b] = [...g.getImageData(0, 0, 1, 1).data].map((v) => v / 255);
   return { color: new Color().setRGB(r, green, b), light: r * 0.3 + green * 0.59 + b * 0.11 };
-}
-
-/** What is left of something once it is cut to size. */
-function shown(op: Op): Box {
-  return op.clips.filter((c) => !c.turn).reduce<Box>((box, c) => {
-    const [x, y] = [Math.max(box.x, c.x), Math.max(box.y, c.y)];
-    return { x, y, w: Math.min(box.x + box.w, c.x + c.w) - x, h: Math.min(box.y + box.h, c.y + c.h) - y };
-  }, op);
 }
 
 function canvasOf(box: Box, scale: number) {

@@ -187,6 +187,9 @@ const LAYERS = 9;
 /** Room round each piece in its picture, for strokes that lean out of their box. */
 const ROOM = 0.16;
 
+/** Where a cut-out stands. */
+export const roomOf = (cut: Cut) => cut.box ?? cut.op;
+
 export type Placed = { cut: Cut; x: number; y: number; pad: number };
 export type Packed = { items: Placed[]; w: number; h: number };
 
@@ -194,11 +197,11 @@ export type Packed = { items: Placed[]; w: number; h: number };
 export function pack(cuts: Cut[], widest: number): Packed {
   const items = cuts
     .map((cut) => ({ cut, x: 0, y: 0, pad: cut.op.kind === 'text' ? Math.ceil(cut.op.h * ROOM) + 2 : 2 }))
-    .sort((a, b) => b.cut.op.h - a.cut.op.h);
-  const w = Math.min(widest, Math.max(256, ...items.map((i) => i.cut.op.w + i.pad * 2 + 2), Math.sqrt(items.reduce((sum, i) => sum + (i.cut.op.w + i.pad * 2) * (i.cut.op.h + i.pad * 2), 0)) * 1.3));
+    .sort((a, b) => roomOf(b.cut).h - roomOf(a.cut).h);
+  const w = Math.min(widest, Math.max(256, ...items.map((i) => roomOf(i.cut).w + i.pad * 2 + 2), Math.sqrt(items.reduce((sum, i) => sum + (roomOf(i.cut).w + i.pad * 2) * (roomOf(i.cut).h + i.pad * 2), 0)) * 1.3));
   let [x, y, row] = [1, 1, 0];
   for (const item of items) {
-    const [iw, ih] = [item.cut.op.w + item.pad * 2, item.cut.op.h + item.pad * 2];
+    const [iw, ih] = [roomOf(item.cut).w + item.pad * 2, roomOf(item.cut).h + item.pad * 2];
     if (x + iw + 1 > w && x > 1) [x, y, row] = [1, y + row + 1, 0];
     [item.x, item.y] = [x, y];
     x += iw + 1;
@@ -218,7 +221,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
   for (let layer = -1; layer < LAYERS; layer++) {
     const up = layer < 0 ? -1 : (layer + 1) / LAYERS;
     for (const { cut, x, y, pad } of packed.items) {
-      const { op } = cut;
+      const op = roomOf(cut);
       // It is only its print, over a soft shadow.
       const low = cut.low;
       if (cut.lift < 2.6 && !low && layer >= 0 && layer % 3 !== 2) continue;
@@ -239,7 +242,7 @@ export function buildCuts(packed: Packed, half: number, idOf: (cut: Cut) => numb
           if (spanOf) spans.push(...spanOf(cut));
         }
       }
-      runs.push({ of: op, from: first, to: position.length / 3 });
+      runs.push({ of: cut.op, from: first, to: position.length / 3 });
     }
   }
   const geometry = new BufferGeometry();

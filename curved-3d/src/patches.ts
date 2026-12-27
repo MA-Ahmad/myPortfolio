@@ -12,7 +12,7 @@ const patches = new Map<Element, Patch>();
 const stirs = new WeakMap<Element, Stir>();
 /** Regions that turned out to change the page around them. */
 const unfit = new WeakSet<Element>();
-const PATCHES = 8;
+const PATCHES = 12;
 const APART_MS = 260;
 const STALE_MS = 20_000;
 
@@ -20,7 +20,7 @@ let quiet = 0;
 /** What stirs in the next while was set off by the visitor, and is no habit of the page. */
 export const hush = (ms: number) => (quiet = Math.max(quiet, performance.now() + ms));
 
-const small = (box: DOMRect, win: Window) => box.width >= 4 && box.height >= 4 && box.height <= 420 && box.width * box.height <= Math.min(420_000, win.innerWidth * win.innerHeight * 0.35);
+const small = (box: DOMRect, win: Window) => box.width >= 4 && box.height >= 4 && box.height <= Math.max(420, Math.min(640, win.innerHeight * 0.7)) && box.width * box.height <= Math.min(420_000, win.innerWidth * win.innerHeight * 0.35);
 
 function regionOf(target: Element): Element | null {
   const win = target.ownerDocument.defaultView!;
@@ -92,6 +92,48 @@ export function stir(target: Element | null, flat: (region: Element) => boolean)
   for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
   patches.set(region, { dirty: true, w, h, last: now, bursts: was.bursts });
   return 'found';
+}
+
+/** What was set in motion in answer to the mouse where something stands up, and when: many of them together are a scene. */
+const scene = new Map<Element, number>();
+const SCENE = 3;
+const fits = ({ width, height }: DOMRect, win: Window) => width >= 4 && height >= 4 && height <= Math.max(640, win.innerHeight * 0.7) && width * height <= Math.max(420_000, win.innerWidth * win.innerHeight * 0.35);
+
+/**
+ * The answer of the page to the mouse or a press: whatever it sets in motion there is drawn apart from now on, so that
+ * it is seen as it goes. True when that is news, and the page has to be read for it.
+ */
+export function answer(target: Element, flat: (region: Element) => boolean): boolean {
+  const win = target.ownerDocument.defaultView!;
+  const now = performance.now();
+  const own = target.closest('svg') ?? target;
+  const may = (one: Element | null): one is Element => !!one && !one.matches('body,html,main') && !unfit.has(one) && fits(one.getBoundingClientRect(), win);
+  // What holds it, for that stays where it is; else the part itself.
+  let region = [regionOf(target), own.parentElement, own].find((one) => may(one) && flat(one)) ?? null;
+  if (!region) {
+    // A part that stands up, or has pieces on it that do, is left to those; but a card on which several things play at once lies flat for that.
+    for (const [one, at] of scene) if (now - at > 1500 || !one.isConnected) scene.delete(one);
+    scene.set(own, now);
+    if (scene.size < SCENE) return false;
+    for (let at = own.parentElement; at && may(at); at = at.parentElement) {
+      if ([...scene.keys()].filter((one) => at!.contains(one)).length < SCENE) continue;
+      region = at;
+      break;
+    }
+    if (!region) return false;
+    scene.clear();
+  }
+  if (patches.has(region)) return false;
+  const { width: w, height: h } = region.getBoundingClientRect();
+  for (const other of patches.keys()) if (other.contains(region)) return false;
+  for (const other of patches.keys()) if (region.contains(other)) patches.delete(other);
+  if (patches.size >= PATCHES) {
+    const [oldest] = [...patches].sort((a, b) => a[1].last - b[1].last)[0];
+    if (now - patches.get(oldest)!.last < 700) return false;
+    patches.delete(oldest);
+  }
+  patches.set(region, { dirty: true, w, h, last: now, bursts: 1 });
+  return true;
 }
 
 /** Forgets the ones that stirred once and never again. */

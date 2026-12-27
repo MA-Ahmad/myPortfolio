@@ -13,9 +13,12 @@ one place where fixes are made, so that every fix is a general rule tried on all
 1. `node bench/check.mjs <name> --pages=2`, then look at every picture in `bench/out/check` next to the flat one.
 2. `node bench/miss.mjs <name> --jobs=1` for words, pictures and icons that are left out.
 3. `node bench/lines.mjs <name>` for the lines from the section list.
-4. By hand in Playwright, whatever the site has: menu, tabs, carousel, theme switch, hover cards, a video, a canvas,
-   an opening animation, a page change. Compare with what the flat page does.
-5. Open anything odd a second time, alone, before calling it a fault.
+4. `node bench/touch.mjs <name>` moves a real mouse over the flat page and over the sheet, presses links and jumps to
+   places on the page, and lists what differs. A picture shows none of this: look into every line it prints.
+5. By hand in Playwright, whatever the site has: menu, tabs, carousel, theme switch, hover cards, a video, a canvas,
+   an opening animation, a page change. With the mouse itself (`page.mouse`), never by calling `press()` or `click()`:
+   a script's press skips the way a visitor's takes. Compare with what the flat page does.
+6. Open anything odd a second time, alone, before calling it a fault.
 
 ## What is wrong
 
@@ -23,6 +26,8 @@ one place where fixes are made, so that every fix is a general rule tried on all
 - Text over text, raised text that is doubled or blurred, a raised piece that covers its neighbour.
 - A sheet that looks flat, is narrower than the others, ends in a cut edge, or has an empty stretch above or below the pixels.
 - Section names that aren't sections (a button, a date), repeats, sections with no line, lines to the wrong card or across text.
+- What answers to the mouse on the flat page and not on the sheet, a press that does nothing or reaches a neighbour, a
+  box that stands up though the page shows none, a figure behind a card it stands on or walks over.
 - Carousels, moving rows, videos, canvases or menus that stop, blink, close by themselves or get their picture late.
 - A page change or opening that jumps, shows a blank sheet, or takes much longer than on the flat page.
 - The sheet moving by itself, or the page underneath left changed once the view is closed.

@@ -20,6 +20,8 @@ export type Act = {
   last: number;
   /** Where it lies on the page at rest, and how solid it is there. Not known until it is read. */
   rest: Shot | null;
+  /** It was on its way out and came back: its rest is looked up once more, and the old one holds until then. */
+  again?: boolean;
   /** What is painted for it on the sheet, from its middle. */
   room: Box | null;
   /** What it is seen through. */
@@ -223,7 +225,7 @@ export class Acts {
         if (!act.fresh) {
           if (shot.alpha < last.alpha) act.leaving ||= shot.alpha < act.shots[0].alpha * 0.6;
           // It comes back, most likely with something else in it.
-          else if (act.leaving && shot.alpha > last.alpha + 0.01) this.found.push(Object.assign(act, { leaving: false, done: false, stays: false, fresh: true, shots: [last, shot], rest: null }));
+          else if (act.leaving && shot.alpha > last.alpha + 0.01) this.found.push(Object.assign(act, { leaving: false, done: false, stays: false, fresh: true, shots: [last, shot], again: true }));
         }
       } else if (act.shots.length === 1) last.t = now;
       if (act.shots.length > 400) act.shots.splice(1, 100);
@@ -360,7 +362,8 @@ export class Acts {
     try {
       const out = read();
       for (const act of off ?? this.all) {
-        if (act.rest) continue;
+        if (act.rest && !act.again) continue;
+        act.again = false;
         act.rest = this.shot(act.element);
         act.clip = this.clipOf(act.element);
       }

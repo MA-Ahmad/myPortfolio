@@ -18,7 +18,7 @@ export type Mover = {
   /** The piece it lies on. */
   on: Solid | null;
   /** Set for a part that changes where it stands (`patches.ts`): reads it as it is this moment. */
-  again?: () => { ops: Op[]; x: number; y: number };
+  again?: () => { ops: Op[]; x: number; y: number; /** How far it has gone from where it was read. */ dx: number; dy: number };
   /** Where that part itself lies on the sheet, somewhere inside its window. */
   at?: Box;
   /** The slides of a carousel that shows one at a time (`pagesOf`). It is a strip at rest too, so that it answers a press at once. */
@@ -28,7 +28,7 @@ export type Mover = {
 };
 
 /** The most strips at once: each has a picture of its own. */
-export const MOVERS = 14;
+export const MOVERS = 20;
 
 const viewOf = (element: Element) => element.ownerDocument.defaultView!;
 

@@ -40,7 +40,7 @@ const scan = () => {
   return {
     width: scan.width,
     height: scan.height,
-    words: scan.ops.filter((o) => o.kind === 'text').map((o) => o.text).join(' '),
+    words: scan.ops.flatMap((o) => (o.mover ? o.mover.ops : [o])).filter((o) => o.kind === 'text').map((o) => o.text).join(' '),
     raised: scan.cuts.filter((c) => c.op.kind === 'text').map((c) => c.op.text).join(' '),
     pictures: scan.ops.filter((o) => o.kind === 'image').map((o) => decodeURIComponent(o.src.slice(0, 4000))).join(' '),
     solids: scan.solids.length,
@@ -54,13 +54,36 @@ const press = (selector) => (tab) => tab.evaluate((selector) => {
   view.press(view.stage.scan.links.findIndex((l) => l.element.matches(selector)), new MouseEvent('click'));
 }, selector);
 const rest = (ms) => (tab) => tab.waitForTimeout(ms);
-const hover = (on) => (tab) => tab.evaluate((on) => {
-  const view = __curved3d;
-  view.stage.setPointer(null);
-  const at = on ? view.stage.scan.links.findIndex((l) => l.element.matches(on)) : -1;
-  // As if the mouse stayed there.
-  Object.defineProperty(view.stage, 'hit', { configurable: true, get: () => ({ link: at, solid: null }), set() {} });
-}, on);
+
+/** Where a part of the page is on the screen now that it is bent, once the sheet rests. */
+const find = (selector) => {
+  const { stage } = __curved3d;
+  const e = document.querySelector(selector);
+  const op = stage.scan.links.find((l) => l.element === e) ?? stage.scan.ops.flatMap((o) => (o.mover ? [o, ...o.mover.ops] : [o])).find((o) => o.element && e.contains(o.element));
+  if (!op) return null;
+  const [x, y] = [op.x + op.w / 2, op.y + op.h / 2];
+  let best = [1e9];
+  for (let sy = 8; sy < innerHeight - 8; sy += 5) for (let sx = 150; sx < innerWidth - 20; sx += 6) {
+    const q = stage.path.unproject(sx, sy, 0);
+    const d = Math.hypot(q.x + stage.scan.width / 2 - x, q.s + stage.middle - y);
+    if (d < best[0]) best = [d, sx, sy];
+  }
+  return best[0] < 24 ? best.slice(1) : null;
+};
+/** A real mouse, brought to a part of the page and, if asked to, pressed there quickly as a hand does. */
+const mouse = (selector, down = false) => async (tab) => {
+  let at;
+  for (let i = 0; i < 4; i++) {
+    at = await tab.evaluate(find, selector);
+    if (!at) throw new Error(`${selector} is not in view`);
+    await tab.mouse.move(...at, { steps: 2 });
+    await tab.waitForTimeout(400);
+  }
+  if (!down) return;
+  await tab.mouse.down();
+  await tab.waitForTimeout(40);
+  await tab.mouse.up();
+};
 
 const PAGES = {
   window: {
@@ -79,7 +102,7 @@ const PAGES = {
   },
   hover: {
     html: page(`<header style="padding:20px"><ul style="display:flex;gap:30px;list-style:none"><li><a href="/a">Home</a></li><li class="has" style="position:relative"><button>Writing</button><ul class="drop"><li><a href="/b">Letters</a></li><li><a href="/c">Notes</a></li></ul></li></ul></header><main><h1>A menu under the mouse</h1>${filler}</main>`, '.drop{position:absolute;top:100%;left:0;background:#fff;border:1px solid #ccc;padding:10px;opacity:0;visibility:hidden;transition:all .2s}.has:hover .drop{opacity:1;visibility:visible}'),
-    run: [hover('.has button'), rest(900), (tab) => tab.evaluate(scan), hover(null), rest(1500)],
+    run: [mouse('.has button'), rest(900), scan2, (tab) => tab.mouse.move(20, 700), rest(2500)],
     good: (now, [open]) => /Letters/.test(open.words) && !/Letters/.test(now.words)
   },
   turns: {
@@ -290,6 +313,68 @@ const PAGES = {
     html: page(`<main><h1>Early</h1><p id="p">Before</p>${filler}</main><script>new MutationObserver((_,o)=>{if(document.querySelector('curved-3d')){o.disconnect();setTimeout(()=>p.textContent='Meanwhile changed',60)}}).observe(document.documentElement,{childList:true,subtree:true})</script>`),
     run: [rest(1500)],
     good: (now) => /Meanwhile changed/.test(now.words) && !/Before/.test(now.words)
+  },
+  // What a page does as the mouse comes to a part of it, by a script or by a rule, on something that is no link.
+  scene: {
+    html: page(`<main><h1>Scene</h1><div class="card" id="s">Rests here</div><div class="card" id="c"><span>Only when near</span></div>${filler}</main><script>s.addEventListener('pointerenter',()=>s.textContent='Woke up');s.addEventListener('pointerleave',()=>s.textContent='Rests here')</script>`, '#c span{color:#f00}#c:hover span{color:#00f}'),
+    run: [mouse('#s'), rest(1200), scan2, mouse('#c'), rest(1500), (tab) => tab.evaluate(() => [__curved3d.stage.scan.ops.find((o) => /Only when/.test(o.text ?? ''))?.color])],
+    good: (now, [there, [color]]) => /Woke up/.test(there.words) && /Rests here/.test(now.words) && !/255, 0, 0/.test(color)
+  },
+  // A quick press on something that only listens for it, and on a link to a place further down of a page that jumps at once.
+  pressed: {
+    html: page(`<main><h1>Pressed</h1><div class="card" id="d">Press me</div><p><a id="a" href="#rest">Go down</a></p>${filler}${filler}<h2 id="rest">The place</h2>${filler}${filler}</main><script>d.addEventListener('click',()=>d.textContent='It was pressed')</script>`),
+    run: [mouse('#d', true), rest(1200), scan2, mouse('#a', true), rest(3000), (tab) => tab.evaluate(() => [__curved3d.track.scrollTop])],
+    good: (now, [there, [down]]) => /It was pressed/.test(there.words) && down > 300
+  },
+  // A page that glides to its places, pressed while it is still being gone past underneath: it gets there all the same.
+  gliding: {
+    html: page(`<main><p><a id="a" href="#rest">Go down</a></p><h1>Gliding</h1>${filler}${filler}${filler}<h2 id="rest">The place</h2>${filler}${filler}</main>`, 'html{scroll-behavior:smooth}'),
+    run: [mouse('#a'), (tab) => tab.evaluate(() => { __curved3d.sweeps = 1; void __curved3d.sweep(); }), mouse('#a', true), rest(4500), (tab) => tab.evaluate(() => [__curved3d.track.scrollTop])],
+    good: (now, [[down]]) => down > 600
+  },
+  // Icons with a label above each that only shows under the mouse: every one answers for itself, not for its neighbour.
+  icons: {
+    html: page(`<main><h1>Icons</h1><div style="display:flex;padding-top:40px">${['One', 'Two', 'Three'].map((n) => `<a href="#${n}" id="${n}" aria-label="${n}" style="position:relative;width:40px;height:40px;background:#eef;border-radius:8px"><span style="position:absolute;left:-40px;bottom:46px;width:120px;height:40px;opacity:0">${n} it is</span></a>`).join('')}</div>${filler}</main><script>addEventListener('click',(e)=>{const a=e.target.closest('a');if(a)window.went=a.id})</script>`),
+    run: [mouse('#Two', true), rest(400), (tab) => tab.evaluate(() => [window.went])],
+    good: (now, [[went]]) => went === 'Two'
+  },
+  // The page scrolls in its body, not in the window.
+  inbody: {
+    html: page(`<main><h1>In the body</h1>${filler}${filler}${filler}<h2>At the very end</h2></main>`, 'html,body{height:100%;overflow:hidden}body{overflow-y:auto}'),
+    good: (now) => /At the very end/.test(now.words) && now.height > 1100
+  },
+  // A drawer that is shut is not printed, though it lies in the page.
+  drawer: {
+    html: page(`<main><h1>Drawer</h1>${filler}</main><aside style="position:fixed;top:0;right:0;bottom:0;width:320px;background:#eee;transform:translateX(100%)"><a href="#x">Inside the drawer</a></aside>`),
+    good: (now) => !/Inside the drawer/.test(now.words) && now.width < 1210
+  },
+  // Words that only show under the mouse are left off, and a button that is dim because it can't be used stays dim.
+  dim: {
+    html: page(`<main><h1>Dim</h1><a class="h" href="#a">Link <span>only under the mouse</span></a><p><button disabled style="opacity:.4">Not yet</button></p>${filler}</main>`, '.h span{opacity:0}.h:hover span{opacity:1}'),
+    run: [(tab) => tab.evaluate(() => [__curved3d.stage.scan.ops.find((o) => o.kind === 'text' && o.element.tagName === 'BUTTON')?.alpha])],
+    good: (now, [[alpha]]) => !/only under/.test(now.words) && alpha < 0.6
+  },
+  // A wall that stays behind the page while it scrolls is behind all of the sheet.
+  wall: {
+    html: page(`<div style="position:fixed;inset:0;z-index:-1;background:linear-gradient(#fde,#def)"></div><main><h1>Wall</h1>${filler}${filler}${filler}</main>`, 'body{background:none}'),
+    run: [(tab) => tab.evaluate(() => { const { scan } = __curved3d.stage; return [Math.max(0, ...scan.ops.filter((o) => o.kind === 'fill' && o.w >= scan.width - 2 && o.element?.style?.zIndex === '-1').map((o) => o.h)), scan.height]; })],
+    good: (now, [[h, height]]) => h > height - 4
+  },
+  // A row of cards that begins left of the column its page keeps to is on the sheet whole.
+  wide: {
+    html: page(`<main style="width:560px"><h1>Wide row</h1><div style="width:1080px;margin-left:-260px;overflow:hidden"><div style="display:flex;gap:20px">${[1, 2, 3, 4, 5].map((n) => `<div class="card" style="flex:0 0 250px;height:200px">Card ${n}</div>`).join('')}</div></div>${filler}</main>`),
+    good: (now) => now.width >= 1078
+  },
+  // A small window that a page opens over its desk stands above the sheet.
+  desk: {
+    html: page(`<div style="position:relative;height:100vh;overflow:hidden"><h1>Desk</h1><button id="b">Open notes</button></div><script>b.onclick=()=>{const w=document.createElement('div');w.id='n';w.style.cssText='position:absolute;left:420px;top:180px;width:360px;height:260px;z-index:20;background:#fff;border:1px solid #999';w.textContent='Notes';b.parentElement.append(w)}</script>`),
+    run: [mouse('#b', true), rest(1500), (tab) => tab.evaluate(() => [document.getElementById('n')?.matches(':popover-open'), /Notes/.test(__curved3d.stage.scan.ops.map((o) => o.text ?? '').join(' ').replace('Open notes', ''))])],
+    good: (now, [[up, printed]]) => up || printed
+  },
+  // Each entry of a list has its line, and the titles of its entries are no sections of the page.
+  listed: {
+    html: page(`<main><h1>Listed</h1><h2>Work</h2><ul>${['Red', 'Green', 'Blue', 'White'].map((n) => `<li style="padding:14px 0"><h3>${n} house</h3><p>${words.slice(0, 80)}</p></li>`).join('')}</ul>${filler}</main>`),
+    good: (now) => now.sections.some(([name, lines]) => name === 'Work' && lines === 4) && !now.sections.some(([name]) => /house/.test(name))
   },
   // A page far too long to be read in one go is read around the window, and further on as it is scrolled.
   endless: {

@@ -14,9 +14,9 @@ type Print = { frame: HTMLElement; own: HTMLImageElement | HTMLVideoElement; twi
 
 /** The most of them at once: each film is played a second time. */
 const FILMS = 9;
-const MOST = 40;
+const MOST = 60;
 
-const meets = (a: Box, b: Box, by = 0) => a.x < b.x + b.w + by && a.x + a.w + by > b.x && a.y < b.y + b.h + by && a.y + a.h + by > b.y;
+export const meets = (a: Box, b: Box, by = 0) => a.x < b.x + b.w + by && a.x + a.w + by > b.x && a.y < b.y + b.h + by && a.y + a.h + by > b.y;
 const cut = (a: Box, b: Box): Box => {
   const [x, y] = [Math.max(a.x, b.x), Math.max(a.y, b.y)];
   return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) };
@@ -36,7 +36,7 @@ function round({ x, y, w, h }: Box, radii: readonly number[]) {
 
 /** Whether a picture shows on the page and can't be painted. */
 function barred(op: Op, pictures: Pictures): op is Shown {
-  if (op.kind !== 'image' || op.w < 24 || op.h < 24 || op.alpha < 0.5 || op.turn || op.blend || op.group || op.masks) return false;
+  if (op.kind !== 'image' || op.w < (op.live ? 24 : 12) || op.h < (op.live ? 24 : 12) || op.alpha < 0.5 || op.turn || op.blend || op.group || op.masks) return false;
   const { live } = op;
   if (!live) return /^https?:/.test(op.src) && pictures.has(op.src) && !pictures.get(op.src);
   if (live.tagName !== 'VIDEO') return false;
@@ -49,7 +49,7 @@ function twinsOf({ ops, solids, cuts }: Scan, pictures: Pictures): Twin[] {
   ops.forEach((op, i) => {
     if (found.length >= MOST || !barred(op, pictures)) return;
     const box = op.clips.reduce<Box>((all, clip) => (clip.turn ? all : cut(all, clip)), op);
-    if (box.w < 24 || box.h < 24) return;
+    if (box.w < 12 || box.h < 12) return;
     const under = solids.filter((s) => box.x >= s.x - 2 && box.y >= s.y - 2 && box.x + box.w <= s.x + s.w + 2 && box.y + box.h <= s.y + s.h + 2);
     const h = Math.max(0, ...under.map((s) => s.top));
     const corners = [op.r, ...op.clips.filter((c) => Math.abs(c.x - box.x) + Math.abs(c.y - box.y) + Math.abs(c.w - box.w) + Math.abs(c.h - box.h) < 8).map((c) => c.r), ...under.filter((s) => Math.abs(s.w - box.w) + Math.abs(s.h - box.h) < 12).map((s) => (typeof s.r === 'number' ? [s.r, s.r, s.r, s.r] : s.r))];

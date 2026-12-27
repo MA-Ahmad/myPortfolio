@@ -19,7 +19,8 @@ export class Scroller {
   private look(asked?: string) {
     const { doc } = this;
     const found = (asked ? doc.querySelector<HTMLElement>(asked) : null) ?? this.find();
-    this.inner = !!found && found !== doc.documentElement && found !== doc.body;
+    // The body may be a box that scrolls within a page that doesn't.
+    this.inner = !!found && found !== doc.documentElement && (found !== doc.body || this.bodily());
     this.root = this.inner ? found! : doc.body;
   }
 
@@ -30,21 +31,46 @@ export class Scroller {
       this.look(asked);
       return true;
     }
-    if (this.inner ? root.isConnected && root.scrollHeight > root.clientHeight + 4 : this.page.scrollHeight > this.page.clientHeight + 40) return false;
+    if (this.inner ? root.isConnected && root.scrollHeight > root.clientHeight + 4 && !this.buried(root) : this.page.scrollHeight > this.page.clientHeight + 40) return false;
     this.look(asked);
     return this.root !== root;
   }
 
-  private find() {
+  private bodily() {
     const { page, doc, win } = this;
+    const { body } = doc;
+    return page.scrollHeight <= page.clientHeight + 40 && body.scrollHeight > body.clientHeight + 40 && /auto|scroll/.test(win.getComputedStyle(body).overflowY) && win.getComputedStyle(page).overflowY !== 'visible';
+  }
+
+  /** What shows at the middle of it, if that is no part of it: a page may open another box over the first. */
+  private buried(box: HTMLElement) {
+    const { left, right, top, bottom } = box.getBoundingClientRect();
+    const [x, y] = [(Math.max(0, left) + Math.min(this.win.innerWidth, right)) / 2, (Math.max(0, top) + Math.min(this.win.innerHeight, bottom)) / 2];
+    const over = this.doc.elementsFromPoint(x, y).find((one) => !one.matches('curved-3d,[data-curved-3d-ignore]'));
+    if (!over || box.contains(over) || over.contains(box)) return null;
+    for (let at: Element | null = over; at && at !== this.doc.body; at = at.parentElement) if (this.scrolls(at as HTMLElement)) return at as HTMLElement;
+    return null;
+  }
+
+  private scrolls(element: HTMLElement) {
+    const { win } = this;
+    if (element.scrollHeight < element.clientHeight + 40 || element.clientHeight < win.innerHeight * 0.6 || element.clientWidth < win.innerWidth * 0.5) return false;
+    if (!/auto|scroll/.test(win.getComputedStyle(element).overflowY)) return false;
+    // One that waits outside the window, or is put away, is a drawer that is closed.
+    const { left, right, top, bottom } = element.getBoundingClientRect();
+    if (top > win.innerHeight * 0.6 || bottom < win.innerHeight * 0.4 || left > win.innerWidth * 0.6 || right < win.innerWidth * 0.4) return false;
+    return win.getComputedStyle(element).visibility !== 'hidden' && !element.closest('[inert],[aria-hidden=true]');
+  }
+
+  private find() {
+    const { page, doc } = this;
     if (page.scrollHeight > page.clientHeight + 40) return null;
     let best: HTMLElement | null = null;
     for (const element of doc.body.querySelectorAll<HTMLElement>('*')) {
-      if (element.scrollHeight < element.clientHeight + 40 || element.clientHeight < win.innerHeight * 0.6 || element.clientWidth < win.innerWidth * 0.5) continue;
-      if (!/auto|scroll/.test(win.getComputedStyle(element).overflowY)) continue;
-      if (!best || element.scrollHeight > best.scrollHeight) best = element;
+      if (this.scrolls(element) && (!best || element.scrollHeight > best.scrollHeight)) best = element;
     }
-    return best;
+    if (!best) return this.bodily() ? doc.body : null;
+    return this.buried(best) ?? best;
   }
 
   get top() {

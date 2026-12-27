@@ -3,22 +3,23 @@ import {
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
   PerspectiveCamera, RawShaderMaterial, Scene, Texture, Vector2, Vector3, Vector4, WebGLRenderer
 } from 'three';
-import { carried, topOf } from './carousels';
+import { carried, topOf, whereOf } from './carousels';
 import { framesOf, type Held } from './panes';
 import type { Act, Acts } from './acts';
 import { Lines, type Packed, Triangles, addSolid, assign, buildCuts, pack } from './build';
 import { fetchLate, type Pages } from './pages';
 import { type Mover, everyOp, linkBox, turning } from './movers';
-import { type Pictures, paint, printCuts, reaches } from './paint';
+import { type Pictures, paint, printCuts, reaches, spoilt } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
-import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held, steady } from './read';
+import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held, steady, cutTo } from './read';
 import type { Scroller } from './scroller';
 import type { Settings } from './settings';
 import { actFragment, actVertex, cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
 import { type Label, buildShapes } from './shapes';
 import { arrivals } from './written';
-import { Strips } from './strips';
+import { meets } from './twins';
+import { Strips, holds as within } from './strips';
 import { type Rect, THINGS, Things, measure } from './things';
 
 /** Frames drawn before it bends. */
@@ -401,12 +402,25 @@ export class Stage {
     const lines = new Lines();
     const old = new Map(before.tiles.map((tile) => [tile.key, tile]));
     // What is lifted off the page isn't left printed on it as well.
-    const lifted = new Set(scan.cuts.filter((c) => c.op.kind === 'text').map((c) => c.op));
+    const lifted = new Set(scan.cuts.filter((c) => c.op.kind === 'text' || c.over).map((c) => c.op));
     // Nor is what moves by itself, which is painted apart. Where it stood up as a drawing it keeps its height.
     const moving = this.strips.pick(scan);
     const floats = new Map<Op, Solid>();
     for (const { op, on, lift, cy, delay, link } of scan.cuts) if (moving.has(op)) floats.set(op, { ...op, r: 0, lift, base: on?.top ?? 0, top: (on?.top ?? 0) + lift, cy, delay, link, kind: 'image', on, element: document.body });
     scan.cuts = scan.cuts.filter((c) => !floats.has(c.op));
+    // Words that stand lower than the film they lie on would be under it: they are painted over it instead.
+    const films = scan.ops.flatMap((op, i) => (moving.has(op) && !floats.has(op) && op.w * op.h > 2000 ? [{ i, seen: cutTo(op) }] : []));
+    if (films.length) {
+      const nth = new Map(scan.ops.map((op, i) => [op, i]));
+      for (const { i, seen } of films) {
+        const height = scan.solids.reduce((best, s) => (s.top > best && within(s, seen) ? s.top : best), 0);
+        const sunk = scan.cuts.filter((c) => c.op.kind === 'text' && (nth.get(c.op) ?? -1) > i && meets(c.op, seen) && (c.on?.top ?? 0) + c.lift < height + 0.5);
+        if (!sunk.length) continue;
+        const gone = new Set(sunk);
+        scan.cuts = scan.cuts.filter((c) => !gone.has(c));
+        for (const { op } of sunk) lifted.delete(op);
+      }
+    }
     for (const [op, { bare }] of moving) if (bare || floats.has(op)) lifted.add(op);
     for (const [i, { from, to, background, doc }] of cuts.entries()) {
       const { top, end } = reach[i];
@@ -630,8 +644,12 @@ export class Stage {
     const { pictures } = this;
     const density = this.fine(tile);
     // Letters are drawn with the fonts of the document they come from.
-    const sheet = tile.doc.createElement('canvas');
+    let sheet = tile.doc.createElement('canvas');
     paint(sheet, tile, density, tile.ops, tile.background, pictures);
+    if (tile.ops.some((op) => op.kind === 'image') && spoilt(sheet) && pictures.weed(tile.ops)) {
+      sheet = tile.doc.createElement('canvas');
+      paint(sheet, tile, density, tile.ops, tile.background, pictures);
+    }
     tile.map = this.texture(sheet, false);
     if (tile.packed) {
       const cuts = tile.doc.createElement('canvas');
@@ -761,6 +779,50 @@ export class Stage {
     return { x: x + this.scan.width / 2 + this.scan.left, y: s + this.middle - this.scan.parts[0].shift - this.scroller.top };
   }
 
+  /**
+   * The element of the page that shows at a point of the screen, whichever way it has come there, and where in the
+   * window of the page that point of it is.
+   */
+  under(point: { x: number; y: number }): { element: Element; x: number; y: number } | null {
+    if (this.open < 0.9) return null;
+    const { scan, path } = this;
+    const at = (h: number) => {
+      const { x, s } = path.unproject(point.x, point.y, h);
+      return { x: x + scan.width / 2, y: s + this.middle };
+    };
+    const { solid } = this.pick(point);
+    const p = at(solid?.top ?? 0);
+    const holds = ({ x, y, w, h }: Box, q = p) => q.x >= x && q.x <= x + w && q.y >= y && q.y <= y + h;
+    // What lets the mouse through on the page, such as a drawing laid over all of it, does so here.
+    const shows = (op: Op, q = p) => op.alpha > 0.02 && !!op.element && holds(op, q) && op.clips.every((c) => c.turn || holds(c, q)) && getComputedStyle(op.element).pointerEvents !== 'none';
+    let found: Op | null = null;
+    for (let i = scan.ops.length - 1; i >= 0 && !found; i--) {
+      const op = scan.ops[i];
+      const { mover } = op;
+      if (!mover) {
+        if (shows(op)) found = op;
+        continue;
+      }
+      if (!holds(mover.box)) continue;
+      // Back to where it was read.
+      const by = whereOf(mover);
+      const from = mover.ride?.slides[0] ?? { x: 0, y: 0 };
+      const q = { x: (p.x - by.x - from.x) / (by.sx || 1) + from.x, y: (p.y - by.y - from.y) / (by.sy || 1) + from.y };
+      found = mover.ops.toReversed().find((one) => shows(one, q)) ?? null;
+      if (found) Object.assign(p, q);
+    }
+    const element = found?.element;
+    if (!found || !element?.isConnected || element.ownerDocument !== document) return null;
+    // By its place in that element, since what is read may lie elsewhere on the sheet than in the window.
+    const range = found.kind === 'text' ? null : element.getBoundingClientRect();
+    const plain = { x: p.x + scan.left, y: p.y - scan.parts[0].shift - this.scroller.top };
+    const own = range && Math.abs(range.width - found.w) < 4 && Math.abs(range.height - found.h) < 4;
+    const spot = own ? { x: range.left + p.x - found.x, y: range.top + p.y - found.y } : plain;
+    // What lies there unseen, such as a link stretched over all of a card, is what the page would have under the mouse.
+    const top = document.elementsFromPoint(spot.x, spot.y).find((one) => !one.closest('curved-3d,[data-curved-3d-ignore]'));
+    return { element: top && (element.contains(top) || top.contains(element) || top.parentElement?.contains(element)) ? (top.contains(element) && top !== element && !top.matches('a,button') ? element : top) : element, ...spot };
+  }
+
   /** Whether an element is part of a carousel. */
   carries(element: Element) {
     return this.scan.ops.some((op) => op.mover?.slides && op.mover.element.contains(element));
@@ -881,6 +943,7 @@ export class Stage {
     const ahead = this.progress === 1 && !turns && now - this.moved > 350 && now - this.painted > 90;
     this.develop(this.progress < 1 ? 0 : now - this.turned < 3000 ? 24 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead, now - this.turned < 3000 && !moving && !turns ? 140 : 0);
     this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom, now - this.moved < 300);
+    if (this.strips.astray(now)) this.onShape();
     // What passes under a pointer that lies still isn't pointed at.
     if (this.pointer && this.wanted) this.hit = moving ? NOTHING : this.pick(this.pointer);
     this.hover(dt);

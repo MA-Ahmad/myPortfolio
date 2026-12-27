@@ -115,7 +115,9 @@ export class Pictures {
     if (image && (await sizeless(src, image))) unsized.add(image);
     if (image) await lessen(image.src, image);
     this.found.set(src, image);
-    if (image) return void this.blocked.delete(src.slice(0, 160));
+    // An address of the site's own may lead to another host, which gave no leave.
+    if (image && !away && /^https?:/.test(src)) this.weigh(src, image);
+    if (this.found.get(src)) return void this.blocked.delete(src.slice(0, 160));
     this.blocked.add(src.slice(0, 160));
     // A connection that failed once may work the next time. What another host refuses it goes on refusing.
     const tries = (this.tries.get(src) ?? 0) + 1;
@@ -131,6 +133,36 @@ export class Pictures {
     this.clear.delete(src);
     await this.fetch(src);
     if (this.found.get(src)) this.late(src);
+  }
+
+  /** Leaves a picture out if it would lock the canvas it is painted on. */
+  private weigh(src: string, image: HTMLImageElement) {
+    const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!;
+    try {
+      g.drawImage(image, 0, 0, 1, 1);
+      g.getImageData(0, 0, 1, 1);
+      return false;
+    } catch {
+      this.found.set(src, null);
+      this.blocked.add(src.slice(0, 160));
+      return true;
+    }
+  }
+
+  /** A canvas came out locked: finds what did that, so that it can be painted without. True if anything was found. */
+  weed(ops: Op[]) {
+    let found = false;
+    for (const op of ops) {
+      for (const src of [op.kind === 'image' ? op.src : '', ...(op.masks ?? []).map((mask) => mask.src ?? '')]) {
+        const image = src && this.found.get(src);
+        if (image && this.weigh(src, image)) found = true;
+      }
+      if (op.kind === 'image' && op.live) {
+        checked.delete(op.live);
+        if (!clean(op.live)) found = true;
+      }
+    }
+    return found;
   }
 
   known(src: string) {
@@ -153,6 +185,13 @@ export class Pictures {
   private grounds = new Map<string, [number, number, number]>();
   private films = new WeakMap<HTMLVideoElement, [number, number, number] | null>();
 
+  /** Whether the page shows through a film's corners, as round a figure that was cut out. */
+  filmClear(film: HTMLVideoElement) {
+    this.filmGround(film);
+    return this.cutOut.has(film);
+  }
+  private cutOut = new WeakSet<HTMLVideoElement>();
+
   /** The same for a film, by the frame it is on. */
   filmGround(film: HTMLVideoElement) {
     const known = this.films.get(film);
@@ -163,7 +202,8 @@ export class Pictures {
     try {
       g.drawImage(film, 0, 0, 24, 24);
       const [first, ...rest] = [[1, 1], [22, 1], [1, 22], [22, 22]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data]);
-      if (rest.every((c) => c.every((v, i) => Math.abs(v - first[i]) < 8))) found = [first[0] / 255, first[1] / 255, first[2] / 255];
+      if ([first, ...rest].filter((c) => c[3] < 128).length > 1) this.cutOut.add(film);
+      else if (rest.every((c) => c.every((v, i) => Math.abs(v - first[i]) < 8))) found = [first[0] / 255, first[1] / 255, first[2] / 255];
     } catch {
       // From elsewhere and not to be read.
     }
@@ -541,6 +581,32 @@ function cutPath(path: Path2D, c: Clip) {
     box.h = c.y + c.h - length(b, c.h) - box.y;
     const k = round ? Math.min(length(parts(round)[0], Math.min(c.w, c.h)), box.w / 2, box.h / 2) : 0;
     rounded(path, box, [k, k, k, k]);
+  } else if (kind === 'shape') {
+    // `shape(from 0 0, line to 100% 0, curve by 10px 0 with 5px 5px, …)`
+    let [px, py] = [c.x, c.y];
+    splitList(inside.replace(/^(nonzero|evenodd)\s*,?\s*/, '')).forEach((step, i) => {
+      const words = parts(step);
+      const [verb, how] = i ? words : ['move', 'to', words.shift()!];
+      const by = how === 'by';
+      const [x, y] = [(v: string) => (by ? px : c.x) + length(v, c.w), (v: string) => (by ? py : c.y) + length(v, c.h)];
+      const rest = i ? words.slice(2) : words;
+      const [ends, bends = []] = rest.join(' ').split(/\s*\bwith\b\s*/).map(parts);
+      const bent = bends.join(' ').split(/\s*\/\s*/).map(parts).filter((one) => one.length > 1).map(([bx, by]) => [x(bx), y(by)] as const);
+      if (verb === 'close') return path.closePath();
+      if (verb === 'hline') px = x(ends[0]);
+      else if (verb === 'vline') py = y(ends[0]);
+      else {
+        const at = [x(ends[0]), y(ends[1] ?? '0')] as const;
+        if (verb === 'move') path.moveTo(...at);
+        else if (verb === 'curve' && bent.length > 1) path.bezierCurveTo(...bent[0], ...bent[1], ...at);
+        else if ((verb === 'curve' || verb === 'smooth') && bent.length) path.quadraticCurveTo(...bent[0], ...at);
+        else path.lineTo(...at);
+        [px, py] = at;
+        return;
+      }
+      path.lineTo(px, py);
+    });
+    path.closePath();
   } else if (kind === 'path') path.addPath(new Path2D(/["'](.*)["']/s.exec(inside)?.[1] ?? ''), new DOMMatrix([1, 0, 0, 1, c.x, c.y]));
   else path.rect(c.x, c.y, c.w, c.h);
 }
@@ -947,8 +1013,21 @@ function foreign(live: Element) {
 
 /** Whether a film or canvas may be copied: one that holds something from elsewhere would lock ours. */
 const checked = new WeakMap<Element, boolean>();
+const sources = new WeakMap<Element, string>();
+
+/** Whether something that may not be copied has got onto a canvas: asking for its stream says so, and copies nothing. */
+export function spoilt(canvas: HTMLCanvasElement) {
+  try {
+    canvas.captureStream(0).getTracks().forEach((track) => track.stop());
+    return false;
+  } catch (error) {
+    return (error as Error).name === 'SecurityError';
+  }
+}
 export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
-  let ok = checked.get(live);
+  // A film whose address has changed is another film.
+  const from = (live as HTMLVideoElement).currentSrc ?? '';
+  let ok = sources.get(live) === from ? checked.get(live) : undefined;
   if (ok === undefined) {
     const one = document.createElement('canvas');
     one.width = one.height = 1;
@@ -963,6 +1042,7 @@ export function clean(live: HTMLCanvasElement | HTMLVideoElement) {
       ok = false;
     }
     checked.set(live, ok);
+    sources.set(live, from);
   }
   return ok;
 }
@@ -975,12 +1055,13 @@ export function printCuts(canvas: HTMLCanvasElement, { items, w, h }: Packed, de
   settle(g);
   for (const { cut, x, y, pad } of items) {
     const { op } = cut;
+    const room = cut.box ?? op;
     g.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
     g.beginPath();
     g.save();
-    g.rect(x, y, op.w + pad * 2, op.h + pad * 2);
+    g.rect(x, y, room.w + pad * 2, room.h + pad * 2);
     g.clip();
-    g.translate(x + pad - op.x, y + pad - op.y);
+    g.translate(x + pad - room.x, y + pad - room.y);
     // Standing up it casts a shadow of its own.
     put(g, { ...op, filter: op.filter.replace(SHADOWS, '').trim(), clips: op.clips.filter((c) => !!c.path) }, density, pictures);
     g.restore();
