@@ -44,11 +44,12 @@ function barred(op: Op, pictures: Pictures): op is Shown {
   return film.readyState > 1 && !!film.currentSrc && !film.currentSrc.startsWith('blob:') && !clean(film) && locked(film);
 }
 
-function twinsOf({ ops, solids, cuts }: Scan, pictures: Pictures): Twin[] {
+function twinsOf({ ops, solids, cuts, width }: Scan, pictures: Pictures): Twin[] {
   const found: Twin[] = [];
   ops.forEach((op, i) => {
     if (found.length >= MOST || !barred(op, pictures)) return;
-    const box = op.clips.reduce<Box>((all, clip) => (clip.turn ? all : cut(all, clip)), op);
+    // The next one of a row that goes by sideways is cut off by the edge of the sheet like the rest of it.
+    const box = cut(op.clips.reduce<Box>((all, clip) => (clip.turn ? all : cut(all, clip)), op), { x: 0, y: -1e6, w: width, h: 2e6 });
     if (box.w < 12 || box.h < 12) return;
     const under = solids.filter((s) => box.x >= s.x - 2 && box.y >= s.y - 2 && box.x + box.w <= s.x + s.w + 2 && box.y + box.h <= s.y + s.h + 2);
     const h = Math.max(0, ...under.map((s) => s.top));

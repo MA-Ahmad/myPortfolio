@@ -365,6 +365,11 @@ const PAGES = {
     html: page(`<main style="width:560px"><h1>Wide row</h1><div style="width:1080px;margin-left:-260px;overflow:hidden"><div style="display:flex;gap:20px">${[1, 2, 3, 4, 5].map((n) => `<div class="card" style="flex:0 0 250px;height:200px">Card ${n}</div>`).join('')}</div></div>${filler}</main>`),
     good: (now) => now.width >= 1078
   },
+  // Stickers hung beside the column, over snow that falls behind the page, don't make the sheet wide.
+  stickers: {
+    html: page(`<canvas id="c" width="1200" height="760" style="position:fixed;inset:0;z-index:-1;width:100vw;height:100vh"></canvas><main style="width:480px"><h1>Stickers</h1>${filler.repeat(9)}</main>${[0, 1, 2, 3].map((n) => `<a href="#s${n}" aria-label="Sticker ${n}" style="position:absolute;right:20px;top:${120 + n * 150}px"><img width="90" height="100" src="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="100"><rect width="90" height="100" fill="tomato"/></svg>')}"></a>`).join('')}<script>const x=c.getContext('2d');setInterval(()=>{x.clearRect(0,0,1200,760);x.fillStyle='#89a';for(let i=0;i<60;i++)x.fillRect(Math.random()*1200,Math.random()*760,3,3)},200)</script>`),
+    good: (now) => now.width < 700
+  },
   // A small window that a page opens over its desk stands above the sheet.
   desk: {
     html: page(`<div style="position:relative;height:100vh;overflow:hidden"><h1>Desk</h1><button id="b">Open notes</button></div><script>b.onclick=()=>{const w=document.createElement('div');w.id='n';w.style.cssText='position:absolute;left:420px;top:180px;width:360px;height:260px;z-index:20;background:#fff;border:1px solid #999';w.textContent='Notes';b.parentElement.append(w)}</script>`),

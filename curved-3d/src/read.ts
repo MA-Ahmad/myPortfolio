@@ -1291,6 +1291,22 @@ class Reader {
       if (at >= 0) spans.splice(at, 1);
     }
     let [from, to] = [edge(spans, (s) => s.from), -edge(spans, (s) => -s.to)];
+    // Small pictures hung well beside the column, such as stickers, would leave it narrow on a wide sheet, even a handful of them.
+    const all = spans.reduce((sum, span) => sum + span.much, 0);
+    for (const left of [true, false]) {
+      const sorted = spans.filter((span) => span.much).sort((a, b) => (left ? a.from - b.from : b.to - a.to));
+      let [sum, reach] = [0, left ? -Infinity : Infinity];
+      const end = sorted.findIndex((span) => {
+        if (isFinite(reach) && (left ? span.from - reach : reach - span.to) > 120) return true;
+        if (span.text || span.to - span.from > view * 0.12) return true;
+        sum += span.much;
+        reach = left ? Math.max(reach, span.to) : Math.min(reach, span.from);
+        return false;
+      });
+      if (end < 1 || sum > all * 0.06 || this.scroller.most < this.scroller.view) continue;
+      const next = sorted[end];
+      if ((left ? next.from - reach : reach - next.to) > 120) [from, to] = left ? [Math.max(from, next.from), to] : [from, Math.min(to, next.to)];
+    }
     // Nor does its edge go through the middle of a piece, or between the words of a line.
     const pieces: { from: number; to: number; y?: number; h?: number }[] = [];
     let line: { from: number; to: number; y: number; h: number } | null = null;
@@ -1310,7 +1326,9 @@ class Reader {
     // A scene that opens the page from one side of the window to the other is seen whole where things of its own stand near its sides.
     const window = this.scroller.view;
     const scene = this.raw.find((op) => (op.kind === 'image' || (op.kind === 'fill' && /url\(/.test(op.paint))) && !op.mover && op.alpha > 0.5 && op.y < window * 0.3 && op.w > view * 0.97 && op.h > window * 0.5 && op.h < window * 1.6);
-    if (scene && this.source.first && view >= 768) {
+    // One that stays behind the page as it scrolls, such as falling snow, is its wallpaper.
+    const stays = (one: Element | null | undefined): boolean => !!one && (look(one).position === 'fixed' || stays(one.parentElement));
+    if (scene && this.source.first && view >= 768 && !stays(scene.element ?? (scene.kind === 'image' ? (scene.live as Element | undefined) : null))) {
       const at = (box: Box) => box.w > 14 && box.h > 14 && box.w < view * 0.5 && box.y > 90 && box.y + box.h < scene.y + scene.h + 40 && box.x > -box.w * 0.3 && box.x + box.w * 0.7 < view && (box.x + box.w * 0.6 < from || box.x + box.w * 0.4 > to);
       const things = spans.filter((span) => !span.text && span.op !== scene && span.op.alpha > 0.4 && at(span.op)).length + this.links.filter(at).length;
       if (things) [from, to] = [0, view];
@@ -1339,9 +1357,10 @@ class Reader {
         if (words.length > 3) [from, to] = [Math.min(from, box.left), Math.max(to, box.right)];
       }
     // Nor is any other column of links beside the start of the page, whatever it is made of: it is the site's menu.
+    // Pictures hung there, such as stickers beside the column, are not: they would leave the page narrow on a wide sheet.
     if (this.source.first && this.source.last && view >= 768)
       for (const left of [true, false]) {
-        const beside = this.links.filter((link) => link.y < this.scroller.view && link.w > 12 && link.h > 8 && link.w < view * 0.25 && link.x >= -2 && link.x + link.w <= view + 2 && (left ? link.x + link.w * 0.5 < from : link.x + link.w * 0.5 > to) && (link.element.textContent!.trim().length > 1 || !!link.element.getAttribute('aria-label')));
+        const beside = this.links.filter((link) => link.y < this.scroller.view && link.w > 12 && link.h > 8 && link.h < 72 && link.w < view * 0.25 && link.x >= -2 && link.x + link.w <= view + 2 && (left ? link.x + link.w * 0.5 < from : link.x + link.w * 0.5 > to) && (link.element.textContent!.trim().length > 1 || !!link.element.getAttribute('aria-label')));
         const rows = new Set(beside.map((link) => Math.round(link.y / 12)));
         if (rows.size < 3 || beside.length > rows.size * 3) continue;
         const end = left ? Math.min(...beside.map((link) => link.x)) - 16 : Math.max(...beside.map((link) => link.x + link.w)) + 16;
