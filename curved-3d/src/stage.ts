@@ -542,7 +542,7 @@ export class Stage {
     const h = y > 0 ? scan.width / 24 : Math.min(24, scan.width / 24);
     // Not the very last of it, where a fill ends partway through a pixel.
     const at = y > 0 ? Math.max(0, y + 1 - h * 1.5) : 0;
-    paint(canvas, { x: 0, y: at, w: scan.width, h }, 1 / h, scan.ops.filter((op) => (op.kind === 'fill' || (op.kind === 'image' && op.alpha > 0.5)) && !op.mover && op.w > scan.width * 0.9 && op.y <= at + 1 && op.y + op.h >= at + h - 1), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
+    paint(canvas, { x: 0, y: at, w: scan.width, h }, 1 / h, scan.ops.filter((op) => (op.kind === 'fill' || (op.kind === 'image' && op.alpha > 0.5)) && !op.mover && (op.w > scan.width * 0.9 || (op.kind === 'fill' && op.w > scan.width * 0.1 && op.paint === (y ? scan.parts.at(-1)! : scan.parts[0]).background)) && op.y <= at + 1 && op.y + op.h >= at + h - 1), (y ? scan.parts.at(-1)! : scan.parts[0]).background, this.pictures);
     if (!canvas.width || !canvas.height) return scan.ground;
     const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, 1);
     const mean = (from: number) => data.reduce((sum, v, i) => (i % 4 === from ? sum + v : sum), 0) / canvas.width / 255;
@@ -574,6 +574,8 @@ export class Stage {
     tile.map = tile.cuts = null;
   }
 
+  /** When another page of the site came: that one is painted a screen at a time rather than piece by piece. */
+  turned = -1e4;
   /** Paints the tiles in view, then those about to be, for no longer than `budget` ms. */
   private develop(budget: number, ahead: number, further = false) {
     const { path, middle, tiles } = this;
@@ -864,7 +866,7 @@ export class Stage {
     // Nor is it done while a carousel is on its way, which would be held up.
     const turns = scanTurns(this.scan);
     const ahead = this.progress === 1 && !turns && now - this.moved > 350 && now - this.painted > 90;
-    this.develop(this.progress < 1 ? 0 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
+    this.develop(this.progress < 1 ? 0 : now - this.turned < 3000 ? 24 : 5, this.progress < 1 || turns ? 0 : this.view.height * (moving ? 0.6 : 1.4), ahead);
     this.strips.update(this.middle + this.path.top, this.middle + this.path.bottom, now - this.moved < 300);
     // What passes under a pointer that lies still isn't pointed at.
     if (this.pointer && this.wanted) this.hit = moving ? NOTHING : this.pick(this.pointer);

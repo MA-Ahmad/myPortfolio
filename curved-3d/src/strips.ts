@@ -53,6 +53,8 @@ export class Strips {
   private films: Films;
   /** How finely the sheet itself is painted. */
   density = SHARP;
+  /** What the sheet has beside the page. A picture from edge to edge goes on over it. */
+  private gutter = 0;
 
   constructor(
     private renderer: WebGLRenderer,
@@ -80,6 +82,7 @@ export class Strips {
     const before = new Map(this.all.map((strip) => [strip.key, strip]));
     this.all = [];
     const half = scan.width / 2;
+    this.gutter = scan.gutter;
     const standing = new Set(scan.solids);
     const raised = new Set(scan.cuts.map((cut) => cut.op));
     scan.ops.forEach((op, i) => {
@@ -179,7 +182,7 @@ export class Strips {
       return { x, y, w: Math.min(from.x + from.w, by.x + by.w) - x, h: Math.min(from.y + from.h, by.y + by.h) - y };
     };
     const area = op.turn ? { x: op.x - op.w / 4, y: op.y - op.h / 4, w: op.w * 1.5, h: op.h * 1.5 } : op.clips.filter((c) => !c.turn).reduce(cut, { x: op.x, y: op.y, w: op.w, h: op.h });
-    const box = cut(rides ? rides.box : area, { x: 0, y: -1e6, w: width, h: 2e6 });
+    const box = cut(rides ? rides.box : area, rides ? { x: 0, y: -1e6, w: width, h: 2e6 } : { x: -this.gutter, y: -1e6, w: width + this.gutter * 2, h: 2e6 });
     if (area.w < 8 || area.h < 8 || box.w < 8 || box.h < 8) return null;
     const what = op.live ? `film ${nameOf(op.live)}` : op.src;
     const key = `plays ${what} ${rides ? nameOf(rides.element) : ''} ${Object.values(area)} ${Object.values(box)} ${JSON.stringify([op.r, op.clips, op.masks ?? 0, op.fit, op.filter, op.alpha, op.turn])} ${on ? on.top : 0}`;
@@ -308,7 +311,9 @@ export class Strips {
       strip.next = began + 30;
       if (chunk.map) return touch(mover.element);
     }
-    const { box, at } = mover;
+    const { at } = mover;
+    // As much of it as the sheet has room for, like the piece it is shown on.
+    const { box } = strip;
     const wide = { x: box.x - PAD, y: box.y - PAD, w: box.w + PAD * 2, h: box.h + PAD * 2 };
     const scale = Math.min(SHARP, 4096 / wide.w, 4096 / wide.h);
     const canvas = (chunk.map?.image as HTMLCanvasElement | undefined) ?? canvasOf(wide, scale);

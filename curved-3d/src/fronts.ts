@@ -30,7 +30,10 @@ export class Fronts {
   /** Called just before a press or a key reaches the page: what lies over it a moment later was opened by that. */
   expect() {
     if (!('showPopover' in this.host)) return;
-    if (!this.open) this.before = this.over();
+    if (!this.open) {
+      this.before = this.over();
+      this.from = location.pathname;
+    }
     this.timers.forEach(clearTimeout);
     this.timers = [20, 90, 200, 400, 800, 1500].map((wait) => window.setTimeout(this.look, wait));
   }
@@ -65,11 +68,22 @@ export class Fronts {
     return new Map(seen.map((root) => [root, large.has(root)]));
   }
 
+  private from = '';
+  /** Another page of the site that is all one layer over the window, with the page before it gone: that one belongs on the sheet. */
+  private page(root: HTMLElement) {
+    if (location.pathname === this.from) return false;
+    const { width, height } = root.getBoundingClientRect();
+    if (width < innerWidth * 0.98 || height < innerHeight * 0.98) return false;
+    const said = (at: Element) => (at as HTMLElement).innerText?.trim().length ?? 0;
+    return said(document.body) - said(root) < 40;
+  }
+
   private look = () => {
     const now = this.over();
     // A bar with a menu in it goes back on the sheet once that is closed.
     for (const root of [...this.up.keys()]) if (!root.isConnected || !now.has(root) || (this.before.has(root) && !now.get(root))) this.lower(root);
-    const fresh = [...now].filter(([root, large]) => !this.before.has(root) || (large && !this.before.get(root)));
+    for (const root of [...this.up.keys()]) if (this.page(root)) this.lower(root);
+    const fresh = [...now].filter(([root, large]) => !this.page(root) && (!this.before.has(root) || (large && !this.before.get(root))));
     if (this.open || fresh.some(([, large]) => large)) for (const [root] of fresh) if (!this.up.has(root)) this.lift(root);
     if (this.open && !this.beat) this.beat = window.setInterval(this.look, 120);
     if (!this.open) this.rest();

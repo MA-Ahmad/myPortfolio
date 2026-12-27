@@ -1,3 +1,4 @@
+import { follow } from './borrow';
 import { capture } from './live';
 import { clean, type Pictures } from './paint';
 import type { Op } from './read';
@@ -124,6 +125,7 @@ export class Films {
         continue;
       }
       const video = op.live as HTMLVideoElement;
+      follow(video);
       film.next = now + Math.max(STEP_MS, film.cost * SHARE);
       if (video.readyState < 2 || (film.ready && video.currentTime === film.time)) continue;
       film.time = video.currentTime;

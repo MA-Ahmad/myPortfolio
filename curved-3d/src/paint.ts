@@ -1,7 +1,7 @@
 import { decoderOf } from './films';
 import type { Packed } from './build';
 import { hold, still } from './live';
-import { type Box, type Clip, type Fit, type Op, type Paint, type Radii, isClear, splitList } from './read';
+import { type Box, type Clip, type Fit, type Mask, type Op, type Paint, type Radii, isClear, splitList } from './read';
 
 async function loaded(src: string, away: boolean) {
   const image = new Image();
@@ -90,7 +90,7 @@ export class Pictures {
     const wanted = new Set<string>();
     for (const op of ops) {
       if (op.kind === 'image' && op.src && !this.found.has(op.src)) wanted.add(op.src);
-      for (const mask of op.masks ?? []) if (mask.src && !this.found.has(mask.src)) wanted.add(mask.src);
+      for (const mask of (op.masks ?? []).flatMap((one) => [one, ...(one.more ?? [])])) if (mask.src && !this.found.has(mask.src)) wanted.add(mask.src);
     }
     if (!wanted.size) return void (await held);
     let waiting = true;
@@ -170,6 +170,61 @@ export class Pictures {
     this.films.set(film, found);
     return found;
   }
+
+  /** How round a picture's own corners are, against its width. */
+  rounded(src: string) {
+    const known = this.corners.get(src);
+    if (known !== undefined) return known;
+    const image = this.found.get(src);
+    if (!image) return 0;
+    const n = 200;
+    const g = Object.assign(document.createElement('canvas'), { width: n, height: n }).getContext('2d', { willReadFrequently: true })!;
+    let round = 0;
+    try {
+      g.drawImage(drawable(image), 0, 0, n, n);
+      const clear = (row: Uint8ClampedArray, back: boolean) => {
+        let i = 0;
+        while (i < n / 2 && row[(back ? n - 1 - i : i) * 4 + 3] < 128) i++;
+        return i;
+      };
+      const rows = [0, n - 1].map((y) => g.getImageData(0, y, n, 1).data);
+      const all = rows.flatMap((row) => [clear(row, false), clear(row, true)]);
+      if (Math.min(...all) > 0 && Math.max(...all) < n / 2 && Math.max(...all) - Math.min(...all) < 6) round = Math.max(...all) / n;
+    } catch {
+      // From elsewhere and not to be read.
+    }
+    this.corners.set(src, round);
+    return round;
+  }
+  private corners = new Map<string, number>();
+
+  /** Whether a drawing is all thin lines, whose sides would fill the gaps between them. */
+  fine(src: string) {
+    const known = this.thin.get(src);
+    if (known !== undefined) return known;
+    const image = this.found.get(src);
+    if (!image) return false;
+    const by = Math.min(1, 240 / Math.max(image.naturalWidth || 240, image.naturalHeight || 240));
+    const [w, h] = [Math.max(8, Math.round((image.naturalWidth || 240) * by)), Math.max(8, Math.round((image.naturalHeight || 240) * by))];
+    const g = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true })!;
+    let found = false;
+    try {
+      g.drawImage(drawable(image), 0, 0, w, h);
+      const { data } = g.getImageData(0, 0, w, h);
+      const on = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3] > 60;
+      let [area, deep] = [0, 0];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) {
+        area++;
+        if (on(x - 3, y) && on(x + 3, y) && on(x, y - 3) && on(x, y + 3)) deep++;
+      }
+      found = area > 60 && deep < area * 0.12;
+    } catch {
+      // From elsewhere and not to be read.
+    }
+    this.thin.set(src, found);
+    return found;
+  }
+  private thin = new Map<string, boolean>();
 
   /** Whether the page shows through a picture's corners, so that it has a shape of its own. */
   seeThrough(src: string) {
@@ -274,7 +329,8 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
   };
   const piece = sheet();
   put(piece, { ...op, masks: undefined, blend: '' }, scale, pictures);
-  for (const mask of op.masks!) {
+  /** The strength one mask leaves everything with, or null where it can't be told. */
+  const shape = (mask: Mask): CanvasRenderingContext2D | null | undefined => {
     const c = sheet();
     if (mask.turn) about(c, mask, mask.turn);
     c.beginPath();
@@ -287,14 +343,28 @@ function masked(g: CanvasRenderingContext2D, op: Op, scale: number, pictures: Pi
     } else {
       c.clip();
       const image = mask.src ? pictures.get(mask.src) : null;
-      if (mask.src && !image) return;
+      if (mask.src && !image) return undefined;
       try {
         lay(c, mask, image ? natural(image, mask) : null, mask.fit, scale, (one, at) => (image ? one.drawImage(drawable(image), at.x, at.y, at.w, at.h) : flood(one, mask.paint!, at, at)));
       } catch {
         // A gradient this canvas can't make: better the whole piece than none of it.
-        continue;
+        return null;
       }
     }
+    for (const other of mask.more ?? []) {
+      const more = shape(other);
+      if (!more) return more;
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.drawImage(more.canvas, 0, 0);
+      c.restore();
+    }
+    return c;
+  };
+  for (const mask of op.masks!) {
+    const c = shape(mask);
+    if (c === undefined) return;
+    if (!c) continue;
     piece.setTransform(1, 0, 0, 1, 0, 0);
     piece.globalCompositeOperation = 'destination-in';
     piece.drawImage(c.canvas, 0, 0);

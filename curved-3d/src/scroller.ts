@@ -26,6 +26,10 @@ export class Scroller {
   /** Another page of a site may scroll in another box, or as a whole. True if it is another one now. */
   renew(asked?: string) {
     const { root } = this;
+    if (!this.inner && root !== this.doc.body) {
+      this.look(asked);
+      return true;
+    }
     if (this.inner ? root.isConnected && root.scrollHeight > root.clientHeight + 4 : this.page.scrollHeight > this.page.clientHeight + 40) return false;
     this.look(asked);
     return this.root !== root;

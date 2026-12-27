@@ -1,3 +1,4 @@
+import { giveBack, lentBy, onBorrowed } from './borrow';
 import { Acts, acting } from './acts';
 import { zoomOf } from './look';
 import { Overlay } from './overlay';
@@ -169,6 +170,7 @@ export class View {
     await stage.start();
     if (this.abort.signal.aborted || this.root.dataset.phase !== 'loading') return false;
     this.root.dataset.phase = 'open';
+    if (this.missed) this.again(true);
     this.track.focus({ preventScroll: true });
     this.settings.onOpen?.();
     this.sweeps = 1;
@@ -346,6 +348,7 @@ export class View {
     this.waits.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
     this.twins.dispose();
+    giveBack();
     this.panes.dispose();
     this.fronts.dispose();
     this.hovers.dispose();
@@ -418,7 +421,10 @@ export class View {
    * Reads the page again a little after it changed, less and less often if it never rests. `soon` is for
    * what the visitor is waiting to see: the answer to a click, or a slide on its way.
    */
+  private missed = false;
   private again = (force = false, soon = false, wait = 0) => {
+    // What changes while it bends is read once it lies there.
+    if (this.ready && this.root.dataset.phase === 'loading') this.missed = true;
     if (!this.ready || this.root.dataset.phase !== 'open' || (this.waking && !force)) return;
     const now = performance.now();
     const due = now + (wait ? wait : soon ? Math.max(20, this.lastRead + Math.min(400, 80 + this.cost * 4) - now) : force ? 140 : 350 * 2 ** this.busy);
@@ -530,7 +536,7 @@ export class View {
     const [was, is] = [new URL(this.address), location];
     this.address = location.href;
     if (was.pathname === is.pathname && was.search === is.search) return;
-    this.went = performance.now();
+    this.went = this.stage.turned = performance.now();
     this.busy = this.named = 0;
     this.stage.hold();
     this.acts.wake(3000);
@@ -620,6 +626,8 @@ export class View {
         this.syncing = 0;
         this.sync();
         // Only what goes by how far the page is scrolled can have changed without a word.
+        const known = stage.scan?.known;
+        if (known && (known.from > 0 && track.scrollTop < known.from + innerHeight * 6 || track.scrollTop > known.to - innerHeight * 8)) return this.again(false, true);
         if (this.changed || document.getAnimations().some((animation) => animation.timeline !== document.timeline)) this.again();
         // Not while it is on its way to where the page went: that would pull the page back.
       }, Math.max(160, this.gliding - performance.now()));
@@ -809,9 +817,44 @@ export class View {
       }
     });
     this.watch = changed;
-    changed.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
-    changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
+    const watch = () => {
+      changed.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class', 'src', 'open', 'hidden', 'aria-expanded', 'data-state'] });
+      changed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-mode', 'style'] });
+    };
+    watch();
+    // Some sites put a whole new body in the place of the old one as they go to another page. The view moves over with everything it listens to.
+    let { body } = document;
+    const moved = new MutationObserver(() => {
+      if (document.body === body || !document.body) return;
+      grown.unobserve(body);
+      ({ body } = document);
+      const { scrollTop } = track;
+      body.append(this.host);
+      changed.disconnect();
+      watch();
+      grown.observe(body);
+      this.unbar = barless();
+      scroller.renew(this.settings.scroller);
+      this.moveOn();
+      this.acts.enter(body.childNodes);
+      track.scrollTo({ top: this.went > performance.now() - 200 ? scroller.top : scrollTop, behavior: 'instant' });
+      track.focus({ preventScroll: true });
+      this.again(false, true);
+    });
+    moved.observe(document.documentElement, { childList: true });
+    this.observers.push(moved);
+    const sizes = new WeakMap<Element, { was: number; times: number }>();
     const rest = window.setInterval(() => {
+      // A canvas that got its size only after the page was read.
+      for (const op of this.stage.scan?.ops ?? []) {
+        if (op.kind !== 'image' || op.live?.tagName !== 'CANVAS' || op.turn || !op.live.isConnected) continue;
+        const now = op.live.getBoundingClientRect().width;
+        const known = sizes.get(op.live) ?? { was: now, times: 0 };
+        sizes.set(op.live, known);
+        if (Math.abs(known.was - now) < 4 || known.times > 3) continue;
+        Object.assign(known, { was: now, times: known.times + 1 });
+        this.again(false, true);
+      }
       if (settleSlides()) this.again(false, true);
       for (const animation of document.getAnimations()) {
         const { effect } = animation;
@@ -821,7 +864,7 @@ export class View {
     }, 300);
     // A carousel sets off, or arrives.
     for (const type of ['transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend'] as const) {
-      document.body.addEventListener(type, (event) => {
+      document.addEventListener(type, (event) => {
         if (this.host.contains(event.target as Node)) return;
         if (patchOf(event.target as Element)) return;
         this.acts.wake(200);
@@ -831,22 +874,23 @@ export class View {
       }, { signal, passive: true });
     }
     // A part of the page scrolled by itself, or layers that give way to one another: from now on it is followed.
-    document.body.addEventListener('scroll', (event) => {
+    document.addEventListener('scroll', (event) => {
       const target = event.target as Element;
       if (target.nodeType === 1 && target !== scroller.root && !this.host.contains(target) && noteScroll(target)) this.again(false, true);
     }, { signal, capture: true, passive: true });
-    document.body.addEventListener('transitionrun', (event) => {
+    document.addEventListener('transitionrun', (event) => {
       const target = event.target as Element;
       if ((event as TransitionEvent).propertyName === 'opacity' && !this.host.contains(target) && noteFade(target)) this.again(false, true);
     }, { signal, capture: true, passive: true });
     // A picture that has only now arrived on the page, where ours of it failed before.
-    document.body.addEventListener('load', (event) => {
+    document.addEventListener('load', (event) => {
       const { currentSrc } = event.target as HTMLImageElement;
       if (currentSrc) void pictures.retry(currentSrc);
     }, { signal, capture: true });
+    onBorrowed(() => this.again(false, true));
     // A film that has begun since the page was read, where a still of it was read.
-    document.body.addEventListener('playing', (event) => {
-      if (!this.host.contains(event.target as Node) && !everyOp(stage.scan.ops).some((op) => op.kind === 'image' && op.live === event.target)) this.again(false, true);
+    document.addEventListener('playing', (event) => {
+      if (!this.host.contains(event.target as Node) && !everyOp(stage.scan.ops).some((op) => op.kind === 'image' && !!op.live && lentBy(op.live) === event.target)) this.again(false, true);
     }, { signal, capture: true });
     this.observers.push(grown, changed, { disconnect: () => clearInterval(rest) });
   }
