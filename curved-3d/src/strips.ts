@@ -1,6 +1,9 @@
 import {
   AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, IncrementStencilOp, type IUniform,
-  LinearFilter, LinearMipmapLinearFilter, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor, RawShaderMaterial, type Texture, Vector2, Vector4, type WebGLRenderer
+  LinearFilter, LinearMipmapLinearFilter, LineSegments, Mesh, OneFactor, OneMinusDstColorFactor,
+  OneMinusSrcAlphaFactor,
+  OneMinusSrcColorFactor,
+  ZeroFactor, RawShaderMaterial, type Texture, Vector2, Vector4, type WebGLRenderer
 } from 'three';
 import { Lines, type Packed, Triangles, addSolid, buildCuts, pack } from './build';
 import { carried, footOf, topOf, whereOf } from './carousels';
@@ -8,7 +11,7 @@ import { Films, type Film } from './films';
 import { type Mover, everyOp } from './movers';
 import { type Pictures, clean, printCuts, put, putAll, reaches, settle } from './paint';
 import { changing, touch } from './patches';
-import { type Box, type Cut, type Op, type Scan, type Solid, cutTo, ledge } from './read';
+import { type Box, type Cut, type Op, type Scan, type Solid, cutTo, inverse, ledge } from './read';
 import { cutFragment, cutVertex, lineFragment, lineVertex, solidFragment, solidVertex, stripFragment, stripVertex } from './shaders';
 
 /** One picture holds this much of a strip at most. */
@@ -91,7 +94,7 @@ export class Strips {
     const first = (element: Element) => places.get(element) ?? Infinity;
     scan.ops.forEach((op, i) => {
       const { mover } = op;
-      const over = (box: Box, on: Solid | null) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && !blended(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
+      const over = (box: Box, on: Solid | null, fit = (one: Op) => !blended(one)) => scan.ops.slice(i + 1).filter((other) => !other.mover && !moving.has(other) && fit(other) && other.alpha > 0.02 && !raised.has(other) && reaches(other, box) && !scan.solids.some((s) => s !== on && s.top > (on?.top ?? 0) && other.x >= s.x - 1 && other.y >= s.y - 1 && other.x + other.w <= s.x + s.w + 1 && other.y + other.h <= s.y + s.h + 1));
       if (!mover) {
         if (!moving.has(op)) return;
         // It lies on the highest piece that holds all of it that shows: one may be larger than the card that cuts it to size.
@@ -100,6 +103,8 @@ export class Strips {
         const box = this.film(before, op as Film['op'], null, on, base, half, scan.width);
         const above = box ? over(box, on) : [];
         if (above.length) this.add(before, null, on, box!, above, undefined, base, half, sign);
+        const turned = box ? over(box, on, inverse).map((one) => ({ ...one, blend: '', group: undefined })) : [];
+        if (turned.length) this.add(before, null, on, box!, turned, undefined, base, half, sign, null, null, true);
         return;
       }
       let on = mover.on;
@@ -135,14 +140,14 @@ export class Strips {
     return this.all.flatMap((strip) => strip.chunks.flatMap((chunk) => [chunk.mesh, ...chunk.up]));
   }
 
-  private add(before: Map<string, Strip>, mover: Mover | null, on: Solid | null, box: Box, ops: Op[], masks: Mover['masks'], base: Record<string, IUniform>, half: number, sign: (ops: Op[]) => string, rides = mover, foot: Solid | null = null) {
+  private add(before: Map<string, Strip>, mover: Mover | null, on: Solid | null, box: Box, ops: Op[], masks: Mover['masks'], base: Record<string, IUniform>, half: number, sign: (ops: Op[]) => string, rides = mover, foot: Solid | null = null, inverted = false) {
     if (!ops.length) return;
     const again = mover?.again;
     const ends = rides && !again ? { x: Math.min(...ops.map((op) => op.x)), y: Math.min(...ops.map((op) => op.y)), r: Math.max(...ops.map((op) => op.x + op.w)), b: Math.max(...ops.map((op) => op.y + op.h)) } : { x: box.x, y: box.y, r: box.x + box.w, b: box.y + box.h };
     // As far along as it could ever be seen, and no further.
     if (rides && !again) [ends.r, ends.b] = [Math.min(ends.r, ends.x + 14000), Math.min(ends.b, ends.y + 6000)];
     const ride = mover?.ride;
-    const key = `${ride ? `rides ${nameOf(rides!.element)} ${ride.solids.length} ${ride.cuts.length}` : mover ? 'on' : rides ? `along ${nameOf(rides.element)}` : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
+    const key = `${ride ? `rides ${nameOf(rides!.element)} ${ride.solids.length} ${ride.cuts.length}` : mover ? 'on' : rides ? `along ${nameOf(rides.element)}` : inverted ? 'turned' : 'over'} ${Object.values(box)} ${JSON.stringify(masks ?? 0)} ${again ? `part ${nameOf(mover.element)}` : sign(ops)}`;
     const kept = before.get(key);
     before.delete(key);
     const strip: Strip = { key, mover, rides, film: null, foot, box, ops, chunks: [], fade: kept?.fade ?? null, stale: kept?.stale ?? false, next: kept?.next ?? 0, news: kept?.news ?? 0 };
@@ -170,6 +175,7 @@ export class Strips {
         const material = new RawShaderMaterial({
           glslVersion: GLSL3, vertexShader: stripVertex, fragmentShader: stripFragment, side: DoubleSide, transparent: true, depthWrite: false,
           blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+          ...(inverted ? { blendSrc: OneMinusDstColorFactor, blendDst: OneMinusSrcColorFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } : {}),
           uniforms: { ...uniforms, uMap: { value: map }, uArea: { value: new Vector4(area.x - half, area.y, area.w, area.h) }, uPad: { value: PAD } }
         });
         const mesh = new Mesh(sheet(box, half), material);
@@ -310,6 +316,8 @@ export class Strips {
     chunk.mesh.visible = !!chunk.map;
     const began = performance.now();
     if (began < strip.next || !mover.element.isConnected) return;
+    // Gone past from top to bottom, a page folds its menu up and the like, which is not for the sheet.
+    if (chunk.map && this.passing()) return;
     if (chunk.map && (strip.news > NEWS || !changing(mover.element))) return;
     if (!this.flips.has(mover.element)) {
       // The pictures it is made to move with, one shown at a time, are all fetched before their turn comes.
@@ -349,6 +357,8 @@ export class Strips {
     strip.next = Math.max(strip.next, now + (now - began) * SHARE - 14);
   }
 
+  /** Whether the page underneath is being gone past out of sight. */
+  passing = () => false;
   private flips = new WeakSet<Element>();
 
   /** Whether a part that changes has walked off, and come to rest elsewhere: it may lie over other cards there. */

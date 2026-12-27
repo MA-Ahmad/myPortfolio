@@ -1,3 +1,4 @@
+import { folded, holdOf, ran, type Hold } from './holds';
 import { keep } from './kept';
 import { borrowed } from './borrow';
 import { kept } from './live';
@@ -105,6 +106,8 @@ export type Scan = {
   remarks: string[];
   /** Whether a part of it lies where the window is, and so can't be read while the page is taken elsewhere. */
   scene: boolean;
+  /** The scenes that hold still in the window for a while, in the order they come. */
+  holds: Hold[];
   /** On a page so long that only a stretch of it was read, that stretch. */
   known: { from: number; to: number } | null;
 };
@@ -114,6 +117,8 @@ const LONG = 60;
 
 const FLAT: Radii = [0, 0, 0, 0];
 /** What a page lays over itself to be answered or put away. */
+/** Set in the opposite of what lies under it, as a bar at the top often is that has to be read over light and dark alike. */
+export const inverse = (one: { blend: string; group?: { blend: string } | null }) => /^(difference|exclusion)$/.test(one.blend || one.group?.blend || '');
 const OVER = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[role=status],[role=alert],[aria-live],[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[class*=toast i]';
 const NONE = 'script,style,template,noscript,link,meta,title,head,object,embed,[data-curved-3d-ignore]';
 const FIELD = 'input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]),textarea,select,[contenteditable=""],[contenteditable=true]';
@@ -260,6 +265,7 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
         const made = new Reader(source, pictures, moving);
         loose.set(made, stuck);
         made.lane = across;
+        if (source.first && !across) made.holds = holding(source.scroller);
         return made.collect() ? made : null;
       } finally {
         letGo();
@@ -318,7 +324,8 @@ export function readPages(sources: Source[], pictures: Pictures): Scan | null {
     },
     remarks: all('remarks'),
     scene: parts.some((part) => part.scene),
-    known: parts[0].known
+    known: parts[0].known,
+    holds: parts[0].holds
   };
 }
 
@@ -358,8 +365,19 @@ function pinned(element: Element, scroller: Scroller) {
   if (box.height < scroller.view * 0.7 || box.width < scroller.width * 0.6) return false;
   const stretch = element.parentElement!.getBoundingClientRect().height;
   if (stretch < box.height + scroller.view * 1.2) return false;
+  if (holdOf(element as HTMLElement, scroller.top, scroller.view)) return true;
   const beside = [...element.parentElement!.children].filter((one) => one !== element && !/absolute|fixed/.test(look(one).position));
   return beside.reduce((sum, one) => sum + one.getBoundingClientRect().height, box.height) < stretch * 0.6;
+}
+
+/** Those of them whose stretch the sheet leaves out. */
+function holding(scroller: Scroller): Hold[] {
+  if (scroller.height > scroller.view * LONG) return [];
+  // At the top of the page nothing has been asked yet.
+  const all = hanging(scroller).filter((element) => look(element).position === 'sticky' && (scenes.includes(element) || pinned(element, scroller)));
+  const found = all.flatMap((element) => holdOf(element, scroller.top, scroller.view) ?? []).sort((a, b) => a.start - b.start);
+  // One within another moves with that.
+  return found.filter((one, i) => !found.slice(0, i).some((other) => one.start < other.start + other.by || other.element.contains(one.element)));
 }
 
 const loosened = new Set<Element>();
@@ -512,9 +530,18 @@ export function sight(scroller: Scroller) {
     const box = element.getBoundingClientRect();
     if (box.height < 40 || box.width < 40 || box.bottom < -scroller.view || box.top > scroller.view * 2) continue;
     const shown = uncovered(element, box);
-    if (shown !== null && shown >= (stood.get(element)?.shown ?? 0.6)) stood.set(element, { shown, x: box.left, y: box.top + scroller.top });
+    if (shown !== null && shown >= (stood.get(element)?.shown ?? 0.6)) stood.set(element, { shown, x: box.left, y: box.top + scroller.top - parked(element, scroller) });
   }
 }
+
+/** How far the scene it is part of has come along with the window. */
+const parked = (element: Element, scroller: Scroller) => {
+  for (const scene of scenes) {
+    const hold = scene.contains(element) && holdOf(scene as HTMLElement, scroller.top, scroller.view);
+    if (hold) return ran(hold, scroller.top);
+  }
+  return 0;
+};
 
 /** Where parts stood that a page moves out of the box that cuts them off, when most of them could be seen. */
 const stood = new WeakMap<Element, { shown: number; x: number; y: number }>();
@@ -535,14 +562,35 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
   const leave = across && stack(across, scroller);
   const back = settled(scroller);
   const down = brought(scroller);
+  const small = tiny(scroller);
   lane = across;
   return () => {
     lane = null;
+    small();
     down?.();
     back?.();
     leave?.();
     letGo();
   };
+}
+
+/** What waits below the window drawn very small and out of sight, to grow as it is scrolled to, is read as large as it will be. */
+function tiny(scroller: Scroller) {
+  const back: (() => void)[] = [];
+  for (const part of scroller.root.querySelectorAll<HTMLElement>('[style*="scale("][style*="opacity: 0"]')) {
+    const { transform, opacity } = part.style;
+    if (parseFloat(opacity) > 0.02 || !(parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1') < 0.7) || part.getBoundingClientRect().top < scroller.view * 0.9) continue;
+    // A slide in a stack of them, or the other of two icons in one place, is small because its turn hasn't come.
+    if (/rotate/.test(transform) || part.style.zIndex || part.offsetHeight < 40 || /absolute|fixed/.test(look(part).position) || part.closest('nav,button')) continue;
+    let up: Element | null = part.parentElement;
+    while (up && look(up).position !== 'fixed') up = up.parentElement;
+    if (up) continue;
+    const was = part.getAttribute('style')!;
+    part.style.setProperty('transition', 'none', 'important');
+    part.style.setProperty('transform', 'none', 'important');
+    back.push(() => part.setAttribute('style', was));
+  }
+  return () => back.forEach((put) => put());
 }
 
 /** How far a menu from a side or the bottom of the window stands from the page. */
@@ -659,6 +707,8 @@ function carrierOf(scroller: Scroller): Element | null {
 }
 
 const openings = new WeakMap<Document, Element>();
+/** What a scene that plays in the window is called in the list. */
+const plays = new WeakMap<Element, string>();
 
 class Reader {
   private left = 0;
@@ -869,7 +919,7 @@ class Reader {
 
   /** Where something is on the sheet. What is on a slide is where that slide has it when it is the one shown. */
   private lies(element: Element): Box {
-    const box = this.boxOf(element.getBoundingClientRect());
+    const box = this.amid(element, () => this.boxOf(element.getBoundingClientRect()));
     if (this.opening()?.contains(element)) box.y -= this.scroller.top;
     const mover = this.paged.find((one) => one.element.contains(element));
     const slide = mover?.slides!.find((one) => one.contains(element));
@@ -897,7 +947,7 @@ class Reader {
     const [x, y] = [Math.max(at.x - room, ...clips.map((c) => c.x)), Math.max(at.y - room, ...clips.map((c) => c.y))];
     const box = { x, y, w: Math.min(at.x + at.w + room, ...clips.map((c) => c.x + c.w)) - x, h: Math.min(at.y + at.h + room, ...clips.map((c) => c.y + c.h)) - y };
     if (box.w < 4 || box.h < 4) return false;
-    const { source, pictures, moving } = this;
+    const { source, pictures, moving, holds } = this;
     const apart = { ...from, clips: [], held: [], masks: undefined, link: -1, solid: null };
     let own: Reader | null = null;
     const start = { x: at.x + this.left, y: at.y };
@@ -905,7 +955,7 @@ class Reader {
       element, box, at: { ...at }, masks: undefined, ops: [], on: from.solid,
       again: () => {
         enter(source.doc);
-        own ??= new Reader(source, pictures, moving);
+        if (!own) (own = new Reader(source, pictures, moving)).holds = holds;
         const now = inDark(source.settings.dark, () => own!.part(element, apart));
         return { ...now, dx: now.x + own.left - start.x, dy: now.y - start.y };
       }
@@ -944,6 +994,9 @@ class Reader {
 
   private part(element: Element, from: State) {
     this.offset.y = this.scroller.top;
+    return this.amid(element, () => this.apart(element, from));
+  }
+  private apart(element: Element, from: State) {
     this.links = [];
     this.drawn ??= new WeakMap();
     const style = look(element);
@@ -1082,7 +1135,7 @@ class Reader {
   finish(width: number, left: number, from: number): Page {
     const { settings, scroller, scope, source } = this;
     const scopeBox = this.boxOf(scope.getBoundingClientRect());
-    let height = Math.round(scope === scroller.root ? (this.lane?.to ?? scroller.height) : scopeBox.y + scopeBox.h);
+    let height = Math.round(scope === scroller.root ? (this.lane?.to ?? this.tall) : scopeBox.y + scopeBox.h);
     let top = source.first || scope === scroller.root ? 0 : scopeBox.y;
     // A first page that never scrolls needn't line up with the sheet, so it may be tidied like the rest.
     const apart = source.first && !source.last && scroller.most < 4;
@@ -1160,6 +1213,7 @@ class Reader {
       },
       remarks: this.remarks,
       scene: this.staged || scenes.length > 0,
+      holds: this.holds,
       known: this.span && { from: scroller.top + this.span.from, to: scroller.top + this.span.to }
     };
   }
@@ -1285,7 +1339,7 @@ class Reader {
     // Nor does one drawn right across the foot of the page: that is fitted to the sheet instead.
     const read = spans.filter((span) => span.text);
     const column = read.length ? -edge(read, (s) => -s.to) - edge(read, (s) => s.from) : view;
-    this.banner = this.raw.filter((op): op is Extract<Op, { kind: 'image' }> => op.kind === 'image' && op.y > this.scroller.height - this.scroller.view && op.w > column * 1.35 && Math.abs(op.x + op.w / 2 - view / 2) < 20);
+    this.banner = this.raw.filter((op): op is Extract<Op, { kind: 'image' }> => op.kind === 'image' && op.y > this.tall - this.scroller.view && op.w > column * 1.35 && Math.abs(op.x + op.w / 2 - view / 2) < 20);
     for (const op of this.banner) {
       const at = spans.findIndex((span) => !span.text && span.y === op.y && span.to - span.from > column);
       if (at >= 0) spans.splice(at, 1);
@@ -1328,7 +1382,9 @@ class Reader {
     const scene = this.raw.find((op) => (op.kind === 'image' || (op.kind === 'fill' && /url\(/.test(op.paint))) && !op.mover && op.alpha > 0.5 && op.y < window * 0.3 && op.w > view * 0.97 && op.h > window * 0.5 && op.h < window * 1.6);
     // One that stays behind the page as it scrolls, such as falling snow, is its wallpaper.
     const stays = (one: Element | null | undefined): boolean => !!one && (look(one).position === 'fixed' || stays(one.parentElement));
-    if (scene && this.source.first && view >= 768 && !stays(scene.element ?? (scene.kind === 'image' ? (scene.live as Element | undefined) : null))) {
+    // So is one that plays while the first screen holds still.
+    if (scene?.kind === 'image' && scene.live && this.source.first && this.holds.some(({ from }) => from < window * 0.5)) [from, to] = [0, view];
+    else if (scene && this.source.first && view >= 768 && !stays(scene.element ?? (scene.kind === 'image' ? (scene.live as Element | undefined) : null))) {
       const at = (box: Box) => box.w > 14 && box.h > 14 && box.w < view * 0.5 && box.y > 90 && box.y + box.h < scene.y + scene.h + 40 && box.x > -box.w * 0.3 && box.x + box.w * 0.7 < view && (box.x + box.w * 0.6 < from || box.x + box.w * 0.4 > to);
       const things = spans.filter((span) => !span.text && span.op !== scene && span.op.alpha > 0.4 && at(span.op)).length + this.links.filter(at).length;
       if (things) [from, to] = [0, view];
@@ -1336,7 +1392,7 @@ class Reader {
     // What stands just outside, such as a logo at the start of the menu, is taken in rather than cut off.
     // Notes hung further down beside the column would leave it narrow on a wide sheet, so they stay off it.
     const [low, high] = [from, to];
-    const near = (y: number) => (y < 160 || y > this.scroller.height - 160 ? view * 0.06 : 4);
+    const near = (y: number) => (y < 160 || y > this.tall - 160 ? view * 0.06 : 4);
     for (const span of spans) {
       if (span.from < from && span.from > low - near(span.y)) from = span.from;
       if (span.to > to && span.to < high + near(span.y)) to = span.to;
@@ -1368,6 +1424,13 @@ class Reader {
         if (left) from = Math.min(from, end);
         else to = Math.max(to, end);
       }
+    // Laid out from one side of the window to the other, such as a name at the left and what to press at the right, it reaches as far on both.
+    const aside = (left: boolean) => spans.filter((span) => span.text && span.op.alpha > 0.4 && span.op.h > 14 && span.y > 160 && span.y < this.tall - 400 && span.from >= -2 && span.to <= view + 2 && (left ? span.from < view * 0.06 : span.to > view * 0.94));
+    if (view >= 768 && from < view * 0.06 !== to > view * 0.94) {
+      const far = aside(from >= view * 0.06);
+      // On one line with something at the side that is on the sheet already.
+      if (far.length && aside(from < view * 0.06).some((one) => far.some((other) => Math.abs(one.y - other.y) < 60))) [from, to] = [Math.min(from, ...far.map((span) => span.from)), Math.max(to, ...far.map((span) => span.to))];
+    }
     // A drawing of the site's own across the foot, such as its name in large letters, isn't cut at the edges either.
     if (to - from < view * 0.98)
       this.banner.push(...this.raw.filter((op): op is Extract<Op, { kind: 'image' }> => op.kind === 'image' && !!op.live && !this.banner.includes(op) && op.live.tagName === 'CANVAS' && op.w > view * 0.95 && op.h < this.scroller.view * 0.9 && op.y + op.h > this.scroller.height - 160 && !read.some((span) => span.y > op.y && span.y < op.y + op.h)));
@@ -1503,15 +1566,36 @@ const far = (part: Element) => {
       if (next.bottom > end) [end, title] = [next.bottom, next.title];
     }
     if (!cuts.length) return to;
-    this.folded = (y) => cuts.reduce((sum, { at, by }) => sum - Math.min(by, Math.max(0, y - at)), y);
+    const fold = (y: number) => cuts.reduce((sum, { at, by }) => sum - Math.min(by, Math.max(0, y - at)), y);
     this.each(this.raw, (box) => {
-      const y = this.folded(box.y);
-      box.h = this.folded(box.y + box.h) - y;
+      const y = fold(box.y);
+      box.h = fold(box.y + box.h) - y;
       box.y = y;
-    }, this.folded);
-    return this.folded(to);
+    }, fold);
+    const { folded } = this;
+    this.folded = (y) => fold(folded(y));
+    return fold(to);
   }
-  private folded = (y: number) => y;
+  private folded = (y: number) => (this.within ? y : folded(this.holds, y));
+  holds: Hold[] = [];
+  /** The one being read. */
+  private within: Hold | null = null;
+  /** Reads something by itself that may be part of such a scene, which lies on the sheet where its stretch begins. */
+  private amid<T>(element: Element, read: () => T): T {
+    const hold = !this.within && this.holds.find((one) => one.element.contains(element));
+    if (!hold) return read();
+    const { y } = this.offset;
+    this.within = hold;
+    this.offset.y -= ran(hold, this.scroller.top);
+    const got = read();
+    this.offset.y = y;
+    this.within = null;
+    return got;
+  }
+  /** How long the page is on the sheet. */
+  private get tall() {
+    return this.folded(this.scroller.height);
+  }
 
   /** What lies under something the page has laid over it, such as a menu that is open, doesn't stand up through that. */
   private under() {
@@ -1664,6 +1748,11 @@ const far = (part: Element) => {
 
   private walk(element: Element, from: State) {
     if (isLifted(element) || leaving.has(element)) return;
+    const hold = !this.within && !this.pinned && this.holds.find((one) => one.element === element);
+    if (hold) {
+      this.amid(element, () => this.walk(element, from));
+      return;
+    }
     if (element.matches(NONE) || (this.settings.skip && element.matches(this.settings.skip))) return;
     if (!(this.source.first && this.source.last) && this.furniture(element)) return;
     const style = this.styleOf(element);
@@ -1703,7 +1792,7 @@ const far = (part: Element) => {
     const once = !this.mover && stood.get(element);
     if (once && !state.turn && !this.inWindow(element.parentElement ?? element) && uncovered(element, rect) === 0) {
       const { slid } = this;
-      this.slid = { x: slid.x + rect.left - once.x, y: slid.y + rect.top + this.scroller.top - once.y };
+      this.slid = { x: slid.x + rect.left - once.x, y: slid.y + rect.top + this.scroller.top - parked(element, this.scroller) - once.y };
       this.place(element, style, this.boxOf(rect), state, from, placed, floating);
       this.slid = slid;
       return;
@@ -1927,7 +2016,7 @@ const far = (part: Element) => {
     this.reach = edge;
     this.raw = this.page.flat([]);
     // The ground the page ends on goes on under it.
-    if (this.extra) for (const op of this.raw) if (op.kind === 'fill' && !op.turn && !op.mover && op.w > scroller.width * 0.97 && op.y + op.h > scroller.height - 3 && op.y + op.h < scroller.height + 3) op.h += this.extra;
+    if (this.extra) for (const op of this.raw) if (op.kind === 'fill' && !op.turn && !op.mover && op.w > scroller.width * 0.97 && op.y + op.h > this.tall - 3 && op.y + op.h < this.tall + 3) op.h += this.extra;
   }
 
   /**
@@ -1958,7 +2047,8 @@ const far = (part: Element) => {
   private opens(element: Element, rect: DOMRect) {
     const title = this.opening();
     // A film or a scene fixed behind a first screen with nothing else on it is what that screen shows.
-    if (!title) return this.source.first && rect.height > this.scroller.view * 0.9 && rect.width > this.scroller.width * 0.9 && !element.textContent!.trim() && !element.matches(OVER) && [element, ...element.querySelectorAll('canvas,video')].some((one) => one.matches('canvas,video') && one.getBoundingClientRect().height > this.scroller.view * 0.6) && this.bare();
+    const scene = this.holds.some(({ from }) => from < this.scroller.view * 0.5);
+    if (!title) return this.source.first && rect.height > this.scroller.view * 0.9 && rect.width > this.scroller.width * 0.9 && !element.textContent!.trim() && !element.matches(OVER) && [element, ...element.querySelectorAll('canvas,video')].some((one) => one.matches('canvas,video') && one.getBoundingClientRect().height > this.scroller.view * 0.6) && (scene || this.bare());
     return element === title || (rect.height > this.scroller.view * 0.9 && rect.width > this.scroller.width * 0.9 && !element.contains(title) && (element.matches('canvas,video') || !!element.querySelector('canvas,video')) && !element.textContent!.trim());
   }
 
@@ -2009,8 +2099,10 @@ const far = (part: Element) => {
     if (space && style.backfaceVisibility === 'hidden' && turnedOver(space)) return;
     let opacity = parseFloat((!this.mover && this.moving.ends.get(element)?.opacity) || style.opacity);
     // The opening fades as the page comes over it, which on the sheet it never does.
-    const arriving = opacity < 0.98 && (openings.get(realm.doc) === element || this.arriving(element, style, opacity, floating));
-    const stays = !arriving && this.lasting(element, opacity);
+    // Of a scene that plays in the window each part shows as far as it does there, and so does the still over a film.
+    const plays = (!!this.within && this.scroller.top > this.within.start + 2) || (opacity < 0.98 && is(element, 'IMG') && this.cover(element));
+    const arriving = !plays && opacity < 0.98 && (openings.get(realm.doc) === element || this.arriving(element, style, opacity, floating));
+    const stays = !plays && !arriving && this.lasting(element, opacity);
     if (arriving || element === this.alone || stays) opacity = 1;
     // It is read where it will lie once it is there.
     const off = arriving && parseFloat(style.opacity) < 0.05 && !floating && !state.turn && !this.mover && !acting.has(element) ? slideOf(element) : null;
@@ -2196,6 +2288,15 @@ const far = (part: Element) => {
     return performance.now() - (still.get(element) ?? Infinity) > 1200;
   }
 
+  /** The still picture over a film, put away once that plays. */
+  private cover(element: Element) {
+    const own = element.getBoundingClientRect();
+    return [...(element.parentElement?.querySelectorAll('video') ?? [])].some((film) => {
+      const box = film.getBoundingClientRect();
+      return film.readyState > 1 && (!film.paused || film.currentTime > 0) && Math.abs(box.width - own.width) < 8 && Math.abs(box.height - own.height) < 8;
+    });
+  }
+
   private waits(element: Element) {
     const own = element.getBoundingClientRect();
     return own.width > 100 && [...(element.parentElement?.children ?? [])].some((other) => {
@@ -2332,7 +2433,8 @@ const far = (part: Element) => {
   /** How far a link's words stand up when they are all there is to it. One that says a lot, such as a whole row, lifts only its title. */
   private worded(parent: Element, state: State) {
     const { element, field } = this.links[state.link];
-    if (field || state.solid?.link === state.link) return 0;
+    // Words in the opposite colour of what lies under them have to stay on it.
+    if (field || state.solid?.link === state.link || inverse(state)) return 0;
     // Stretched over the card it is on: the card answers to it, whole.
     const [own, card] = [this.links[state.link], state.solid];
     if (card && own.w * own.h > card.w * card.h * 0.8) {
@@ -2342,6 +2444,16 @@ const far = (part: Element) => {
     const long = (element.textContent?.trim().length ?? 0) > 70;
     if (long && !parent.closest('h1,h2,h3,h4,h5,h6,strong,b')) return 0;
     return this.pieces.link(element);
+  }
+
+  private films: Op[] = [];
+
+  /** Whether what lies under a place is a drawing or a film that is shown as it plays. */
+  private playing({ x, y, w, h }: Box) {
+    const holds = (op: Op) => op.alpha > 0.5 && op.w > w * 1.5 && op.x <= x && op.y <= y && op.x + op.w >= x + w && op.y + op.h >= y + h;
+    if (!this.films.some(holds)) return false;
+    const under = this.page.flat([]).findLast((op) => holds(op) && (op.kind === 'image' || (op.kind === 'fill' && !isClear(op.paint))));
+    return under?.kind === 'image' && !!under.live;
   }
 
   /** Whether an element has a surface of its own: a colour, a line round it or a shadow under it. */
@@ -2366,6 +2478,8 @@ const far = (part: Element) => {
     if (!found || !this.whole(box, state) || /blur/.test(state.filter)) return;
     // A pattern or a tint laid behind the page is no piece of it.
     if (!this.pieces.asked(element) && !element.childElementCount && !element.textContent?.trim() && !element.matches(PRESS) && !/^(IMG|VIDEO|CANVAS)$/.test(element.tagName) && (state.layer.z < 0 || /absolute|fixed/.test(style.position))) return;
+    // Nor does a mere outline over something that plays or in the opposite of what is under it: a face of its own would hide that.
+    if (!surface.filled && !surface.shadow && !this.pieces.asked(element) && (inverse(state) || this.playing(box))) return;
     const [kind, lift] = found;
     // Bare squares side by side are a pattern, not things.
     const bare = (one: Element) => !one.childElementCount && !one.textContent?.trim() && !one.matches(PRESS);
@@ -2612,7 +2726,7 @@ const far = (part: Element) => {
     if (is(element, 'CANVAS') || is(element, 'VIDEO')) {
       const poster = is(element, 'VIDEO') && (element.readyState < 2 || (element.currentTime === 0 && element.poster)) ? element.poster : '';
       const op: Op = { ...this.common(inner(), state), kind: 'image', src: poster ? this.address(poster) : '', fit, r };
-      if (!poster) op.live = is(element, 'CANVAS') ? kept(element, this.inWindow(element)) : borrowed(element);
+      if (!poster) op.live = is(element, 'CANVAS') ? kept(element, this.inWindow(element)) : borrowed(element), this.films.push(op);
       into.push(op);
       return true;
     }
@@ -3358,6 +3472,14 @@ const far = (part: Element) => {
         if (had === undefined || (found[had].y - from < this.scroller.view && reachOf(i) > reachOf(had) * 1.5)) told.set(s.name, i);
       });
       found = found.filter((s, i) => told.get(s.name) === i);
+      // A scene that plays through many titles is one part of the page, by the name it began with.
+      for (const { element } of this.holds) {
+        const own = found.filter(({ at }) => at && element.contains(at));
+        if (!own.length) continue;
+        if (!plays.has(element)) plays.set(element, own[0].name);
+        own[0].name = plays.get(element)!;
+        found = found.filter((one) => one === own[0] || !own.includes(one));
+      }
       if (this.staged) found = [{ name: scope.querySelector('h1') ? neat(titled(scope.querySelector('h1')!)) || 'Top' : 'Top', y: from }];
       else if (this.source.name && !(this.source.first && this.source.last)) {
         // Among others, a page is one entry of its own, by the name it was given.

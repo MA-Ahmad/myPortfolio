@@ -187,5 +187,9 @@
   { "name": "muhraufan", "chunk": 22, "url": "https://muhraufan.com/" },
   { "name": "sorenblank", "chunk": 22, "url": "https://sorenblank.com/" },
   { "name": "azhassan", "chunk": 22, "url": "https://www.azhassan.com/" },
-  { "name": "timothymaarv", "chunk": 22, "url": "https://www.timothymaarv.me/" }
+  { "name": "timothymaarv", "chunk": 22, "url": "https://www.timothymaarv.me/" },
+  { "name": "power", "chunk": 23, "url": "https://power.win/" },
+  { "name": "nalikes", "chunk": 23, "url": "https://nalikes.com/" },
+  { "name": "eduardbodak", "chunk": 23, "url": "https://www.eduardbodak.com/" },
+  { "name": "slopscan", "chunk": 23, "url": "https://www.slopscan.co/" }
 ]

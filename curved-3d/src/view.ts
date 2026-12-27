@@ -1,3 +1,4 @@
+import { holding, onPage, onSheet } from './holds';
 import { giveBack, lentBy, onBorrowed } from './borrow';
 import { Acts, acting } from './acts';
 import { zoomOf } from './look';
@@ -150,7 +151,7 @@ export class View {
     find('.stage').append(this.canvas);
     // Throws where there is no WebGL, and the page simply stays as it is.
     if (settings.debug) Object.assign(window, { __curved3d: this });
-    this.acts = new Acts(this.host, () => this.scroller.top, this.reduced);
+    this.acts = new Acts(this.host, () => onSheet(this.stage?.scan?.holds ?? [], this.scroller.top), this.reduced);
     this.stage = new Stage(this.canvas, settings, this.scroller, pagesFor(settings), pictures, this.reduced, this.acts);
     this.overlay = new Overlay(find('.overlay'), { progress: settings.progress !== false, rulers: settings.rulers !== false });
     this.twins = new Twins(find('.twins'), pictures, this.reduced);
@@ -165,7 +166,8 @@ export class View {
 
   async open() {
     const { stage, overlay, track, scroller } = this;
-    stage.position = () => track.scrollTop;
+    stage.position = () => onSheet(stage.scan.holds, track.scrollTop);
+    stage.strips.passing = () => this.sweeping || this.waking || performance.now() - this.walked < 600;
     if (!(await stage.load())) {
       this.remove();
       return false;
@@ -251,7 +253,8 @@ export class View {
    */
   private sweep = async () => {
     const { scroller, track } = this;
-    if (this.sweeping || this.waking || this.sweeps < 1 || this.late()) return;
+    // A scene the visitor is in would play through all of it before their eyes.
+    if (this.sweeping || this.waking || this.sweeps < 1 || this.late() || this.inScene()) return;
     const step = window.innerHeight * 0.85;
     if (scroller.most < 40) return;
     this.sweeps--;
@@ -338,7 +341,7 @@ export class View {
     const { scroller } = this;
     const start = performance.now();
     // Not under the visitor's hands: it waits for them to rest.
-    if (this.sweeping || this.late() || start - this.moved < 900 || start - this.pressed < 2500) {
+    if (this.sweeping || this.late() || this.inScene() || start - this.moved < 900 || start - this.pressed < 2500) {
       this.waits.push(window.setTimeout(this.wake, 1000));
       return;
     }
@@ -453,7 +456,7 @@ export class View {
   /** The list of sections, the length to scroll, and what the drawings keep clear of. */
   private arrange() {
     const { stage, list } = this;
-    this.length.style.height = `${stage.most + this.root.clientHeight}px`;
+    this.length.style.height = `${stage.most + stage.scan.holds.reduce((sum, { by }) => sum + by, 0) + this.root.clientHeight}px`;
     const names = stage.scan.sections.map((section) => section.name);
     if ([...list.querySelectorAll('.name')].map((n) => n.textContent).join('|') !== names.join('|')) {
       list.replaceChildren(
@@ -474,7 +477,7 @@ export class View {
 
   goTo(index: number) {
     this.overlay.picked = index;
-    const top = index === 0 ? 0 : this.stage.scrollFor(index);
+    const top = index === 0 ? 0 : onPage(this.stage.scan.holds, this.stage.scrollFor(index));
     this.track.scrollTo({ top, behavior: this.reduced ? 'instant' : 'smooth' });
   }
 
@@ -487,6 +490,10 @@ export class View {
   };
   /** When the page last moved by itself and the sheet went along. */
   private led = -1e4;
+  /** Where the sheet was put to keep up with it. */
+  private trailed = -1;
+  /** Whether the page is still on its way by itself, with the sheet a step behind: on a slow device that step is long. */
+  private leads = () => Math.abs(this.track.scrollTop - this.trailed) < 2 && performance.now() - this.led < 2000;
   /** Until when the sheet is gliding to where the page has jumped. */
   private gliding = 0;
   /** When the visitor last scrolled the sheet themselves. */
@@ -512,6 +519,9 @@ export class View {
    * what the visitor is waiting to see: the answer to a click, or a slide on its way.
    */
   private missed = false;
+  /** Whether a scene is playing in a window that stands still on the sheet. */
+  private plays = false;
+  private inScene = () => !!holding(this.stage.scan?.holds ?? [], this.track.scrollTop);
   private again = (force = false, soon = false, wait = 0) => {
     // What changes while it bends is read once it lies there.
     if (this.ready && this.root.dataset.phase === 'loading') this.missed = true;
@@ -542,7 +552,7 @@ export class View {
       const calm = performance.now() - this.moved;
       // A page that takes long to read waits for a longer rest: between two flicks it would be in the way.
       const rest = REST_MS + (this.stage.hard > 200 ? Math.min(1500, this.stage.hard * 1.5) : 0);
-      const moving = () => performance.now() - this.pressed > 1500 && performance.now() - this.moved < rest;
+      const moving = () => !this.plays && performance.now() - this.pressed > 1500 && performance.now() - this.moved < rest;
       if (moving() || (performance.now() - this.pressed > 1500 && (!soon && !force && performance.now() - this.stirred < 450))) {
         this.changed = true;
         this.due = performance.now() + Math.max(60, rest - calm);
@@ -699,7 +709,7 @@ export class View {
     this.waits.push(
       window.setTimeout(() => {
         // Another tab, or a list that grew: what it brought in where the window isn't has yet to come into view.
-        const down = this.scroller.top + this.stage.scan.parts[0].shift;
+        const down = onSheet(this.stage.scan.holds, this.scroller.top) + this.stage.scan.parts[0].shift;
         const fresh = this.stage.scan === scan ? [] : this.stage.scan.ops.filter((op) => !op.mover && !had.has(wordOf(op)) && (op.y > down + window.innerHeight || op.y + op.h < down));
         if (fresh.length > 3) this.rewake();
       }, 1100)
@@ -739,10 +749,18 @@ export class View {
       this.stirred = this.moved = performance.now();
       stage.moved = this.moved;
       hush(700);
+      // The sheet stands still for a scene that plays as the page goes by, so the page goes along at once.
+      this.plays = this.inScene();
+      if (this.plays) {
+        this.halt();
+        // Unless it is the page that leads: put back a step, it would stop where it is.
+        if (performance.now() > Math.max(this.gliding, this.led + 450) && !this.leads()) this.sync();
+        this.again(false, true);
+      }
       clearTimeout(this.syncing);
       this.syncing = window.setTimeout(() => {
         this.syncing = 0;
-        this.sync();
+        if (!this.leads()) this.sync();
         // Only what goes by how far the page is scrolled can have changed without a word.
         const known = stage.scan?.known;
         if (known && (known.from > 0 && track.scrollTop < known.from + innerHeight * 6 || track.scrollTop > known.to - innerHeight * 8)) return this.again(false, true);
@@ -774,6 +792,7 @@ export class View {
       // A page that jumps is followed at an even pace; one that glides there by itself is kept up with.
       if (by > 140) this.gliding = now + 900;
       track.scrollTo({ top: scroller.top, behavior: now < this.gliding && !this.reduced ? 'smooth' : 'instant' });
+      this.trailed = track.scrollTop;
     }, { signal, capture: true, passive: true });
 
     const free = () => {
@@ -904,7 +923,7 @@ export class View {
       const link = stage.scan.links.findIndex((l) => l.element === event.target);
       stage.point(link);
       const box = stage.scan.links[link] && linkBox(stage.scan.links[link]);
-      if (box?.w) track.scrollTo({ top: box.y - root.clientHeight * 0.45, behavior: this.reduced ? 'instant' : 'smooth' });
+      if (box?.w) track.scrollTo({ top: onPage(stage.scan.holds, box.y - root.clientHeight * 0.45), behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
     const leave = (event: KeyboardEvent) => {
       // What is open over the page goes first, and that is the page's own to close.
@@ -1039,6 +1058,9 @@ export class View {
     onBorrowed(() => this.again(false, true));
     // A film that has begun since the page was read, where a still of it was read.
     document.addEventListener('playing', (event) => {
+      // The still over it fades away now, and is no longer to be seen.
+      const still = (event.target as Element).parentElement?.querySelector(':scope>img,:scope>picture');
+      if (still && stage.scan.ops.some((op) => op.element && still.contains(op.element))) for (const wait of [250, 900]) this.waits.push(window.setTimeout(() => this.again(false, true), wait));
       if (!this.host.contains(event.target as Node) && !everyOp(stage.scan.ops).some((op) => op.kind === 'image' && !!op.live && lentBy(op.live) === event.target)) this.again(false, true);
     }, { signal, capture: true });
     this.observers.push(grown, changed, { disconnect: () => clearInterval(rest) });

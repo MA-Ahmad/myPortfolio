@@ -1,3 +1,4 @@
+import { inWindow, onSheet } from './holds';
 import {
   AddEquation, BufferAttribute, BufferGeometry, CanvasTexture, Color, CustomBlending, DoubleSide, EqualStencilFunc, GLSL3, Group, type IUniform,
   IncrementStencilOp, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace, LineSegments, Mesh, OneFactor, OneMinusSrcAlphaFactor,
@@ -93,7 +94,7 @@ export class Stage {
   private shared: Uniforms;
   private labels: Label[] = [];
   private things = new Things();
-  private strips: Strips;
+  strips: Strips;
   private tiles: Tile[] = [];
   private trash: { dispose(): void }[] = [];
   private frame = 0;
@@ -773,10 +774,15 @@ export class Stage {
     return window && window.scrollWidth > window.clientWidth + 8 && /auto|scroll/.test(getComputedStyle(window).overflowX) ? window : null;
   }
 
+  /** Where a place on the sheet is in that window. */
+  private inWindow(y: number) {
+    return inWindow(this.scan.holds, y - this.scan.parts[0].shift, this.scroller.top);
+  }
+
   /** Where a point of the screen is in the window of the page underneath. */
   beneath(point: { x: number; y: number }) {
     const { x, s } = this.path.unproject(point.x, point.y, 0);
-    return { x: x + this.scan.width / 2 + this.scan.left, y: s + this.middle - this.scan.parts[0].shift - this.scroller.top };
+    return { x: x + this.scan.width / 2 + this.scan.left, y: this.inWindow(s + this.middle) };
   }
 
   /**
@@ -815,7 +821,7 @@ export class Stage {
     if (!found || !element?.isConnected || element.ownerDocument !== document) return null;
     // By its place in that element, since what is read may lie elsewhere on the sheet than in the window.
     const range = found.kind === 'text' ? null : element.getBoundingClientRect();
-    const plain = { x: p.x + scan.left, y: p.y - scan.parts[0].shift - this.scroller.top };
+    const plain = { x: p.x + scan.left, y: this.inWindow(p.y) };
     const own = range && Math.abs(range.width - found.w) < 4 && Math.abs(range.height - found.h) < 4;
     const spot = own ? { x: range.left + p.x - found.x, y: range.top + p.y - found.y } : plain;
     // What lies there unseen, such as a link stretched over all of a card, is what the page would have under the mouse.
@@ -832,7 +838,7 @@ export class Stage {
   flat(element: Element) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     if (this.scan.ops.some((op) => op.mover?.slides && element.contains(op.mover.element))) return false;
-    const down = this.scroller.top + this.scan.parts[0].shift;
+    const down = onSheet(this.scan.holds, this.scroller.top) + this.scan.parts[0].shift;
     const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
     return !this.scan.cuts.some((cut) => inside(cut.op)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !(s.w > right - left && s.h > bottom - top));
   }

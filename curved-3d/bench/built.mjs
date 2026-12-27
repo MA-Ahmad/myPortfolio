@@ -201,13 +201,13 @@ const PAGES = {
   pinned: {
     html: page(`<main style="width:auto"><h1>Start</h1>${filler}<section id="far" style="height:4000px"><div style="position:sticky;top:0;height:100vh;background:#cde"><h2 id="say">Scene</h2></div></section>${filler}</main><script>addEventListener('scroll',()=>say.style.color=scrollY>1500?'#c00':'#111')</script>`),
     run: [async (tab) => {
-      const top = await tab.evaluate(() => (__curved3d.track.scrollTop = document.getElementById('far').offsetTop + 1500));
+      await tab.evaluate(() => void (__curved3d.track.scrollTop = document.getElementById('far').offsetTop + 1500));
       await tab.waitForTimeout(2500);
-      return tab.evaluate((top) => {
+      return tab.evaluate(() => {
         const { scan } = __curved3d.stage;
         const all = [...scan.ops, ...scan.cuts.map((c) => c.op)];
-        return { off: all.filter((o) => o.text === 'Scene').map((o) => o.y - top), at: scan.sections.map((one) => one.name) };
-      }, top);
+        return { off: all.filter((o) => o.text === 'Scene').map((o) => o.y - __curved3d.stage.position()), at: scan.sections.map((one) => one.name) };
+      });
     }],
     good: (now, [{ off, at }]) => off.length > 0 && off.every((y) => y > 0 && y < 200) && at.includes('Scene')
   },
@@ -386,6 +386,35 @@ const PAGES = {
     html: page(`<main id="m"><h1>Endless</h1></main><script>m.insertAdjacentHTML('beforeend',Array.from({length:260},(_,n)=>'<h2>Entry '+n+'</h2><p style="height:200px">Words of entry '+n+'</p>').join(''))</script>`),
     run: [scan2, async (tab) => { await tab.evaluate(() => { const { track, stage } = __curved3d; track.scrollTop = (track.scrollHeight - track.clientHeight) * 0.95; }); await tab.waitForTimeout(5000); }],
     good: (now, [first]) => /entry 3\b/.test(first.words) && !/entry 250\b/.test(first.words) && /entry 245\b/.test(now.words)
+  },
+  // A part that holds still while the page goes on, with what it shows going by how far that is: no empty run on the sheet, and it plays.
+  steps: {
+    html: page(`<main><h1>Steps</h1><p>${words}</p></main><section id="far" style="height:4000px"><div style="position:sticky;top:0;height:100vh;padding:80px 200px"><h2>One report</h2><p id="now">Step 1 of it</p></div></section><main>${filler}</main><script>addEventListener('scroll',()=>{now.textContent='Step '+(1+Math.max(0,Math.min(3,Math.floor((scrollY-far.offsetTop)/800))))+' of it'})</script>`),
+    run: [scan2, (tab) => tab.evaluate(() => void (document.querySelector('curved-3d').shadowRoot.querySelector('.track').scrollTop = document.getElementById('far').offsetTop + 1700)), rest(2500)],
+    good: (now, [first]) => first.height < 2600 && /Step 1/.test(first.words) && /Step 3/.test(now.words) && now.sections.some(([name]) => /More/.test(name))
+  },
+  // A drawing fixed behind a long run of nothing, with a menu in the opposite of its colours, a button that is only an outline, and a link that glides down it.
+  stage: {
+    html: page(`<canvas id="c" width="1200" height="760" style="position:fixed;inset:0;width:100%;height:100vh;z-index:0"></canvas><header style="position:fixed;inset:0 0 auto;padding:20px;color:#fff;mix-blend-mode:difference;z-index:3"><a href="#deep">Depths</a></header><main style="width:auto;padding:0"><div style="position:sticky;top:0;height:100vh;padding:300px 100px;z-index:1"><a id="ghost" href="#deep" style="display:inline-block;padding:14px 30px;border:1px solid #333;border-radius:30px;color:#111">Go deep</a></div><div style="position:relative;height:9000px"><i id="deep" style="position:absolute;top:1500px"></i></div></main><footer style="position:relative;z-index:2;background:#222;color:#fff;padding:80px">The foot of it</footer><script>const g=c.getContext('2d');setInterval(()=>{g.fillStyle='#eee';g.fillRect(0,0,1200,760);g.fillStyle='#999';g.fillRect(performance.now()/9%1200,100,60,60)},40)</script>`, 'html{scroll-behavior:smooth}'),
+    run: [scan2, (tab) => tab.evaluate(() => ({ boxes: __curved3d.stage.scan.solids.filter((s) => s.element.id === 'ghost').length })), press('#ghost'), rest(3500), (tab) => tab.evaluate(() => ({ at: scrollY }))],
+    good: (now, [first, { boxes }, { at }]) => now.width > 1150 && first.height < 2600 && /The foot/.test(first.words) && !/Depths/.test(first.raised) && !boxes && at > 1000
+  },
+  // Large words that are small and unseen until the window comes to them: there at their full size, wherever the visitor is.
+  grows: {
+    html: page(`<main><h1>Grows</h1><p>${words}</p><div style="height:1500px"></div><h2 id="big" style="font-size:120px;margin:0;transform:translateX(-100px) scale(.15);opacity:0">Explore</h2><div style="height:900px"></div></main><script>addEventListener('scroll',()=>{const on=big.getBoundingClientRect().top<innerHeight*.8;big.style.transform=on?'none':'translateX(-100px) scale(.15)';big.style.opacity=on?1:0})</script>`),
+    run: [(tab) => tab.evaluate(() => ({ w: __curved3d.stage.scan.ops.find((o) => o.text === 'Explore')?.w ?? 0 }))],
+    good: (now, [{ w }]) => w > 350
+  },
+  // Cards in a fan and two icons in one place are small and unseen too, but because it isn't their turn: they stay so.
+  fan: {
+    html: page(`<main><h1>Fan</h1><p>${words}</p><div style="height:900px"></div><div style="position:relative;height:300px">${[0, 1, 2].map((n) => `<div style="position:absolute;left:300px;width:200px;height:240px;background:#cde;opacity: ${n ? 0 : 1};z-index:${9 - n};transform:translateX(${n * 150}%) scale(${1 - n * 0.25}) rotate(${n * 9}deg)">Card ${n}</div>`).join('')}</div><button style="position:relative;padding:20px 60px"><i style="display:inline-block;height:60px;opacity: 0;transform:scale(0.25)">Copied</i>Copy</button></main>`),
+    run: [(tab) => tab.evaluate(() => __curved3d.stage.scan.ops.filter((o) => (o.text === '1' || o.text === '2' || o.text === 'Copied') && o.alpha > 0.1 && o.h > 14 && !o.turn).length)],
+    good: (now, [n]) => n === 0 && /Card 0/.test(now.words)
+  },
+  // Words at both edges of the window, on a page whose middle is a column: all of it is there.
+  edges: {
+    html: page(`<header style="display:flex;justify-content:space-between;padding:20px"><b>Leftmost</b><b>Rightmost</b></header><main style="margin-left:80px"><h1>Edges</h1>${filler}</main>`),
+    good: (now) => now.width > 1150 && /Leftmost/.test(now.words) && /Rightmost/.test(now.words)
   }
 };
 
