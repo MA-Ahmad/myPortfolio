@@ -577,9 +577,11 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
 /** What waits drawn very small and out of sight, mostly below the window, to grow as it is scrolled to, is read as large as it will be. */
 function tiny(scroller: Scroller) {
   const back: (() => void)[] = [];
-  for (const part of scroller.root.querySelectorAll<HTMLElement>('[style*="scale("][style*="opacity: 0"]')) {
+  for (const part of scroller.root.querySelectorAll<HTMLElement>('[style*="scale("]')) {
     const { transform, opacity } = part.style;
-    if (parseFloat(opacity) > 0.02 || !(parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1') < 0.7) || part.getBoundingClientRect().top < scroller.view * 0.2) continue;
+    // Words as small as a third of themselves can't be meant to be read, seen or not.
+    const scale = parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1');
+    if (!(parseFloat(opacity) <= 0.02 ? scale < 0.7 : scale < 0.35 && part.textContent!.trim()) || part.getBoundingClientRect().top < scroller.view * 0.2) continue;
     // A slide in a stack of them, or the other of two icons in one place, is small because its turn hasn't come.
     if (/rotate/.test(transform) || part.style.zIndex || part.offsetHeight < 40 || /absolute|fixed/.test(look(part).position) || part.closest('nav,button')) continue;
     let up: Element | null = part.parentElement;
