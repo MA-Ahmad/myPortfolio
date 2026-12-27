@@ -184,7 +184,7 @@ export type Source = {
 
 /** The strip of the screen that goes on the sheet: as wide as the widest page's content, with a margin. */
 /** How wide the sheet was for the page before this one: another page of the same site doesn't make it jump. */
-export const held: { at: { left: number; width: number; view: number } | null } = { at: null };
+export const held: { at: { left: number; width: number; view: number; loose?: boolean } | null } = { at: null };
 
 function span(readers: Reader[], view: number, asked?: number) {
   const from = Math.min(...readers.map((reader) => reader.reach.from));
@@ -198,6 +198,8 @@ function span(readers: Reader[], view: number, asked?: number) {
   const width = Math.min(view, Math.max(360, Math.ceil(Math.max(middle - from, to - middle) + 40) * 2));
   const left = Math.round(parts ? middle - width / 2 : Math.min(view - width, Math.max(0, middle - width / 2)));
   if (parts || held.at?.view !== view) return { left, width };
+  // Once the new page has arrived, one that is clearly narrower gets a sheet of its own size.
+  if (held.at.loose && width < held.at.width * 0.94) return { left, width };
   // A column in the middle stays there, though the page before had more on one side.
   if (!parts && near < view * 0.12) {
     const half = Math.max(width / 2, view / 2 - held.at.left, held.at.left + held.at.width - view / 2);
@@ -444,10 +446,31 @@ function settled(scroller: Scroller) {
 /** Notes what is seen in full in the window now: once out of it, pages that move with the scrolling let much of it fade. */
 export function sight(scroller: Scroller) {
   for (const element of faint) if (!element.isConnected) faint.delete(element);
-  for (const element of new Set([...faint, ...scroller.root.querySelectorAll('[style*="opacity"]')])) {
+  // Those that go by the scrolling in the style sheet, too.
+  const led = scroller.root.ownerDocument.getAnimations().flatMap(({ timeline, effect }) => (timeline && !(timeline instanceof DocumentTimeline) && (effect as KeyframeEffect)?.target) || []);
+  for (const element of new Set([...faint, ...led, ...scroller.root.querySelectorAll('[style*="opacity"]')])) {
     const { top, bottom, height } = element.getBoundingClientRect();
     if (height > 4 && bottom > 0 && top < scroller.view && parseFloat(getComputedStyle(element).opacity) >= 0.95) seen.set(element, ++sights);
   }
+  for (const element of new Set([...led, ...scroller.root.querySelectorAll('[style*="translate"],[style*="matrix"]')])) {
+    const box = element.getBoundingClientRect();
+    if (box.height < 40 || box.width < 40 || box.bottom < -scroller.view || box.top > scroller.view * 2) continue;
+    const shown = uncovered(element, box);
+    if (shown !== null && shown >= (stood.get(element)?.shown ?? 0.6)) stood.set(element, { shown, x: box.left, y: box.top + scroller.top });
+  }
+}
+
+/** Where parts stood that a page moves out of the box that cuts them off, when most of them could be seen. */
+const stood = new WeakMap<Element, { shown: number; x: number; y: number }>();
+/** How much of an element is left by the first box round it that cuts off what sticks out. Null if none does. */
+function uncovered(element: Element, box: DOMRect) {
+  for (let at = element.parentElement, i = 0; at && i < 5 && at !== at.ownerDocument.body; at = at.parentElement, i++) {
+    if (!/hidden|clip/.test(look(at).overflowY)) continue;
+    const edge = at.getBoundingClientRect();
+    if (edge.height < 40) return null;
+    return Math.max(0, Math.min(box.bottom, edge.bottom) - Math.max(box.top, edge.top)) / Math.min(box.height, edge.height);
+  }
+  return null;
 }
 
 /** Both of these, for as long as it takes to read. */
@@ -465,6 +488,9 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
     letGo();
   };
 }
+
+/** How far a menu from a side or the bottom of the window stands from the page. */
+const BESIDE = 40;
 
 /** The bars held to the top of the window that have been read. */
 const bars = new WeakSet<Element>();
@@ -872,6 +898,7 @@ class Reader {
     if (this.scroller.inner && this.scope === this.scroller.root && this.source.first) this.around(state);
     this.raw = this.page.flat([]);
     this.reach = this.across();
+    if (this.menus.length) this.lay();
     // A wrapper that fills the page is its ground, whatever colour lies under it.
     const { width, height } = this.scroller;
     for (const op of this.raw) {
@@ -993,6 +1020,7 @@ class Reader {
     }
     const shift = from - Math.round(top);
     this.shift(this.raw, Math.round(left + this.anchor()), shift);
+    height += this.extra;
     const to = source.first && !apart ? height + shift : this.fold(from, height + shift);
     for (const op of this.banner) {
       if (op.w <= width) continue;
@@ -1396,7 +1424,17 @@ const far = (part: Element) => {
       this.offset.y = y;
       return;
     }
-    if (position === 'fixed' && lane?.hung !== element && !this.stays(element)) {
+    // Taken out of its box while nobody looks at it: it is read where it stood when they did.
+    const once = !this.mover && stood.get(element);
+    if (once && !state.turn && !this.inWindow(element.parentElement ?? element) && uncovered(element, rect) === 0) {
+      const { slid } = this;
+      this.slid = { x: slid.x + rect.left - once.x, y: slid.y + rect.top + this.scroller.top - once.y };
+      this.place(element, style, this.boxOf(rect), state, from, placed, floating);
+      this.slid = slid;
+      return;
+    }
+    // In a frame there is no window but the frame, which lies on the page whole.
+    if (position === 'fixed' && !this.framing && lane?.hung !== element && !this.stays(element)) {
       // A bar fixed to the top belongs at the top of the page; anything else floats over it, and stays off.
       if (this.pinned) return this.place(element, style, box, state, from, placed, floating);
       if (this.opens(element, rect)) {
@@ -1408,6 +1446,7 @@ const far = (part: Element) => {
         this.offset.y = y;
         return;
       }
+      if (this.leads(element, style, rect)) return void this.menus.push([element, state]);
       const top = rect.top + this.tucked(element, rect);
       // A logo or a button that stays by itself in a corner at the top is part of the bar there.
       const mark = rect.width >= 16 && rect.height >= 16 && rect.height <= 120 && style.pointerEvents !== 'none' && (element.matches('a,button,img,svg') || !!element.querySelector('a,button')) && rect.left >= 0 && rect.right <= this.scroller.width;
@@ -1440,6 +1479,66 @@ const far = (part: Element) => {
     this.place(element, style, box, state, from, placed, floating);
   }
 
+  /** The site's menu, where it isn't a bar at the top but stands at a side or the bottom of the window. */
+  private leads(element: Element, style: CSSStyleDeclaration, rect: DOMRect) {
+    const { width, view } = this.scroller;
+    if (!this.source.first || !this.source.last || this.settings.content || width < 768 || this.lane || element.matches(OVER) || /chat|widget|banner/i.test(`${element.id} ${element.getAttribute('class')}`)) return false;
+    if (style.visibility !== 'visible' || style.pointerEvents === 'none' || parseFloat(style.opacity) < 0.9 || rect.width < 24 || rect.height < 20 || rect.left < 0 || rect.right > width || rect.top < 0 || rect.bottom > view + 2) return false;
+    const foot = rect.top > view * 0.7 && rect.height < 130;
+    const side = rect.top > 40 || rect.height > 180 ? rect.width < width * 0.3 && rect.height > 60 && (rect.right < width * 0.4 || rect.left > width * 0.6) : false;
+    if (!foot && !side) return false;
+    const presses = [...element.querySelectorAll('a[href],button,[role=button],[role=link]')].filter((one) => {
+      const box = one.getBoundingClientRect();
+      return box.width > 8 && box.height > 8 && look(one).visibility === 'visible' && !one.parentElement!.closest('a[href],button');
+    });
+    return presses.length > 1 && !/cookie|consent/i.test(element.textContent!);
+  }
+  private menus: [Element, State][] = [];
+  /** How much longer the sheet is than the page, for a menu at its foot. */
+  private extra = 0;
+
+  /** Lays those menus on the sheet: one at a side stands beside the start of the page, close to it, and one from the bottom of the window at the page's foot. */
+  private lay() {
+    const { scroller, reach } = this;
+    const edge = { ...reach };
+    const y = this.offset.y;
+    const { slid } = this;
+    for (const [element, state] of this.menus) {
+      const rect = element.getBoundingClientRect();
+      const foot = rect.top > scroller.view * 0.7 && rect.height < 130;
+      const left = rect.left + rect.width / 2 < scroller.width / 2;
+      const own = new Layer(0);
+      let by = 0;
+      if (foot) {
+        this.offset.y = scroller.height + BESIDE - rect.top;
+        by = Math.max(reach.from - rect.left, 0) + Math.min(reach.to - rect.right, 0);
+        this.extra = Math.max(this.extra, Math.round(rect.height) + BESIDE * 2);
+      } else {
+        this.offset.y = 0;
+        by = left ? Math.max(0, reach.from - BESIDE - rect.right) : Math.min(0, reach.to + BESIDE - rect.left);
+        const [from, to] = [rect.left + by, rect.right + by];
+        // On top of what the page says it would only be in the way.
+        if (this.raw.some((op) => (op.kind === 'text' || op.kind === 'image') && op.alpha > 0.3 && op.w < scroller.width * 0.9 && op.x < to && op.x + op.w > from && op.y < rect.bottom && op.y + op.h > rect.top)) continue;
+        edge.from = Math.min(edge.from, from);
+        edge.to = Math.max(edge.to, to);
+      }
+      this.slid = { x: slid.x - by, y: slid.y };
+      const before = [this.solids.length, this.cuts.length];
+      this.pinned = true;
+      this.walk(element, { ...state, clips: [], held: [], masks: undefined, context: own, layer: own });
+      this.pinned = false;
+      this.page.over.push(own);
+      for (const one of [...own.flat([]), ...this.solids.slice(before[0])]) this.outside.add(one);
+      for (const op of own.flat([])) this.row.add(op);
+    }
+    this.slid = slid;
+    this.offset.y = y;
+    this.reach = edge;
+    this.raw = this.page.flat([]);
+    // The ground the page ends on goes on under it.
+    if (this.extra) for (const op of this.raw) if (op.kind === 'fill' && !op.turn && !op.mover && op.w > scroller.width * 0.97 && op.y + op.h > scroller.height - 3 && op.y + op.h < scroller.height + 3) op.h += this.extra;
+  }
+
   /**
    * The opening of a page whose title stands still, filling the window, while the rest of the page comes over it:
    * the layer the title is in. It is told by how it stands before anyone scrolls, and lies at the top of the sheet.
@@ -1462,9 +1561,27 @@ const far = (part: Element) => {
   /** Whether a layer that fills the window is that opening, or the moving picture behind it. */
   private opens(element: Element, rect: DOMRect) {
     const title = this.opening();
-    if (!title) return false;
+    // A film or a scene fixed behind a first screen with nothing else on it is what that screen shows.
+    if (!title) return this.source.first && rect.height > this.scroller.view * 0.9 && rect.width > this.scroller.width * 0.9 && !element.textContent!.trim() && !element.matches(OVER) && [element, ...element.querySelectorAll('canvas,video')].some((one) => one.matches('canvas,video') && one.getBoundingClientRect().height > this.scroller.view * 0.6) && this.bare();
     return element === title || (rect.height > this.scroller.view * 0.9 && rect.width > this.scroller.width * 0.9 && !element.contains(title) && (element.matches('canvas,video') || !!element.querySelector('canvas,video')) && !element.textContent!.trim());
   }
+
+  /** Whether the page leaves its first screen empty: what it says starts further down. */
+  private bare() {
+    return (this.empty ??= (() => {
+      const { scroller } = this;
+      const walker = realm.doc.createTreeWalker(this.scope, 5, (node) => (node.nodeType === 1 && /^(fixed)$/.test(look(node as Element).position) ? 2 : 1));
+      let much = 0;
+      for (let at = walker.nextNode(); at; at = walker.nextNode()) {
+        const one = at.nodeType === 3 ? ((at as Text).data.trim() ? at.parentElement : null) : (at as Element).matches('img,video,canvas,svg,iframe') ? (at as Element) : null;
+        const box = one?.getBoundingClientRect();
+        if (!box?.width || !box.height || box.top + scroller.top > scroller.view * 0.7) continue;
+        if (box.bottom + scroller.top > 120 && ++much > 1) return false;
+      }
+      return true;
+    })());
+  }
+  private empty?: boolean;
 
   /** How far a bar has slid out of the window: many hide as the visitor scrolls down. On the sheet it stays where it is at the top of the page. */
   private tucked(bar: Element, rect: DOMRect) {
@@ -1603,13 +1720,15 @@ const far = (part: Element) => {
   /** Whether something faded out is only waiting for the visitor to reach it. */
   private arriving(element: Element, style: CSSStyleDeclaration, opacity: number, floating: boolean) {
     if (this.settings.reveal && element.matches(this.settings.reveal)) return true;
-    if (is(element, 'IMG') || is(element, 'PICTURE')) return true;
+    if (is(element, 'IMG') || is(element, 'PICTURE')) return !(floating && this.waits(element));
     if (opacity >= 0.9 || element.closest('[inert],[aria-hidden=true]')) return false;
     const inline = (element as HTMLElement).style?.opacity;
     // One of several that take turns in the same place, where another shows now.
     if (floating && this.waits(element)) return false;
     // Laid over a picture it says more about it, and waits for the pointer rather than for its turn.
     if (floating && this.covers(element)) return false;
+    // Nor one of several steps that lie on one another, each for a moment of its own.
+    if (floating && this.stacked(element)) return false;
     if (inline) return style.pointerEvents !== 'none' || !floating;
     if (floating) return false;
     // Something else is drawn in its place, and it only shows when pointed at.
@@ -1626,8 +1745,23 @@ const far = (part: Element) => {
     const own = element.getBoundingClientRect();
     return own.width > 100 && [...(element.parentElement?.children ?? [])].some((other) => {
       if (other === element || other.tagName !== element.tagName) return false;
+      // A rough picture that only fills in until the real one is there takes no turns.
+      if (is(other, 'IMG') && (other.currentSrc.startsWith('data:') || other.naturalWidth < 64)) return false;
       const box = other.getBoundingClientRect();
       return Math.abs(box.left - own.left) + Math.abs(box.top - own.top) + Math.abs(box.width - own.width) + Math.abs(box.height - own.height) < 8 && parseFloat(look(other).opacity) > 0.9 && look(other).visibility === 'visible';
+    });
+  }
+
+  private stacked(element: Element) {
+    const own = element.getBoundingClientRect();
+    if (!element.textContent!.trim() || own.height < 4) return false;
+    return [...(element.parentElement?.children ?? [])].some((other) => {
+      if (other === element || other.tagName !== element.tagName || !other.textContent!.trim()) return false;
+      const style = look(other);
+      if (style.position !== 'absolute' || parseFloat(style.opacity) > 0.02) return false;
+      const box = other.getBoundingClientRect();
+      const both = Math.max(0, Math.min(box.right, own.right) - Math.max(box.left, own.left)) * Math.max(0, Math.min(box.bottom, own.bottom) - Math.max(box.top, own.top));
+      return both > Math.min(own.width * own.height, box.width * box.height) * 0.6;
     });
   }
 
@@ -1658,7 +1792,8 @@ const far = (part: Element) => {
       doc = frame.contentDocument;
     } catch {}
     if (!doc?.defaultView || !doc.body?.childElementCount || this.framing || box.w < 40 || box.h < 40) return false;
-    const [outer, was, count] = [realm.doc, this.slid, state.layer.flow.length];
+    const much = () => [state.layer, state.context].reduce((sum, at) => sum + at.flow.length + at.over.length + at.under.length, 0);
+    const [outer, was, count] = [realm.doc, this.slid, much()];
     const at = frame.getBoundingClientRect();
     const [left, top] = [at.left + frame.clientLeft, at.top + frame.clientTop];
     this.framing = true;
@@ -1681,7 +1816,7 @@ const far = (part: Element) => {
       this.framing = false;
       enter(outer);
     }
-    return state.layer.flow.length > count || state.layer.over.length > 0;
+    return much() > count;
   }
   private framing = false;
   private frames = new Set<Clip>();
@@ -1770,6 +1905,7 @@ const far = (part: Element) => {
     // A button's label is part of it, even where it is marked up as a heading.
     if (title && state.solid?.kind !== 'button') state.title = title;
     if (surface.filled && box.w <= 22 && box.h <= 22 && box.w >= 5 && Math.abs(box.w - box.h) < 3 && this.inGrid(element)) return this.cell(element, within(box, style), style.backgroundColor, state.alpha, state);
+    if (is(element, 'IMG') && !this.sourceOf(element)) return;
     const found = this.pieces.kind(element, style, box, surface, state.solid);
     if (!found || !this.whole(box, state) || /blur/.test(state.filter)) return;
     // A pattern or a tint laid behind the page is no piece of it.
@@ -1941,6 +2077,8 @@ const far = (part: Element) => {
       if (pick(style.backgroundAttachment, i) === 'fixed' && fit.size === 'auto') fit.size = 'cover';
       const src = urlOf(image);
       if (src) into.push({ ...at, kind: 'image', src: this.address(src), fit, r });
+      // A shade pinned to the window is one shade behind everything that has it, so each part shows its own stretch of the page's.
+      else if (image.includes('gradient(') && element && element !== realm.doc.body && !common.turn && pick(style.backgroundAttachment, i) === 'fixed' && look(realm.doc.body).backgroundImage.includes(image)) into.push({ ...at, ...this.boxOf(realm.doc.body.getBoundingClientRect()), clips: [...at.clips, { ...box, r, turn: null }], kind: 'fill', paint: image, r: FLAT, fit });
       else if (image.includes('gradient(')) into.push({ ...at, kind: 'fill', paint: image, r, fit });
       else if (element && !this.remarks.includes(`background ${image.slice(0, 24)}`)) this.remarks.push(`background ${image.slice(0, 24)}`);
     }
@@ -2250,6 +2388,7 @@ const far = (part: Element) => {
     const stroke = parseFloat(width) > 0 && !isClear(tint) ? { color: tint, width: parseFloat(width) } : undefined;
     if (isClear(paint) && !stroke) return;
     const size = parseFloat(style.fontSize);
+    const tuned = style.fontVariationSettings !== 'normal' || style.fontOpticalSizing === 'none' || style.fontFeatureSettings !== 'normal';
     const rtl = style.direction === 'rtl';
     // An ellipsis stands in for whatever doesn't fit.
     const cutOff = style.textOverflow === 'ellipsis' && style.overflowX !== 'visible' && parent.scrollWidth > parent.clientWidth + 1;
@@ -2287,6 +2426,12 @@ const far = (part: Element) => {
         box = { x: seen.x + (seen.w - w) / 2, y: seen.y + (seen.h - h) / 2, w, h };
       }
       const baseline = box.y + (box.h - metrics.ascent - metrics.descent) / 2 + metrics.ascent;
+      // A canvas knows nothing of a font's finer settings. Where they make a word wider or narrower, its letters are set to fit.
+      let apart = spacing;
+      if (tuned && !places && !state.turn && text.length > 1) {
+        const by = (box.w - widthOf(cased(text, style.textTransform), font, spacing)) / [...text].length;
+        if (Math.abs(by) > 0.04 && Math.abs(by) < size * 0.12) apart = `${(parseFloat(spacing) + by).toFixed(3)}px`;
+      }
       if (box.x + box.w > limit) {
         const room = limit - box.x;
         while (text && widthOf(`${text}…`, font, spacing) > room) text = text.slice(0, -1);
@@ -2296,7 +2441,7 @@ const far = (part: Element) => {
       }
       const op: Extract<Op, { kind: 'text' }> = {
         ...this.common(box, state), kind: 'text', text: cased(text, style.textTransform), font, paint,
-        over: ink?.box ?? null, stroke, spacing, baseline, ...(places && { places }), lines: linesOf(state.deco ?? style, baseline, size), rtl
+        over: ink?.box ?? null, stroke, spacing: apart, baseline, ...(places && { places }), lines: linesOf(state.deco ?? style, baseline, size), rtl
       };
       // An underline runs on under the space between two words.
       if (before?.lines.length && op.lines.length && Math.abs(before.baseline - baseline) < 1 && box.x > before.x) for (const line of before.lines) line.w = box.x - before.x;
@@ -2363,7 +2508,7 @@ const far = (part: Element) => {
       // Nor does one in front of the name in figures of another script, which is there as an ornament.
       const plain = text.replace(/[\u200b#¶]/g, '').replace(/\s+/g, ' ').trim().replace(/^(?![0-9])\p{Nd}+\s+/u, '');
       // Dashes round it are ornament. Said several times over, as for letters that roll when pointed at, it is one name.
-      const bare = plain.replace(/^[-–—•·|/\\]+\s+|\s+[-–—•·|/\\]+$/g, '');
+      const bare = plain.replace(/^[-–—•·*›»→|/\\]+\s+|\s+[-–—•·*›»→|/\\]+$/g, '');
       const line = bare.replace(/(?<=^|[\s.!?])(\S.{2,}?\S)(?:\s*\1)+(?=$|[\s\p{Lu}])/gu, '$1').trim();
       if (line.length <= 18) return line;
       const cut = line.slice(0, 18);
@@ -2397,6 +2542,8 @@ const far = (part: Element) => {
     }
     const seenHead = (h: Element) => {
       const own = look(h);
+      // Only for those who listen.
+      if (own.clip.startsWith('rect(') || /inset\((50|100)%/.test(own.clipPath)) return false;
       // One drawn much smaller than it is set is part of a picture, such as a phone with a song playing.
       if (h.getBoundingClientRect().height < (h as HTMLElement).offsetHeight * zoomOf(h) * 0.75) return false;
       return h.getClientRects().length && own.visibility === 'visible' && h.getBoundingClientRect().height > 8 && h.getBoundingClientRect().width > 4 && !h.closest('nav,footer,dialog,aside');
@@ -2512,6 +2659,17 @@ const far = (part: Element) => {
       // Among parts that do have headings, only words that look like one.
       return named.filter((one) => one.strong && one.at.matches('section') && beside.has(around(one.at)!));
     };
+    /** The picture a title is written under, on one card with it: what the title names starts there. */
+    const captions = new Map<Element, Box>();
+    const pictured = (h: Element): Box | null => {
+      const own = h.getBoundingClientRect();
+      for (let card = h.parentElement, i = 0; card && card !== scope && i < 5; card = card.parentElement, i++) {
+        if (card.querySelectorAll('h1,h2').length > 1) return null;
+        const picture = [...card.querySelectorAll('img,video,canvas')].map((one) => one.getBoundingClientRect()).find((box) => box.height > 120 && box.width > 160 && box.bottom <= own.top + 8 && own.top - box.bottom < 90 && box.left < own.right && box.right > own.left);
+        if (picture && card.getBoundingClientRect().height < this.scroller.view * 1.6) return this.boxOf(picture);
+      }
+      return null;
+    };
     if (!settings.sections) {
       // The site's own menu knows its sections best.
       const seen = new Set<Element>();
@@ -2537,7 +2695,11 @@ const far = (part: Element) => {
           if (name && kinds.has(h.tagName) && ![...seen].some((target) => target.contains(h) || h.contains(target) || beside(h, target)) && !found.some((s) => Math.abs(s.y - y) < 90)) found.push({ name, y, at: h });
         }
       } else {
-        found = heads.map((h) => ({ name: neat(titled(h)), y: topOf(h) - 24, at: h as Element | undefined })).filter((s) => s.name);
+        found = heads.map((h, i) => {
+          const above = i || !h.matches('h1') ? pictured(h) : null;
+          if (above) captions.set(h, above);
+          return { name: neat(titled(h)), y: (above?.y ?? topOf(h)) - 24, at: h as Element | undefined };
+        }).filter((s) => s.name);
         if (found.length < 3) found.push(...spoken(found));
         // A page of few headings is told by its next smaller ones, as long as they don't sit in a grid of many alike.
         let best: typeof found = [];
@@ -2824,6 +2986,11 @@ const far = (part: Element) => {
       return box.y < 120 && box.h < 160 ? [box] : [];
     });
     const targets = (at: Element | undefined, top: number, end: number, opening: boolean): Target[] => {
+      const shown = at && !opening && captions.get(at);
+      if (shown) {
+        const y = shown.y + Math.min(shown.h / 2, 150);
+        return [{ x: Math.max(0, shown.x) - 4 - width / 2, y, h: 0, pale: paleAt(shown.x - 14, y) }];
+      }
       const found = listed(at, top, end, opening);
       const head = opening ? null : at && (at.matches('h1,h2,h3,h4,h5,h6') ? at : at.querySelector('h1,h2,h3,h4,h5,h6'));
       const laid = head && overlaid(head, end);
@@ -2882,8 +3049,8 @@ const far = (part: Element) => {
       }
       if (!main.length) {
         // A section that is one picture or chart.
-        const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.h > 120 && op.x < width * 0.2 && op.y >= from - 2 && op.y + op.h <= end + 30);
-        if (picture) return [{ x: picture.x - 4 - width / 2, y: picture.y + picture.h / 2, h: 0, pale: paleAt(picture.x - 14, picture.y + picture.h / 2) }];
+        const picture = this.raw.find((op) => op.kind === 'image' && op.w > width * 0.4 && op.h > 120 && op.x < width * 0.2 && !(op.live && op.w > width * 1.1) && op.y >= from - 2 && op.y + op.h <= end + 30);
+        if (picture) return [{ x: Math.max(0, picture.x) - 4 - width / 2, y: picture.y + picture.h / 2, h: 0, pale: paleAt(picture.x - 14, picture.y + picture.h / 2) }];
       }
       // A wide picture in a row of its own is an item too; one from edge to edge is scenery.
       if (main.length) {

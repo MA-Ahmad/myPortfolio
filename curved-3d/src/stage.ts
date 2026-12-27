@@ -225,6 +225,13 @@ export class Stage {
     held.at = { left, width, view: this.scroller.width };
   }
 
+  /** Lets it take the width of the page that has arrived. True if that may change anything. */
+  loosen() {
+    if (!held.at || held.at.loose) return false;
+    held.at.loose = true;
+    return true;
+  }
+
   /** The page has been read with what was waiting to come in: that sets off now. What was leaving is gone. */
   private enter() {
     const { acts } = this;
@@ -358,7 +365,7 @@ export class Stage {
     const { shared, pictures } = this;
     const half = scan.width / 2;
     const across = scan.width + scan.gutter * 2;
-    if (wide && wide < scan.width && this.open > 0.9 && !this.reduced) this.widened = { from: wide, at: performance.now() };
+    if (wide && wide !== scan.width && this.open > 0.9 && !this.reduced) this.widened = { from: wide, at: performance.now() };
     const base: Uniforms = { ...shared, uHalf: { value: half }, uGutter: { value: scan.gutter }, uShadow: { value: 0 } };
     const objects: (Mesh | LineSegments)[] = [];
 
@@ -658,7 +665,7 @@ export class Stage {
     (shared.uRange.value as Vector2).set(path.top, path.bottom);
   }
 
-  /** Lets the sheet out to the sides, and the camera back, when a wider page has come. */
+  /** Lets the sheet out to the sides, and the camera back, when a wider page has come, and in again for a narrower one. */
   private widen(now: number) {
     const { path, view, scan, shared, widened } = this;
     const k = Math.min(1, (now - widened.at) / WIDEN_MS);
@@ -731,6 +738,12 @@ export class Stage {
     const found = this.scan.ops.find(({ mover }) => mover?.ride && px >= mover.box.x && px <= mover.box.x + mover.box.w && py >= mover.box.y && py <= mover.box.y + mover.box.h);
     const window = found?.mover!.ride!.window as HTMLElement | undefined;
     return window && window.scrollWidth > window.clientWidth + 8 && /auto|scroll/.test(getComputedStyle(window).overflowX) ? window : null;
+  }
+
+  /** Where a point of the screen is in the window of the page underneath. */
+  beneath(point: { x: number; y: number }) {
+    const { x, s } = this.path.unproject(point.x, point.y, 0);
+    return { x: x + this.scan.width / 2 + this.scan.left, y: s + this.middle - this.scan.parts[0].shift - this.scroller.top };
   }
 
   /** Whether an element is part of a carousel. */

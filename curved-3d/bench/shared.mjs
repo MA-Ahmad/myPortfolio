@@ -42,6 +42,15 @@ const CDN = [[/^https:\/\/use\.fontawesome\.com\/releases\/v[^/]+\/(.*)$/, (m) =
 const kept = join(disk, '_kept');
 const keep = (url) => join(kept, createHash('sha1').update(url).digest('hex'));
 
+// Text sent without its charset comes back from the browser with every byte taken for a letter.
+const LATIN = new Map(Array.from({ length: 32 }, (_, i) => [new TextDecoder('windows-1252').decode(new Uint8Array([128 + i])), 128 + i]));
+const right = (body, headers) => {
+  const type = headers['content-type'] ?? '';
+  if (!/text|json|javascript/.test(type) || /charset/i.test(type)) return body;
+  const text = body.toString('utf8');
+  return /â€|â†|Ã[\u0080-\u00bf]|Â[\u0080-\u00bf]/.test(text) ? Buffer.from([...text].map((c) => (LATIN.has(c) ? LATIN.get(c) : c.charCodeAt(0)))) : body;
+};
+
 /** The kit at /__curved/, copies of what a cloud container can't reach, and of what live sites sent before. */
 export async function wire(target) {
   await target.route(/^https:\/\//, async (route) => {
@@ -55,7 +64,7 @@ export async function wire(target) {
     if (size) return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${size[1]}" height="${size[2]}"><rect width="100%" height="100%" fill="#dee2e6"/><text x="50%" y="55%" text-anchor="middle" font-family="sans-serif" font-size="60" fill="#6c757d">${size[1]} x ${size[2]}</text></svg>` });
     const file = keep(route.request().url());
     if (route.request().method() === 'GET' && !route.request().headers().range && existsSync(`${file}.json`)) {
-      return route.fulfill({ ...JSON.parse(readFileSync(`${file}.json`, 'utf8')), body: readFileSync(file) });
+      return route.fulfill({ ...JSON.parse(readFileSync(`${file}.json`, 'utf8')), body: right(readFileSync(file), JSON.parse(readFileSync(`${file}.json`, 'utf8')).headers) });
     }
     return route.continue();
   });
@@ -69,7 +78,7 @@ export async function wire(target) {
     const body = response.status() === 200 ? await response.body().catch(() => null) : Buffer.alloc(0);
     // The browser hands these over as text when they are sent as such, which spoils them.
     if (!body || (/text\/plain/.test(headers['content-type']) && /\.(riv|lottie|glb|bin)$/.test(url))) return;
-    writeFileSync(file, body);
+    writeFileSync(file, right(body, headers));
     writeFileSync(`${file}.json`, JSON.stringify({ status: response.status(), headers }));
   });
   // Asked for last, so it is tried first.

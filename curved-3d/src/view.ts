@@ -227,6 +227,17 @@ export class View {
     this.land();
   };
 
+  /** Another page is on the sheet: gone past once, it gets a sheet of its own width. */
+  private async arrived() {
+    const at = this.went;
+    await this.sweep();
+    if (at !== this.went || this.abort.signal.aborted || this.acts.leaves) return;
+    // The new page may have a room for its scroll bar where the one before had none.
+    this.unbar();
+    this.unbar = barless();
+    if (this.stage.loosen()) this.again(false, true);
+  }
+
   /** How often the walk below was cut short. */
   private woken = 0;
   /** When it last took the page somewhere. */
@@ -331,6 +342,7 @@ export class View {
     this.abort.abort();
     clearTimeout(this.timer);
     clearTimeout(this.syncing);
+    clearTimeout(this.naming);
     this.waits.forEach(clearTimeout);
     this.observers.forEach((o) => o.disconnect());
     this.twins.dispose();
@@ -462,7 +474,7 @@ export class View {
       this.busy = changed && !force && !soon ? Math.min(5, this.busy + 1) : 0;
       if (changed) this.arrange();
       this.land();
-      if (changed && performance.now() - this.went < 5000) void this.sweep();
+      if (changed && performance.now() - this.went < 5000) void this.arrived();
     }, due - now);
   };
 
@@ -492,7 +504,7 @@ export class View {
     this.coming = false;
     if (changed) this.arrange();
     this.land();
-    if (performance.now() - this.went < 5000) void this.sweep();
+    if (performance.now() - this.went < 5000) void this.arrived();
   }
 
   /** Everything that was on its way has come to rest. */
@@ -519,7 +531,7 @@ export class View {
     this.address = location.href;
     if (was.pathname === is.pathname && was.search === is.search) return;
     this.went = performance.now();
-    this.busy = 0;
+    this.busy = this.named = 0;
     this.stage.hold();
     this.acts.wake(3000);
     this.overlay.leave();
@@ -533,8 +545,19 @@ export class View {
     if (inCarousel(target) || this.stage.carries(target)) return false;
     const how = stir(target, (region) => this.stage.flat(region));
     if (how === 'found') this.again(false, true);
+    // A title that writes itself letter by letter gives its section a name once it is done, and one that never is keeps the one it has.
+    if (how === 'known' && this.named < 3 && target.closest('h1,h2')) {
+      clearTimeout(this.naming);
+      this.naming = window.setTimeout(() => {
+        this.named++;
+        this.again(true, true);
+      }, 900);
+    }
     return how === 'known';
   }
+
+  private naming = 0;
+  private named = 0;
 
   /** After a press: at once, and again as whatever it set off comes to rest. */
   private answer(leads = false) {
@@ -646,8 +669,19 @@ export class View {
         row.style.removeProperty('scroll-snap-type');
       }, 180);
     };
+    /** A page of a single screen that turns the wheel into something of its own, such as columns that run on for ever, still gets it. */
+    const pass = (event: MouseEvent, deltaX: number, deltaY: number) => {
+      if (this.scroller.most >= 4 || this.fronts.open) return;
+      const { x, y } = stage.beneath(pointOf(event));
+      const under = document.elementsFromPoint(x, y).find((one) => !this.host.contains(one)) ?? document.body;
+      let box: Element | null = under;
+      while (box && !(box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+      const free = under.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, composed: true, deltaX, deltaY, clientX: x, clientY: y, view: window }));
+      if (free && box && box !== document.documentElement && box !== document.body) box.scrollBy({ top: deltaY, behavior: 'instant' });
+    };
     root.addEventListener('wheel', (event) => {
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2) across(event.deltaX, pointOf(event));
+      pass(event, event.deltaX, event.deltaY);
     }, { signal, passive: true });
     let finger: { x: number; y: number; sideways: boolean } | null = null;
     root.addEventListener('touchstart', ({ touches: [touch] }) => (finger = { x: touch.clientX, y: touch.clientY, sideways: false }), { signal, passive: true });
