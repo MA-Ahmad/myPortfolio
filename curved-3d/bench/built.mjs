@@ -411,6 +411,11 @@ const PAGES = {
     run: [(tab) => tab.evaluate(() => __curved3d.stage.scan.ops.filter((o) => (o.text === '1' || o.text === '2' || o.text === 'Copied') && o.alpha > 0.1 && o.h > 14 && !o.turn).length)],
     good: (now, [n]) => n === 0 && /Card 0/.test(now.words)
   },
+  // A menu item whose coloured face is laid behind its words by an element of its own: the words are on it, not under it.
+  faced: {
+    html: page(`<nav style="padding:20px 200px"><a href="#a" style="display:inline-grid;padding:0"><i style="grid-area:1/1;background:#cde;border-radius:4px"></i><span style="grid-area:1/1;position:relative;padding:4px 12px">Faced</span></a> <a href="#b">Bare</a></nav><main><h1>Face</h1>${filler}</main>`),
+    good: (now) => now.solids > 0 && /Faced/.test(now.words) && !/Faced/.test(now.raised) && /Bare/.test(now.raised)
+  },
   // Words at both edges of the window, on a page whose middle is a column: all of it is there.
   edges: {
     html: page(`<header style="display:flex;justify-content:space-between;padding:20px"><b>Leftmost</b><b>Rightmost</b></header><main style="margin-left:80px"><h1>Edges</h1>${filler}</main>`),

@@ -574,12 +574,12 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
   };
 }
 
-/** What waits below the window drawn very small and out of sight, to grow as it is scrolled to, is read as large as it will be. */
+/** What waits drawn very small and out of sight, mostly below the window, to grow as it is scrolled to, is read as large as it will be. */
 function tiny(scroller: Scroller) {
   const back: (() => void)[] = [];
   for (const part of scroller.root.querySelectorAll<HTMLElement>('[style*="scale("][style*="opacity: 0"]')) {
     const { transform, opacity } = part.style;
-    if (parseFloat(opacity) > 0.02 || !(parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1') < 0.7) || part.getBoundingClientRect().top < scroller.view * 0.9) continue;
+    if (parseFloat(opacity) > 0.02 || !(parseFloat(/scale\(([\d.]+)/.exec(transform)?.[1] ?? '1') < 0.7) || part.getBoundingClientRect().top < scroller.view * 0.2) continue;
     // A slide in a stack of them, or the other of two icons in one place, is small because its turn hasn't come.
     if (/rotate/.test(transform) || part.style.zIndex || part.offsetHeight < 40 || /absolute|fixed/.test(look(part).position) || part.closest('nav,button')) continue;
     let up: Element | null = part.parentElement;
@@ -2437,6 +2437,12 @@ const far = (part: Element) => {
     if (field || state.solid?.link === state.link || inverse(state)) return 0;
     // Stretched over the card it is on: the card answers to it, whole.
     const [own, card] = [this.links[state.link], state.solid];
+    // Nor do they stand up from under a face laid behind them in the same place, which lifts them with it.
+    const faces = this.solids.filter((one) => one.element !== element && element.contains(one.element) && !one.element!.contains(parent));
+    if (faces.length) {
+      const { x, y, w, h } = this.boxOf(parent.getBoundingClientRect());
+      if (faces.some((one) => x + w / 2 > one.x && x + w / 2 < one.x + one.w && y + h / 2 > one.y && y + h / 2 < one.y + one.h)) return 0;
+    }
     if (card && own.w * own.h > card.w * card.h * 0.8) {
       if (card.link < 0) card.link = state.link;
       return 0;
