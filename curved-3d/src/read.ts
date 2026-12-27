@@ -1294,8 +1294,8 @@ class Reader {
     let spans: { from: number; to: number; y: number; much: number; text: boolean; op: Op; off: boolean }[] = [];
     for (const op of this.raw) {
       if (op.alpha < 0.25 || op.y + op.h <= 0) continue;
-      if (op.mover?.again) {
-        // A part that is drawn apart is as wide as what is in it, however wide its box.
+      if (op.mover?.again && op.w > view * 0.9) {
+        // A part as wide as the window that is drawn apart is as wide as what is in it.
         const { box } = op.mover;
         const inner = op.mover.ops.filter((one) => one.alpha > 0.25 && one.kind !== 'shadow' && (one.kind !== 'fill' || !isClear(one.paint)) && one.w < view * 0.9).map(cutTo).filter((one) => one.w > 1 && one.h > 1);
         const [from, to] = [Math.max(box.x, Math.min(...inner.map((one) => one.x))), Math.min(box.x + box.w, Math.max(...inner.map((one) => one.x + one.w)))];

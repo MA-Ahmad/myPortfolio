@@ -836,14 +836,15 @@ export class Stage {
   }
 
   /** Whether nothing stands up where an element of the page is. */
-  flat(element: Element) {
+  flat(element: Element, target = element) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     if (this.scan.ops.some((op) => op.mover?.slides && element.contains(op.mover.element))) return false;
     const down = onSheet(this.scan.holds, this.scroller.top) + this.scan.parts[0].shift;
     const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
-    // What stands up in a part that the browser draws lies down for that; only what is no part of it is in its way.
+    // What moves itself lies down where the browser draws it; what stands beside it doesn't, and is in its way.
     const own = mayLive(element);
-    const mine = (one: Element | undefined) => own && !!one && element.contains(one);
+    const moves = target.closest('svg') ?? target;
+    const mine = (one: Element | undefined) => own && !!one && element.contains(one) && (one.contains(moves) || moves.contains(one));
     return !this.scan.cuts.some((cut) => inside(cut.op) && !mine(cut.op.element)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !mine(s.element) && !(s.w > right - left && s.h > bottom - top));
   }
 

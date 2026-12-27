@@ -420,6 +420,35 @@ const PAGES = {
   edges: {
     html: page(`<header style="display:flex;justify-content:space-between;padding:20px"><b>Leftmost</b><b>Rightmost</b></header><main style="margin-left:80px"><h1>Edges</h1>${filler}</main>`),
     good: (now) => now.width > 1150 && /Leftmost/.test(now.words) && /Rightmost/.test(now.words)
+  },
+  // The page scrolls in a box, and its side menu begins only below the bar at the top.
+  below2: {
+    html: page(`<div style="display:flex;flex-direction:column;height:100vh;overflow:hidden"><header style="height:64px;padding:16px">Brand</header><div style="display:flex;flex:1;min-height:0"><div style="width:220px;background:#eee"><nav style="height:100%;overflow-y:auto"><a href="#a">Games</a><br><a href="#b">Support</a></nav></div><div style="flex:1;overflow-y:auto"><main style="width:auto;padding:20px"><h1>Wins</h1>${filler}${filler}${filler}</main></div></div></div>`),
+    good: (now) => /Games/.test(now.words) && /Support/.test(now.words) && now.links.includes('Games')
+  },
+  // A small drawing that moves on by itself beside a mark that stands up: the mark goes on standing.
+  beside: {
+    html: page(`<main><div style="display:grid;height:260px;position:relative"><svg id="mark" width="300" height="160"><path d="M10 150V10l70 90 70-90v140" fill="#fff" stroke="#111" stroke-width="3"/></svg><h2>Standing</h2><div style="position:absolute;right:0;top:0"><svg width="60" height="60"><path id="leg" stroke="#c00"/></svg></div></div>${filler}</main><script>const f=()=>{leg.setAttribute('d','M5 5L50 '+(30+Math.sin(performance.now()/200)*20));requestAnimationFrame(f)};f()</script>`),
+    good: (now) => /Standing/.test(now.raised) && /More/.test(now.raised)
+  },
+  // Parts that never rest: they are on the sheet, and once it is closed the page lies as it did, with no trace of us.
+  back: {
+    html: page(`<main><h1>Alive</h1><div class="card" id="part"><h3 id="turn">Turning</h3><p>${words}</p></div>${filler}</main><script>const f=()=>{turn.style.transform='translateX('+Math.sin(performance.now()/300)*40+'px)';requestAnimationFrame(f)};f()</script>`),
+    run: [
+      (tab) => tab.evaluate(async () => {
+        const lies = () => ['part', 'turn'].map((id) => document.getElementById(id)).map((el) => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].join());
+        const during = lies();
+        const live = __curved3d.stage.strips.all.filter((s) => s.live && !s.live.dead).length;
+        const scan = __curved3d.stage.scan.ops.length;
+        view.close();
+        await new Promise((done) => setTimeout(done, 3500));
+        const after = lies();
+        await view.open();
+        await new Promise((done) => setTimeout(done, 3000));
+        return { live, same: during.join() === after.join(), scan, after, during };
+      })
+    ],
+    good: (now, [seen]) => seen.same && /Turning/.test(now.words)
   }
 };
 

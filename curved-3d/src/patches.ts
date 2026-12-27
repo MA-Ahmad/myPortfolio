@@ -23,16 +23,17 @@ export const hush = (ms: number) => (quiet = Math.max(quiet, performance.now() +
 
 const small = (box: DOMRect, win: Window) => box.width >= 4 && box.height >= 4 && box.height <= Math.max(420, Math.min(640, win.innerHeight * 0.7)) && box.width * box.height <= Math.min(420_000, win.innerWidth * win.innerHeight * 0.35);
 
-function regionOf(target: Element): Element | null {
+function regionOf(target: Element, drawn = false): Element | null {
   const win = target.ownerDocument.defaultView!;
   const html = target.closest('svg')?.parentElement ?? target;
   // What changes may itself be gone in a moment; what holds it stays.
-  let at = html.parentElement;
+  // A drawing that moves on stays, and so does what holds it.
+  let at = drawn ? html : html.parentElement;
   while (at && (at.matches('span,b,i,em,strong,small,a,button') || unfit.has(at) || !at.getClientRects().length)) at = at.parentElement;
   if (!at || at.matches('body,html,main')) return null;
   let box = at.getBoundingClientRect();
   if (!small(box, win)) return null;
-  for (let up = at.parentElement; up && !up.matches('body,html,main,header,nav,section,article,footer,li,a,button'); up = up.parentElement) {
+  for (let up = drawn ? null : at.parentElement; up && !up.matches('body,html,main,header,nav,section,article,footer,li,a,button'); up = up.parentElement) {
     const wider = up.getBoundingClientRect();
     const { backgroundColor, borderTopWidth, boxShadow } = win.getComputedStyle(up);
     if (!small(wider, win) || wider.height > box.height * 1.25 + 8 || boxShadow !== 'none' || borderTopWidth !== '0px' || !/transparent|, 0\)$/.test(backgroundColor)) break;
@@ -50,8 +51,9 @@ export const isPatch = (element: Element) => patches.has(element);
 /**
  * Something about `target` changed by itself. `known` when it lies in a patch, which will be painted again;
  * `found` when that made one, and the page has to be read for it. `flat` says whether nothing stands up there.
+ * Something `drawn` that moves on by itself never lays down what stands beside it.
  */
-export function stir(target: Element | null, flat: (region: Element) => boolean): 'known' | 'found' | null {
+export function stir(target: Element | null, flat: (region: Element) => boolean, drawn = false): 'known' | 'found' | null {
   if (!target?.isConnected) return null;
   const now = performance.now();
   const within = patchOf(target);
@@ -69,7 +71,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean)
     return 'found';
   }
   if (now < quiet) return null;
-  const region = regionOf(target);
+  const region = regionOf(target, drawn);
   if (!region) return null;
   const { width: w, height: h } = region.getBoundingClientRect();
   const was = stirs.get(region);
@@ -84,7 +86,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean)
   }
   if (now - was.last > APART_MS) Object.assign(was, { bursts: was.bursts + 1, since: now });
   was.last = now;
-  if (was.bursts < 2 && !(now - was.since > 200 && flat(region))) return null;
+  if (was.bursts < 2 ? !(now - was.since > 200 && flat(region)) : drawn && !flat(region)) return null;
   if (patches.size >= PATCHES) {
     const [oldest] = [...patches].sort((a, b) => a[1].last - b[1].last)[0];
     if (now - patches.get(oldest)!.last < STALE_MS / 2) return null;

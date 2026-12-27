@@ -26,6 +26,7 @@ const refused = new WeakMap<Element, string>();
 /** Parts that wait for a film or a picture of theirs: when to try again, and how often that was done. */
 const waiting = new WeakMap<Element, { at: number; times: number }>();
 const TRIES = 12;
+const bursts = new WeakMap<Element, number>();
 
 /** Before this version a page could bring the tab down with it, by a see-through canvas or a graphics card that starts anew. */
 const SOUND = 159;
@@ -49,6 +50,9 @@ export function mayLive(element: Element) {
 /** Whether it is too early to try one again. */
 export const waits = (element: Element) => performance.now() < (waiting.get(element)?.at ?? 0);
 export const refusedFor = (element: Element) => refused.get(element);
+
+/** Drawing something with a hidden back can bring the tab down (seen in 159 on a menu whose words turn over). */
+const turned = (one: Element) => getComputedStyle(one).backfaceVisibility === 'hidden';
 
 /** Where things lie, to hold against how they lie later. */
 const places = (element: Element) => {
@@ -140,9 +144,13 @@ export class Alive {
       const { width, height } = at.getBoundingClientRect();
       lent.push({ op, at, w: width, h: height, under: over });
     }
+    if (turned(element)) return no('backface');
     for (const one of element.querySelectorAll<HTMLElement>('*')) {
       const { position } = getComputedStyle(one);
       if (position === 'fixed' || position === 'sticky') return no(position);
+      if (turned(one)) return no('backface');
+      // What a component draws within itself can't be told, such as a model in 3D, and that the browser leaves out.
+      if (one.localName.includes('-') || (one.shadowRoot && !roots.has(one))) return no('component');
     }
     const active = document.activeElement;
     const before = places(element);
@@ -256,9 +264,24 @@ export class Alive {
     if (!this.dead) this.canvas.requestPaint();
   }
 
+  private looked = performance.now();
+  /** Whether it can't go on, as something has come into it that must not be drawn this way. */
+  get unsafe() {
+    if (performance.now() - this.looked < 700) return false;
+    this.looked = performance.now();
+    if (![this.element, ...this.element.querySelectorAll('*')].some(turned)) return false;
+    refused.set(this.element, 'backface');
+    return true;
+  }
+
   /** Whether what is in it no longer has the room it had. */
   get burst() {
-    return this.inner.scrollWidth > this.inner.offsetWidth + 1 && getComputedStyle(this.element).overflowX === 'visible';
+    if (this.inner.scrollWidth <= this.inner.offsetWidth + 1 || getComputedStyle(this.element).overflowX !== 'visible') return false;
+    // One that doesn't fit however often it is laid out anew is left to the reader.
+    const times = (bursts.get(this.element) ?? 0) + 1;
+    bursts.set(this.element, times);
+    if (times > 6) refused.set(this.element, 'burst');
+    return true;
   }
 
   dispose() {

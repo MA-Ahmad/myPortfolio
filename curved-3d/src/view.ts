@@ -243,8 +243,8 @@ export class View {
   /** The page has set something in motion in answer to the mouse or a press: from now on that is shown as it goes. */
   private answers = (element: Element) => {
     if (this.host.contains(element) || element === document.body || inCarousel(element) || this.stage.carries(element)) return;
-    if (patchOf(element)) return void stir(element, (region) => this.stage.flat(region));
-    if (answer(element, (region) => this.stage.flat(region))) this.again(false, true);
+    if (patchOf(element)) return void stir(element, (region) => this.stage.flat(region, element));
+    if (answer(element, (region) => this.stage.flat(region, element))) this.again(false, true);
   };
 
   /** Whether the page is being gone past at this moment, and how often that may still be done for this one. */
@@ -694,10 +694,10 @@ export class View {
   }
 
   /** Takes what changed by itself for a part to be drawn apart, if it is one. True when that is all there is to do. */
-  private settle(target: Element) {
+  private settle(target: Element, drawn = false) {
     // What a carousel does to its own slides is followed already.
     if (inCarousel(target) || this.stage.carries(target)) return false;
-    const how = stir(target, (region) => this.stage.flat(region));
+    const how = stir(target, (region) => this.stage.flat(region, target), drawn);
     if (how === 'found') this.again(false, true);
     // A title that writes itself letter by letter gives its section a name once it is done, and one that never is keeps the one it has.
     if (how === 'known' && this.named < 3 && target.closest('h1,h2')) {
@@ -1001,7 +1001,9 @@ export class View {
       }).filter((r) => {
         const target = (r.target.nodeType === 1 ? r.target : r.target.parentElement) as Element | null;
         if (!target || this.host.contains(target) || target === document.documentElement || target === document.body) return true;
-        return !this.settle(r.type === 'childList' ? (target.firstElementChild ?? target) : target);
+        // A drawing that moves on is a part of its own where nothing stands up beside it, and else no news.
+        const drawn = r.type === 'attributes' && DRAWN.includes(r.attributeName!);
+        return !this.settle(r.type === 'childList' ? (target.firstElementChild ?? target) : target, drawn) && !drawn;
       });
       if (records.some((r) => !this.host.contains(r.target) && !(r.target as Element).closest?.('[data-curved-3d-ignore]'))) {
         // Another page of the site opened in place of this one: at once, as on the page itself.

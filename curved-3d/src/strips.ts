@@ -330,7 +330,7 @@ export class Strips {
     const { element } = mover;
     // It was read once, so that it is known what is in it, and had its pictures fetched.
     if (!chunk.map || !element.isConnected || this.passing()) return !!strip.live && !strip.live.dead && !!chunk.map;
-    if (strip.live?.burst) {
+    if (strip.live && (strip.live.unsafe || strip.live.burst)) {
       strip.live.dispose();
       strip.live = null;
     }
