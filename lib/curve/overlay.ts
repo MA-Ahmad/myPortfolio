@@ -57,7 +57,7 @@ export class Overlay {
     g.clearRect(0, 0, view.width, view.height);
     if (frame.wall?.up) this.standing(frame, frame.wall);
     // The rest steps back while the calendar stands.
-    const seen = ramp(open, 0.55, 1) * (1 - ramp(frame.wall?.up ?? 0, 0, 0.45));
+    const seen = ramp(open, 0.55, 1) * (1 - ramp(frame.wall?.up ?? 0, 0, 0.16));
     if (seen <= 0) return void (this.areas = []);
 
     this.measures(frame, seen);

@@ -323,7 +323,7 @@ export const slabVertex = /* glsl */ `${COMMON}${PLACE}
   out float vGrown;
   void main() {
     // Up out of the sheet ahead of the days, and back into it behind them.
-    float grown = 1.0 - pow(1.0 - clamp(uUp * 1.9, 0.0, 1.0), 3.0);
+    float grown = smoothstep(0.05, 0.6, uUp);
     vGrown = grown;
     vAt = vec2(position.x, mix(-1.6, uSize.y * grown, position.y));
     gl_Position = projectionMatrix * modelViewMatrix * vec4(wallAt(vAt, 0.0), 1.0);
