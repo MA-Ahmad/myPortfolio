@@ -63,9 +63,9 @@ export const isPatch = (element: Element) => patches.has(element);
 /**
  * Something about `target` changed by itself. `known` when it lies in a patch, which will be painted again;
  * `found` when that made one, and the page has to be read for it. `flat` says whether nothing stands up there.
- * Something `drawn` that moves on by itself never lays down what stands beside it.
+ * Something `drawn` that moves on by itself never lays down what stands beside it, nor does what is `shy`: the answer to the mouse.
  */
-export function stir(target: Element | null, flat: (region: Element) => boolean, drawn = false): 'known' | 'found' | null {
+export function stir(target: Element | null, flat: (region: Element) => boolean, drawn = false, shy = false): 'known' | 'found' | null {
   if (!target?.isConnected) return null;
   const now = performance.now();
   const within = patchOf(target);
@@ -84,7 +84,7 @@ export function stir(target: Element | null, flat: (region: Element) => boolean,
   }
   if (now < quiet) return null;
   const region = regionOf(target, drawn);
-  if (!region || grows(region)) return null;
+  if (!region || grows(region) || (shy && !flat(region))) return null;
   const { width: w, height: h } = region.getBoundingClientRect();
   const was = stirs.get(region);
   if (!was) {
@@ -116,9 +116,10 @@ const fits = ({ width, height }: DOMRect, win: Window) => width >= 4 && height >
 
 /**
  * The answer of the page to the mouse or a press: whatever it sets in motion there is drawn apart from now on, so that
- * it is seen as it goes. True when that is news, and the page has to be read for it.
+ * it is seen as it goes. `whole` is what the mouse came upon; what only changes colour is `soft`, and leaves what stands as it is.
+ * True when that is news, and the page has to be read for it.
  */
-export function answer(target: Element, flat: (region: Element) => boolean): boolean {
+export function answer(target: Element, flat: (region: Element) => boolean, whole: Element | null = null, soft = false): boolean {
   const win = target.ownerDocument.defaultView!;
   const now = performance.now();
   const own = target.closest('svg') ?? target;
@@ -132,8 +133,9 @@ export function answer(target: Element, flat: (region: Element) => boolean): boo
   };
   let region = [regionOf(target), own.parentElement, own].find((one) => may(one) && holds(one) && flat(one)) ?? null;
   if (!region) {
+    if (soft) return false;
     // A part that stands up, or has pieces on it that do, is left to those; but a card on which several things play at once lies flat for that.
-    for (const [one, at] of scene) if (now - at > 1500 || !one.isConnected) scene.delete(one);
+    for (const [one, at] of scene) if (now - at > 1500 || !one.isConnected || (whole && !whole.contains(one))) scene.delete(one);
     scene.set(own, now);
     if (scene.size < SCENE) return false;
     for (let at = own.parentElement; at && may(at); at = at.parentElement) {

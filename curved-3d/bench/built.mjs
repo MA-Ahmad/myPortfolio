@@ -85,6 +85,36 @@ const mouse = (selector, down = false) => async (tab) => {
   await tab.mouse.up();
 };
 
+/** Moves the mouse over each element in turn, and off again, and keeps how many pieces stand up in all that time. */
+const over = (selector) => async (tab) => {
+  await tab.evaluate(() => {
+    window.counts = new Set();
+    window.counting = setInterval(() => counts.add(__curved3d.stage.scan.solids.map((s) => s.kind + Math.round(s.w)).sort().join() + ' ' + __curved3d.stage.scan.cuts.length), 30);
+  });
+  const many = await tab.evaluate((selector) => document.querySelectorAll(selector).length, selector);
+  for (let i = 0; i < many; i++) {
+    const at = await tab.evaluate(([selector, i]) => {
+      const { stage } = __curved3d;
+      const { left, top, width, height } = document.querySelectorAll(selector)[i].getBoundingClientRect();
+      const [x, y] = [left + width / 2 - stage.scan.left, top + document.scrollingElement.scrollTop + height / 2];
+      let best = [1e9];
+      for (let sy = 40; sy < innerHeight; sy += 6) for (let sx = 100; sx < innerWidth; sx += 8) {
+        const { x: px, s } = stage.path.unproject(sx, sy, 0);
+        const off = Math.hypot(px + stage.scan.width / 2 - x, s + stage.middle - y);
+        if (off < best[0]) best = [off, sx, sy];
+      }
+      return best.slice(1);
+    }, [selector, i]);
+    await tab.mouse.move(...at, { steps: 6 });
+    await tab.waitForTimeout(700);
+  }
+  await tab.mouse.move(20, 300);
+  await tab.waitForTimeout(3200);
+  return tab.evaluate(() => (clearInterval(counting), { ways: [...counts] }));
+};
+/** A picture painted on the spot: a disc on a ground of one colour, or a scene that has none. */
+const painted = `<script>for(const img of document.querySelectorAll('img[data-ground]')){const c=document.createElement('canvas');c.width=250;c.height=150;const g=c.getContext('2d');g.fillStyle=img.dataset.ground;g.fillRect(0,0,250,150);if(img.dataset.sky){g.fillStyle=img.dataset.sky;g.fillRect(0,0,250,70)}g.fillStyle='#d55';g.beginPath();g.arc(125,75,40,0,7);g.fill();img.src=c.toDataURL()}</script>`;
+
 const PAGES = {
   window: {
     html: page(`<main><h1>A window</h1><button id="open">Open it</button>${filler}</main><script>open=document.getElementById('open');open.onclick=()=>{const w=document.createElement('div');w.id='w';w.style.cssText='position:fixed;inset:0;background:#0008';w.innerHTML='<div role=dialog style="position:absolute;left:30%;top:20%;width:40%;background:#fff;padding:20px">Hello <button id=shut>Shut</button></div>';w.querySelector('button').onclick=()=>w.remove();document.body.append(w)}</script>`),
@@ -475,6 +505,40 @@ const PAGES = {
       })
     ],
     good: (now, [seen]) => seen.same && /Turning/.test(now.words)
+  },
+  // Cards that change under the mouse: a ground of their own, a picture that grows in its frame and gets its colours.
+  // They stand as they stood, no piece comes or goes, and all pictures of the list stand alike, whatever their ground.
+  under: {
+    html: page(`<main><h1>Cards</h1><ul>${['#101014', '#3a1', '#101014', '#07c', '#101014', '#a3c'].map((c, i) => `<li><div class="frame"><img data-ground="${c}" ${i % 2 ? 'data-sky="#eee"' : ''} width="250" height="150"></div><h3>Card ${i}</h3><p>Some words on it.</p><a href="#${i}"></a></li>`).join('')}</ul>${filler}</main>${painted}`, 'body{background:#0f0f13;color:#eee}ul{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:0;list-style:none}li{position:relative;padding:8px;transition:background-color .15s}li:hover{background:#24242c}.frame{width:250px;height:150px;overflow:hidden;border-radius:12px}img{display:block;filter:grayscale(1);transition:transform .4s,filter .4s}li:hover img{transform:scale(1.08);filter:none}li a{position:absolute;inset:0}'),
+    run: [over('li')],
+    good: (now, [{ ways }]) => ways.length === 1 && ways[0].split('image250').length === 7
+  },
+  // Pictures of one list: two on the very colour of the page, one see-through in a frame, and three that have an edge
+  // of their own. All of them stand. The same see-through picture by itself, without a frame, doesn't.
+  alike: {
+    html: page(`<main><h1>Alike</h1><ul>${['#fff', '#07c', '', '#a3c', '#fff', '#3a1'].map((c, i) => `<li><div style="position:relative;width:250px;height:150px"><img data-ground="${c || 'transparent'}" ${i % 2 ? 'data-sky="#eed"' : ''} width="250" height="150">${c ? '' : '<div style="position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 1px #0003"></div>'}</div><h3>Card ${i}</h3></li>`).join('')}</ul><img id="lone" data-ground="transparent" width="250" height="150">${filler}</main>${painted}`, 'ul{display:grid;grid-template-columns:repeat(3,1fr);padding:0;list-style:none}img{display:block}'),
+    good: (now) => now.solids === 6
+  },
+  // A scene that draws itself smaller when the computer is busy, on a canvas stretched to make up for it: it keeps its
+  // size on the sheet, and what of the canvas can't be seen lays nothing down.
+  stretch: {
+    html: page(`<main><h1>Scene</h1><div id="box" style="position:relative;width:500px;height:260px;overflow:hidden"><canvas id="c" width="500" height="260" style="position:absolute;left:0;top:0;width:500px;height:260px"></canvas></div><p>${words.slice(0, 80)}</p><img data-ground="#3a1" data-sky="#eee" width="240" height="140">${filler}</main>${painted}<script>const g=c.getContext('2d');let k=1;setTimeout(()=>{k=.4;c.style.width=500/k+'px';c.style.height=260/k+'px'},6500);const f=()=>{g.clearRect(0,0,500,260);g.fillStyle='rgb(200,'+Math.round(40+Math.sin(performance.now()/200)*30)+',0)';g.fillRect(0,0,500*k,260*k);requestAnimationFrame(f)};f()</script>`),
+    run: [
+      (tab) => tab.evaluate(async () => {
+        await new Promise((done) => setTimeout(done, 5000));
+        const far = () => {
+          const strip = __curved3d.stage.strips.all.find((s) => s.film);
+          const canvas = strip?.chunks[0].map?.image;
+          return canvas ? [...canvas.getContext('2d').getImageData(canvas.width * 0.9, canvas.height * 0.9, 1, 1).data] : [];
+        };
+        const seen = far();
+        __curved3d.view?.again?.(false, true);
+        dispatchEvent(new Event('resize'));
+        await new Promise((done) => setTimeout(done, 3000));
+        return { stretched: c.offsetWidth, seen, stands: __curved3d.stage.scan.solids.some((s) => s.element.tagName === 'IMG') };
+      })
+    ],
+    good: (now, [seen]) => seen.stretched > 1000 && seen.seen[0] > 150 && seen.seen[3] > 200 && seen.stands
   }
 };
 

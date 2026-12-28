@@ -119,7 +119,8 @@ export class Strips {
       while (on && !standing.has(on)) on = on.on;
       // One that wanders about on the page by itself goes over the cards it was laid over, not in under them.
       if (!mover.ride && !on && mover.box.w * mover.box.h < scan.width * 1600) {
-        const under = ledge(mover.box, scan.solids, (solid) => first(solid.element) < i, 1);
+        // By its own size, not by the room it is given to grow in.
+        const under = ledge(mover.at ?? mover.box, scan.solids, (solid) => first(solid.element) < i, 1);
         if (under) on = { ...under, top: under.top + 0.6, link: -1 };
       }
       const x = Math.max(0, mover.box.x);

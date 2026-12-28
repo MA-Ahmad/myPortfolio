@@ -19,6 +19,20 @@ const ANSWER_MS = 900;
 type Point = { x: number; y: number };
 export type Under = Point & { element: Element };
 
+/** When the mouse was last on what. */
+const lately = new WeakMap<Element, number>();
+/** How long what it did there may take to go back. */
+const AFTER_MS = 2500;
+
+/** Whether the mouse is on an element or was a moment ago, or on the card it is part of: how it looks now is the answer to that. */
+export function touched(element: Element) {
+  const now = performance.now();
+  for (let at: Element | null = element; at && !at.matches('body,html,main'); at = at.parentElement)
+    // What holds it answers for it too, as far as that is no more than a card.
+    if ((at.hasAttribute(MARK) || now - (lately.get(at) ?? -1e9) < AFTER_MS) && (at === element || at.getBoundingClientRect().height <= 640)) return true;
+  return false;
+}
+
 export class Hovers {
   private sheet: CSSStyleSheet | null = null;
   private bases = '';
@@ -31,12 +45,14 @@ export class Hovers {
   private until = 0;
   private looked = new WeakSet<Animation>();
   private down: Element | null = null;
+  /** The outermost of what the mouse came upon last. */
+  whole: Element | null = null;
 
   constructor(
     /** What the page shows may have changed. */
     private changed: () => void,
     /** This element was set in motion in answer to the mouse. */
-    private moved: (element: Element) => void
+    private moved: (element: Element, soft: boolean) => void
   ) {}
 
   /** Whether something that moves now most likely does so because of the mouse or a press. */
@@ -76,6 +92,14 @@ export class Hovers {
     const gone = this.chain.filter((one) => !next.includes(one));
     const come = next.filter((one) => !this.chain.includes(one));
     [this.on, this.chain] = [under, next];
+    // What was come upon as a whole, a card most often: moving about in it changes nothing.
+    const whole = come.findLast((one) => {
+      const { width, height } = one.getBoundingClientRect();
+      return height <= 640 && width < innerWidth * 0.86 && !one.matches('body,main');
+    });
+    if (whole && !this.whole?.contains(whole)) this.whole = whole;
+    if (this.whole) lately.set(this.whole, performance.now());
+    for (const one of gone) lately.set(one, performance.now());
     steady.touched = under ? performance.now() : 0;
     const hot = !!this.bases && [...gone, ...come].some((one) => one.matches(this.bases));
     for (const one of gone) one.removeAttribute(MARK);
@@ -118,7 +142,7 @@ export class Hovers {
       const { target, getComputedTiming } = animation.effect as KeyframeEffect;
       if (!target || inCarousel(target) || getComputedTiming.call(animation.effect).iterations === Infinity) continue;
       const names = 'transitionProperty' in animation ? [animation.transitionProperty as string] : (animation.effect as KeyframeEffect).getKeyframes().flatMap((frame) => Object.keys(frame));
-      if (names.some((name) => SHAPE.test(name))) this.moved(target);
+      if (names.some((name) => SHAPE.test(name))) this.moved(target, names.every((name) => LOOKS.test(name) || !SHAPE.test(name)));
     }
   }
 
@@ -234,6 +258,8 @@ export class Hovers {
 const HOVER = /(?<!\\):hover\b/;
 const HOVERS = /(?<!\\):hover\b/g;
 /** What can only be shown by drawing the part again while it changes. Colours simply give way to one another. */
+/** Colours that change over what stays as it is: painted anew, they fade over by themselves. */
+const LOOKS = /^(filter|backdropFilter|backdrop-filter)$/;
 const SHAPE = /^(transform|translate|scale|rotate|opacity|filter|backdropFilter|clipPath|width|height|top|left|right|bottom|margin\w*|padding\w*|inset\w*|borderRadius|backgroundPosition\w*|backgroundSize|strokeDash\w*|d|gap|letterSpacing|maskPosition\w*|offsetDistance|stroke-dash\w*|clip-path|background-position\w*|background-size|max-height|max-width|maxHeight|maxWidth|backdrop-filter|margin-\w+|padding-\w+|letter-spacing|--[\w-]+)$/;
 
 const chainOf = (element: Element) => {

@@ -9,7 +9,7 @@ import { inCarousel, noteFade, noteScroll, riding } from './carousels';
 import { nudged } from './live';
 import { Pages } from './pages';
 import { Fronts } from './fronts';
-import { Hovers, type Under } from './hovers';
+import { Hovers, touched, type Under } from './hovers';
 import { Panes } from './panes';
 import { Twins } from './twins';
 import { answer, hush, patchOf, scrub, stir } from './patches';
@@ -241,10 +241,10 @@ export class View {
   }
 
   /** The page has set something in motion in answer to the mouse or a press: from now on that is shown as it goes. */
-  private answers = (element: Element) => {
+  private answers = (element: Element, soft: boolean) => {
     if (this.host.contains(element) || element === document.body || inCarousel(element) || this.stage.carries(element)) return;
     if (patchOf(element)) return void stir(element, (region) => this.stage.flat(region, element));
-    if (answer(element, (region) => this.stage.flat(region, element))) this.again(false, true);
+    if (answer(element, (region) => this.stage.flat(region, element, false), this.hovers.whole, soft)) this.again(false, true);
   };
 
   /** Whether the page is being gone past at this moment, and how often that may still be done for this one. */
@@ -697,7 +697,9 @@ export class View {
   private settle(target: Element, drawn = false) {
     // What a carousel does to its own slides is followed already.
     if (inCarousel(target) || this.stage.carries(target)) return false;
-    const how = stir(target, (region) => this.stage.flat(region, target), drawn);
+    // What changes under the mouse is no habit of the page, and lays nothing down.
+    const shy = touched(target);
+    const how = stir(target, (region) => this.stage.flat(region, target, !shy), drawn, shy);
     if (how === 'found') this.again(false, true);
     // A title that writes itself letter by letter gives its section a name once it is done, and one that never is keeps the one it has.
     if (how === 'known' && this.named < 3 && target.closest('h1,h2')) {
@@ -984,7 +986,7 @@ export class View {
         for (const r of all) {
           if (this.host.contains(r.target) || this.fronts.own(r)) continue;
           if (scrolled && this.along && r.type === 'attributes' && r.target !== document.documentElement && r.target !== document.body && !this.follows.has(r.target as Element) && !inCarousel(r.target as Element) && scrub(r.target as Element)) this.again(false, true);
-          if (this.hovers.answering && r.type === 'attributes' && r.target.nodeType === 1 && /^(style|class|data-state)$/.test(r.attributeName!) && !this.follows.has(r.target as Element) && noteAnswer(r.target as Element)) this.answers(r.target as Element);
+          if (this.hovers.answering && r.type === 'attributes' && r.target.nodeType === 1 && /^(style|class|data-state)$/.test(r.attributeName!) && !this.follows.has(r.target as Element) && noteAnswer(r.target as Element)) this.answers(r.target as Element, false);
           if (r.addedNodes.length) this.acts.enter(r.addedNodes);
           else if (r.attributeName === 'style' && !this.follows.has(r.target as Element)) this.acts.note(r.target as Element);
         }

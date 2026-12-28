@@ -77,6 +77,21 @@ class Reel {
   }
 }
 
+export const sizeOf = (canvas: HTMLElement) => [canvas.offsetWidth, canvas.offsetHeight, canvas.parentElement?.offsetWidth ?? 0, canvas.parentElement?.offsetHeight ?? 0];
+
+/**
+ * A canvas with where it is now. A scene that finds the computer too busy draws itself smaller, into a corner of its
+ * canvas, and has the canvas stretched to make up for it, while what holds it and cuts it to size stays as it was.
+ */
+function asNow(op: Film['op']): Film['op'] {
+  const had = op.size;
+  const canvas = op.live;
+  if (!had?.[0] || !had[1] || !canvas?.offsetWidth || op.turn) return op;
+  const now = sizeOf(canvas);
+  if ((now[0] === had[0] && now[1] === had[1]) || now[2] !== had[2] || now[3] !== had[3]) return op;
+  return { ...op, w: (op.w * now[0]) / had[0], h: (op.h * now[1]) / had[1] };
+}
+
 /** One picture on the sheet that goes on moving, as it does on the page. */
 export type Film = { /** When a canvas was last looked at. */ looked?: number; op: Op & { kind: 'image' }; next: number; rest: number; time: number; ready: boolean; /** What painting it once has lately taken. */ cost: number; paint: (from: Film['op']) => void };
 
@@ -156,7 +171,7 @@ export class Films {
         // One that has not changed for a while is looked at less often.
         film.rest = changed ? 0 : film.rest + 1;
         film.next = at + (film.rest > 6 ? REST_MS : Math.max(STEP_MS, film.cost * SHARE));
-        if (changed) film.paint(film.op);
+        if (changed) film.paint(asNow(film.op));
       }
       // On to the next frame at once, for as long as there are any.
       if (films.length) this.copy();

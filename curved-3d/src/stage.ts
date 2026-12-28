@@ -14,7 +14,7 @@ import { type Mover, everyOp, linkBox, turning } from './movers';
 import { type Pictures, paint, printCuts, reaches, spoilt } from './paint';
 import { Path, type View, shapeFor } from './path';
 import { pixelFragment, pixelVertex } from './pixels';
-import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held, steady, cutTo } from './read';
+import { type Box, type Cut, type Op, type Rgb, type Scan, type Solid, forgetFonts, held, steady, cutTo, framed } from './read';
 import type { Scroller } from './scroller';
 import type { Settings } from './settings';
 import { actFragment, actVertex, cutFragment, cutVertex, groundFragment, groundVertex, HOVERS, lineFragment, lineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
@@ -176,7 +176,7 @@ export class Stage {
     const more = await arrivals(PATIENCE_MS);
     if (this.dead) return false;
     // Read once more now it is known which pictures have a shape of their own.
-    if (more || everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
+    if (more || everyOp(scan.ops).some((op) => op.kind === 'image' && op.src && !op.src.startsWith('data:image/svg') && (pictures.seeThrough(op.src) || pictures.ground(op.src)))) scan = this.pages.read(this.scroller, pictures) ?? scan;
     // It may hold drawings that had to wait for what is in them.
     await pictures.load(everyOp(scan.ops), PATIENCE_MS, this.late);
     if (this.dead) return false;
@@ -836,16 +836,16 @@ export class Stage {
   }
 
   /** Whether nothing stands up where an element of the page is. */
-  flat(element: Element, target = element) {
+  flat(element: Element, target = element, lay = true) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     if (this.scan.ops.some((op) => op.mover?.slides && element.contains(op.mover.element))) return false;
     const down = onSheet(this.scan.holds, this.scroller.top) + this.scan.parts[0].shift;
     const inside = ({ x, y, w, h }: Box) => x + w > left - this.scan.left && x < right - this.scan.left && y + h > top + down && y < bottom + down;
     // What moves itself lies down where the browser draws it; what stands beside it doesn't, and is in its way.
-    const own = mayLive(element);
+    const own = lay && mayLive(element);
     const moves = target.closest('svg') ?? target;
     const mine = (one: Element | undefined) => own && !!one && element.contains(one) && (one.contains(moves) || moves.contains(one));
-    return !this.scan.cuts.some((cut) => inside(cut.op) && !mine(cut.op.element)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !mine(s.element) && !(s.w > right - left && s.h > bottom - top));
+    return !this.scan.cuts.some((cut) => inside(cut.op) && !mine(cut.op.element)) && ![...this.scan.solids, ...this.riders()].some((s) => inside(s) && !mine(s.element) && !(s.element && (s.element === element ? framed.has(element) : s.element.contains(element))) && !(s.w > right - left && s.h > bottom - top));
   }
 
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */

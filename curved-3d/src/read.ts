@@ -8,6 +8,8 @@ import { type Row, carouselOf, restOf, straighten } from './carousels';
 import { MOVERS, type Mover, pagesOf, slideOf, sliding } from './movers';
 import { written } from './written';
 import { acting, leaving } from './acts';
+import { sizeOf } from './films';
+import { touched } from './hovers';
 import { early, isPatch, prune, scaleOf } from './patches';
 import { type Kind, Pieces } from './pieces';
 import { type Pictures, clean } from './paint';
@@ -39,7 +41,7 @@ export type Op =
   | (Common & { kind: 'shadow'; color: string; r: Radii; dx: number; dy: number; blur: number; spread: number; inset: boolean })
   | (Common & { kind: 'ring'; color: string; r: Radii; width: number })
   | (Common & { kind: 'sides'; sides: [Side, Side, Side, Side]; /** Its corners, and how wide each side is whether it is seen or not. */ round?: { r: Radii; by: [number, number, number, number] } })
-  | (Common & { kind: 'image'; src: string; fit: Fit; r: Radii; live?: HTMLCanvasElement | HTMLVideoElement })
+  | (Common & { kind: 'image'; src: string; fit: Fit; r: Radii; live?: HTMLCanvasElement | HTMLVideoElement; /** A canvas's own size as it was read, and that of what holds it. */ size?: number[] })
   | (Common & {
       kind: 'text';
       text: string;
@@ -573,6 +575,13 @@ function loosen(stuck: Element[], across: Lane | null, scroller: Scroller) {
     letGo();
   };
 }
+
+/** What has been read without the mouse on it, and what has stood up. */
+const plain = new WeakSet<Element>();
+const risen = new WeakSet<Element>();
+/** Frames that cut off the pictures in them that stand up, and those pictures. */
+const frames = new WeakMap<Element, { of: Element; lift: number }>();
+export const framed = new WeakMap<Element, Element>();
 
 /** How far beside or below its place something waits. */
 const slid = (part: HTMLElement) => {
@@ -1802,7 +1811,8 @@ const far = (part: Element) => {
     // Nor does what holds the panels of a page that goes sideways: they are laid out one below the other here.
     const holds = !!lane && lane.hung.contains(element) && lane.panels.some((panel) => element.contains(panel));
     if (!holds && (pages || (this.moving.slides.has(element) && !bar)) && !this.rows.has(element) && this.slide(element, style, from, pages)) return;
-    if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from)) return;
+    // The picture of a frame that stands is on its face and edges as well, under what is drawn of it as it grows.
+    if ((isPatch(element) || this.beats(element)) && this.patch(element, style, from) && !(framed.has(element) && parseFloat(style.opacity) > 0.98 && from.solid && this.solidOf.get(from.solid.element!) === from.solid && frames.get(from.solid.element!)?.of === element)) return;
     const state = { ...from };
     if (this.moving.idle.has(element) || (isSvg(element) && [...this.moving.idle, ...this.moving.slides].some((one) => element.contains(one)))) state.idle = true;
     const rect = element.getBoundingClientRect();
@@ -2206,6 +2216,7 @@ const far = (part: Element) => {
     const left = path ? insetOf(path, size) : null;
     // Cut down to a part of itself, such as a card folded up to its first line, it stands up as no more than that.
     if (visible && box.w > 2 && box.h > 2 && !state.turn && (!path || left)) this.raise(element, style, left ?? box, left && Math.max(...left.r) > 0 ? left.r : radii, state, surface);
+    if (frames.has(element) && state.solid === from.solid && !this.mover) this.frame(element, box, radii, state);
     if (!isClear(style.backgroundColor)) state.behind = over(style.backgroundColor, state.behind);
 
     if (path) state.clips = [...state.clips, left ? { ...left, turn: state.turn } : { ...size, r: FLAT, turn: state.turn, path }];
@@ -2495,7 +2506,12 @@ const far = (part: Element) => {
 
   /** Whether what lies under a place is a drawing or a film that is shown as it plays. */
   private playing({ x, y, w, h }: Box) {
-    const holds = (op: Op) => op.alpha > 0.5 && op.w > w * 1.5 && op.x <= x && op.y <= y && op.x + op.w >= x + w && op.y + op.h >= y + h;
+    // As far as it shows: a scene may be drawn on far more than what holds it lets be seen.
+    const holds = (op: Op) => {
+      if (op.alpha <= 0.5) return false;
+      const seen = cutTo(op);
+      return seen.w > w * 1.5 && seen.x <= x && seen.y <= y && seen.x + seen.w >= x + w && seen.y + seen.h >= y + h;
+    };
     if (!this.films.some(holds)) return false;
     const under = this.page.flat([]).findLast((op) => holds(op) && (op.kind === 'image' || (op.kind === 'fill' && !isClear(op.paint))));
     return under?.kind === 'image' && !!under.live;
@@ -2512,6 +2528,18 @@ const far = (part: Element) => {
   }
 
   private raise(element: Element, style: CSSStyleDeclaration, box: Box, radii: Radii, state: State, surface: ReturnType<Reader['surface']>) {
+    // How it is without the mouse on it is what goes.
+    const under = touched(element);
+    if (!under && !this.mover && !isPatch(element)) {
+      plain.add(element);
+      risen.delete(element);
+      // On its way back to its size it still needs the frame.
+      const frame = framed.get(element);
+      if (frame && !state.turn && !shifted(style)) {
+        frames.delete(frame);
+        framed.delete(element);
+      }
+    }
     // What slides lies flat, but for a carousel's cards, which go down by themselves as they leave its window.
     if (this.mover && (!this.mover.ride || this.mover.masks)) return;
     const title = this.pieces.title(element, style);
@@ -2525,11 +2553,14 @@ const far = (part: Element) => {
     if (!this.pieces.asked(element) && !element.childElementCount && !element.textContent?.trim() && !element.matches(PRESS) && !/^(IMG|VIDEO|CANVAS)$/.test(element.tagName) && (state.layer.z < 0 || /absolute|fixed/.test(style.position))) return;
     // Nor does a mere outline over something that plays or in the opposite of what is under it: a face of its own would hide that.
     if (!surface.filled && !surface.shadow && !this.pieces.asked(element) && (inverse(state) || this.playing(box))) return;
+    // With a surface of its own only while the mouse is on it, it is a light on the sheet and no new piece of it.
+    if (under && plain.has(element) && !risen.has(element)) return;
     const [kind, lift] = found;
     // Bare squares side by side are a pattern, not things.
     const bare = (one: Element) => !one.childElementCount && !one.textContent?.trim() && !one.matches(PRESS);
     if (kind === 'tile' && !this.pieces.asked(element) && bare(element) && [...(element.parentElement?.children ?? [])].filter(bare).length > 5) return;
-    if (kind === 'image' && this.seeThrough(element, surface.filled)) return;
+    // A picture that is see-through has only the edge of what it is framed by.
+    if (kind === 'image' && this.seeThrough(element, surface.filled) && !(is(element, 'IMG') && outlined(element) && this.amongRaised(element, state.behind))) return;
     // It ends where what holds it cuts it off.
     const out = cutTo({ ...box, clips: state.clips } as Op);
     if (out.w < box.w - 2 || out.h < box.h - 2) box = { x: out.x, y: out.y, w: out.w, h: out.h };
@@ -2543,7 +2574,7 @@ const far = (part: Element) => {
     const mark = behind ? this.address(behind) : kind === 'image' && is(element, 'IMG') && !surface.lined && !surface.shadow ? this.address(this.sourceOf(element)) : '';
     if (is(element, 'VIDEO') && !surface.lined && !surface.shadow && !surface.filled && this.pictures.filmClear(element)) return;
     const ground = is(element, 'VIDEO') && !surface.lined && !surface.shadow ? this.pictures.filmGround(element) : mark && this.pictures.ground(mark);
-    if (ground && toRgb(state.behind).every((v, i) => Math.abs(v - ground[i]) < 0.035)) return;
+    if (ground && toRgb(state.behind).every((v, i) => Math.abs(v - ground[i]) < 0.035) && !(is(element, 'IMG') && this.amongRaised(element, state.behind))) return;
     if (kind === 'card' && !surface.shadow && !this.pieces.asked(element) && this.ruled(element, style)) return;
     // A large square frame of thin lines with nothing on it is a table of the page, not a card.
     if (kind === 'card' && !surface.filled && !surface.shadow && Math.max(...radii) < 2 && box.w > 560 && box.h > 260 && !this.pieces.asked(element)) return;
@@ -2558,6 +2589,47 @@ const far = (part: Element) => {
     this.solids.push(solid);
     this.solidOf.set(element, solid);
     state.solid = solid;
+    risen.add(element);
+    if (kind !== 'image' || (state.solid?.on ?? null)) return;
+    const mine = element.getBoundingClientRect();
+    for (let at = element.parentElement, i = 0; at && i < 3; at = at.parentElement, i++) {
+      if (!/hidden|clip/.test(look(at).overflowX)) continue;
+      const edge = at.getBoundingClientRect();
+      if (Math.abs(edge.left - mine.left) + Math.abs(edge.top - mine.top) + Math.abs(edge.width - mine.width) + Math.abs(edge.height - mine.height) < 10) {
+        frames.set(at, { of: element, lift });
+        framed.set(element, at);
+      }
+      break;
+    }
+  }
+
+  /** The frame of a picture that stood up, and now grows or slides in it, or may do so any moment as the mouse is on it: the frame goes on standing, with the picture on its face. */
+  private frame(element: Element, box: Box, radii: Radii, state: State) {
+    const { of, lift } = frames.get(element)!;
+    if (state.turn || !element.contains(of) || (!isPatch(of) && !shifted(look(of)) && !touched(of)) || !this.whole(box, state)) return;
+    const solid: Solid = { ...box, r: Math.min(Math.max(...radii), box.w / 2, box.h / 2), lift, top: lift, base: 0, cy: box.y + box.h / 2, delay: 0, kind: 'image', link: state.link, on: state.solid, element };
+    this.solids.push(solid);
+    this.solidOf.set(element, solid);
+    state.solid = solid;
+  }
+
+  /** Whether a picture is one of a list of its size of which others stand up: then all of them do, whatever their ground. */
+  private amongRaised(image: HTMLImageElement, behind: string) {
+    const [w, h] = [image.offsetWidth, image.offsetHeight];
+    if (w < 120 || h < 70) return false;
+    const under = toRgb(behind);
+    for (let at: Element = image, i = 0; at.parentElement && i < 7; at = at.parentElement, i++) {
+      const others = [...at.parentElement.children].filter((one) => one !== at && one.tagName === at.tagName).slice(0, 40);
+      const peers = others.flatMap((one) => [...(is(one, 'IMG') ? [one] : one.querySelectorAll('img'))].filter((img) => Math.abs(img.offsetWidth - w) < 4 && Math.abs(img.offsetHeight - h) < 4).slice(0, 1));
+      if (peers.length < 2 && !(peers.length && peers.length === others.length)) continue;
+      return peers.some((img) => {
+        const src = this.address(this.sourceOf(img));
+        if (!img.complete || !img.naturalWidth || this.pictures.seeThrough(src)) return false;
+        const ground = this.pictures.ground(src);
+        return !ground || under.some((v, j) => Math.abs(v - ground[j]) >= 0.035);
+      });
+    }
+    return false;
   }
 
   /** Whether a box is one cell of a table: the colour of the page itself, with only a line between it and the next. */
@@ -2771,7 +2843,7 @@ const far = (part: Element) => {
     if (is(element, 'CANVAS') || is(element, 'VIDEO')) {
       const poster = is(element, 'VIDEO') && (element.readyState < 2 || (element.currentTime === 0 && element.poster)) ? element.poster : '';
       const op: Op = { ...this.common(inner(), state), kind: 'image', src: poster ? this.address(poster) : '', fit, r };
-      if (!poster) op.live = is(element, 'CANVAS') ? kept(element, this.inWindow(element)) : borrowed(element), this.films.push(op);
+      if (!poster) op.live = is(element, 'CANVAS') ? kept(element, this.inWindow(element)) : borrowed(element), op.size = is(element, 'CANVAS') ? sizeOf(element) : undefined, this.films.push(op);
       into.push(op);
       return true;
     }
@@ -3910,6 +3982,20 @@ const far = (part: Element) => {
 
 /** How far apart two colours look, 0 to 1. */
 /** Nothing under a colour shows through it. */
+/** Whether a line is drawn round a picture by what lies over it or holds it, in the very place it has. */
+function outlined(image: HTMLElement) {
+  const own = image.getBoundingClientRect();
+  return [image.parentElement!, ...image.parentElement!.children].some((one) => {
+    if (one === image) return false;
+    const box = one.getBoundingClientRect();
+    if (Math.abs(box.left - own.left) + Math.abs(box.top - own.top) + Math.abs(box.width - own.width) + Math.abs(box.height - own.height) > 14) return false;
+    const { boxShadow, borderTopWidth, borderBottomWidth, borderTopColor } = look(one);
+    return boxShadow !== 'none' || (parseFloat(borderTopWidth) > 0 && parseFloat(borderBottomWidth) > 0 && !isClear(borderTopColor));
+  });
+}
+
+/** Whether something is moved, turned or scaled just now. */
+const shifted = ({ transform, scale, translate }: CSSStyleDeclaration) => [transform, scale, translate].some((one) => one && one !== 'none');
 const opaque = (paint: Paint) => !/gradient\(|url\(/.test(paint) && !isClear(paint) && toRgb(paint, '#000').every((v, i) => Math.abs(v - toRgb(paint, '#fff')[i]) < 0.06);
 const over = (color: string, under: string) => `rgb(${toRgb(color, under).map((v) => Math.round(v * 255)).join(', ')})`;
 

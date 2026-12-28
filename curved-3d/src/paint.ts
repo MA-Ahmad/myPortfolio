@@ -267,12 +267,12 @@ export class Pictures {
   private thin = new Map<string, boolean>();
 
   private guessed = new Map<string, boolean>();
-  /** Whether a picture has turned out to be of another shape than was thought before it came. Says so once. */
+  /** Whether a picture has turned out to be of another shape than was thought before it came, or to have no edge. Says so once. */
   mistaken(src: string) {
     const guess = this.guessed.get(src);
     if (guess === undefined || !this.found.get(src)) return false;
     this.guessed.delete(src);
-    return this.seeThrough(src) !== guess;
+    return this.seeThrough(src) !== guess || this.grounds.has(src);
   }
 
   /** Whether the page shows through a picture's corners, so that it has a shape of its own. */
