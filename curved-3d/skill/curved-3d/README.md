@@ -21,7 +21,7 @@ Claude copies the kit in, adds one line to your root layout, opens the result in
 - Works in Next.js, Vite with React, TanStack, Astro and plain HTML. Each was tried in a fresh project. Other bundlers get the same steps, untried.
 - Visitors load 3 KB. The rest (252 KB, three.js included) is fetched when they reach for the button.
 - Nothing is sent anywhere: the page is read and drawn in the visitor's own browser.
-- Moving parts are smoothest in Chrome 159 and later. Safari's engine works and repaints them within a budget.
+- Moving parts are smoothest in Chrome 159 and later. Firefox and the engine of Safari work too, and repaint them within a budget.
 - Without WebGL nothing happens and the page stays flat.
 
 MIT. The kit includes three.js, MIT, © three.js authors.

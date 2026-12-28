@@ -56,7 +56,7 @@ export type Settings = {
 
   onOpen?: () => void;
   onClose?: () => void;
-  /** Leaves the open view at `window.__curved3d`, for the checks in `bench/`. */
+  /** Leaves the open view at `window.__curved3d`, for tests. */
   debug?: boolean;
 };
 
