@@ -143,7 +143,7 @@ export class View {
     this.host.setAttribute('data-curved-3d-ignore', '');
     // So that a check from outside (the skill's scripts/check.mjs) can ask what was read, whoever opened the view.
     Object.assign(this.host, { report: () => this.report(), proof: () => this.proof(), words: () => this.words() });
-    shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><div class="twins" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
+    shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><div class="twins" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M8.5 8h7M8.5 12.5h7M8.5 17h4"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
     const find = <T extends Element>(selector: string) => shadow.querySelector<T>(selector)!;
     this.root = find('.root');
     this.track = find('.track');
@@ -950,6 +950,7 @@ export class View {
       const box = stage.scan.links[link] && linkBox(stage.scan.links[link]);
       if (box?.w) track.scrollTo({ top: onPage(stage.scan.holds, box.y - root.clientHeight * 0.45), behavior: this.reduced ? 'instant' : 'smooth' });
     }, { signal });
+    this.back.addEventListener('click', this.close, { signal });
     const leave = (event: KeyboardEvent) => {
       // What is open over the page goes first, and that is the page's own to close.
       if (event.key !== 'Escape' || event.defaultPrevented || this.fronts.open) return;

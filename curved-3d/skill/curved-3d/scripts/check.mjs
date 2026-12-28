@@ -191,6 +191,16 @@ async function check(url, size) {
     for (const from = Date.now(); Date.now() - last < 900 && Date.now() - from < 8000; ) await pause(100);
     await pause(1200);
 
+    const tapAt = async ({ x, y }) => {
+      if (touch) {
+        await tab.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        return tab.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+        await pause(60);
+      }
+    };
     const selector = press ?? 'curved-3d-button';
     const button = await tab.run(buttonAt, selector);
     if (!say(!!button?.shown, button ? `the button ${selector} shows` : `there is no ${selector} on the page`)) return;
@@ -198,15 +208,7 @@ async function check(url, size) {
     await tab.shot(picture('flat'), true);
     const [before, said, errorsBefore, scriptsBefore] = [await tab.run(state), await tab.run(visible), errors.length, scripts.length];
 
-    if (touch) {
-      await tab.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: button.x, y: button.y }] });
-      await tab.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    } else {
-      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-        await tab.send('Input.dispatchMouseEvent', { type, x: button.x, y: button.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-        await pause(60);
-      }
-    }
+    await tapAt(button);
     const pressed = Date.now();
     const open = () => document.querySelector('curved-3d')?.shadowRoot.querySelector('.root').dataset.phase === 'open';
     while (!(await tab.run(open)) && Date.now() - pressed < 25_000) await pause(50);
@@ -255,11 +257,24 @@ async function check(url, size) {
       for (const remark of report.notes) (/^(section|shape|page not)/.test(remark) ? say.bind(null, false) : note)(remark);
 
       await tab.run(scroll, 0);
-      for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      const closing = Date.now();
       const gone = () => !document.querySelector('curved-3d');
-      while (!(await tab.run(gone)) && Date.now() - closing < 12_000) await pause(100);
-      if (say(await tab.run(gone), 'Escape closes it')) {
+      const left = async () => {
+        for (const from = Date.now(); !(await tab.run(gone)) && Date.now() - from < 12_000; ) await pause(100);
+        return tab.run(gone);
+      };
+      await tapAt(await tab.run(() => {
+        const { left, top, width, height } = document.querySelector('curved-3d').shadowRoot.querySelector('.back').getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      }));
+      const back = say(await left(), '"Back to flat" closes it');
+      if (back && !touch) {
+        await pause(900);
+        await tapAt(await tab.run(buttonAt, selector));
+        for (const from = Date.now(); !(await tab.run(open)) && Date.now() - from < 25_000; ) await pause(50);
+        say(await tab.run(open), 'it opens a second time');
+      }
+      if (!back || !touch) for (const type of ['keyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      if (touch ? back || (await left()) : say(await left(), 'Escape closes it')) {
         await pause(900);
         const after = await tab.run(state);
         const changed = Object.keys(before).filter((key) => (typeof before[key] === 'number' ? Math.abs(before[key] - after[key]) > 4 : before[key] !== after[key]));

@@ -550,6 +550,30 @@ const PAGES = {
       (tab) => tab.evaluate(() => ({ html: document.documentElement.cloneNode().outerHTML, last: document.body.lastElementChild.tagName }))
     ],
     good: (now, [open, closed]) => open.bar === 'none' && !open.frames && closed.html === '<html lang="en"></html>' && closed.last === 'P'
+  },
+  // "Back to flat" goes back when it is pressed: by a mouse, a finger, and Enter on the keyboard.
+  back: {
+    html: page(`<main><h1>There and back</h1>${filler}</main>`),
+    run: ['mouse', 'finger', 'Enter'].map((by) => async (tab) => {
+      await tab.evaluate(() => document.querySelector('curved-3d') || view.open());
+      await tab.waitForFunction(() => document.querySelector('curved-3d')?.shadowRoot.querySelector('.root').dataset.phase === 'open');
+      await tab.waitForTimeout(1500);
+      const { x, y } = await tab.evaluate(() => {
+        const { left, top, width, height } = document.querySelector('curved-3d').shadowRoot.querySelector('.back').getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+      });
+      if (by === 'mouse') await tab.mouse.click(x, y);
+      else if (by === 'finger') {
+        const cdp = await tab.context().newCDPSession(tab);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await tab.evaluate(() => document.querySelector('curved-3d').shadowRoot.querySelector('.back').focus());
+        await tab.keyboard.press('Enter');
+      }
+      return tab.waitForFunction(() => !document.querySelector('curved-3d'), null, { timeout: 8000 }).then(() => ({ by, closed: true }), () => ({ by, closed: false }));
+    }),
+    good: (now, ways) => ways.length === 3 && ways.every(({ closed }) => closed)
   }
 };
 

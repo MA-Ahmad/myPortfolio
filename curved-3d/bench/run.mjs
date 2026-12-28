@@ -51,7 +51,9 @@ async function run(site, size) {
   const report = await page.evaluate(() => window.view.report());
   const proof = await page.evaluate(() => window.view.proof?.() ?? null).catch(() => null);
   if (proof) writeFileSync(join(out, `${id}-read.png`), Buffer.from(proof.split(',')[1], 'base64'));
-  await page.keyboard.press('Escape');
+  // As most people do it: by a press on "Back to flat".
+  const back = await page.locator('curved-3d .back').boundingBox();
+  await page[size === 'phone' ? 'touchscreen' : 'mouse'][size === 'phone' ? 'tap' : 'click'](back.x + back.width / 2, back.y + back.height / 2);
   await page.waitForFunction(() => !document.querySelector('curved-3d'), null, { timeout: 12000 }).catch(() => {});
   const after = await page.evaluate(() => ({ html: document.documentElement.className, h: document.documentElement.scrollHeight, left: document.querySelectorAll('curved-3d, [data-curved3d-page]').length }));
   const clean = after.html === before.html && after.left === 0 && Math.abs(after.h - before.h) < 4;
