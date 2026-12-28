@@ -1,12 +1,14 @@
 # Curved 3D
 
-A skill that adds a "3D" button to your website. Pressed, it stands the page on a tall curved sheet you can scroll, with cards, buttons and pictures raised off it. Your page stays as it is, and Esc brings it back.
+A skill for coding agents that adds a "3D" button to your website. Pressed, it stands the page on a tall curved sheet you can scroll, with cards, buttons and pictures raised off it. Your page stays as it is, and Esc brings it back.
 
 ## Install
 
-**Claude Code**: put this folder in `~/.claude/skills/curved-3d` (every project) or `.claude/skills/curved-3d` (one project), then start a new session.
+```sh
+npx skills add MA-Ahmad/curved-3d
+```
 
-**Claude app**: open [claude.ai/plugins](https://claude.ai/plugins), press Add, then "Upload plugin", and choose the zip of this folder.
+Or put this folder in `.agents/skills/curved-3d` in your project and start a new session. It works with any agent that reads skills: Cursor, Codex (ChatGPT), Gemini CLI, GitHub Copilot and others.
 
 ## Use
 
@@ -14,7 +16,7 @@ Open your website's project and ask:
 
 > Add the curved 3D button to my site
 
-Claude copies the kit in, adds one line to your root layout, opens the result in Chrome on a desktop and a phone size, and tunes what doesn't look right. "Remove the curved 3D button" takes it all out again.
+The agent copies the kit in, adds one line to your root layout, opens the result in Chrome on a desktop and a phone size, and tunes what doesn't look right. "Remove the curved 3D button" takes it all out again.
 
 ## Good to know
 

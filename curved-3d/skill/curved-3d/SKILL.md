@@ -1,6 +1,6 @@
 ---
 name: curved-3d
-description: Adds a "3D" button to an existing website that stands the page on a tall curved sheet in a dark room, with cards, buttons and pictures raised off it, a list of sections with lines to their items, and the site's own links, carousels and animations still working. The page itself stays as it is; a second press or Esc brings it back. Use this when someone wants their site "curved", "in 3D", "like a ramp" or "like a paper roll", asks for a 3D view, 3D mode or 3D button for a page, portfolio, blog or landing page, or mentions curved-3d; also to update, tune or remove it. Works in Next.js (App and Pages Router), Vite with React, TanStack Start and Router, plain HTML, and any other site with a bundler. Not for building 3D scenes, models or product viewers from scratch.
+description: Adds a "3D" button to an existing website that stands the page on a tall curved sheet in a dark room, with cards, buttons and pictures raised off it, a list of sections with lines to their items, and the site's own links, carousels and animations still working. The page itself stays as it is; "Back to flat" or Esc brings it back. Use this when someone wants their site "curved", "in 3D", "like a ramp" or "like a paper roll", asks for a 3D view, 3D mode or 3D button for a page, portfolio, blog or landing page, or mentions curved-3d; also to update, tune or remove it. Works in Next.js (App and Pages Router), Vite with React, TanStack Start and Router, plain HTML, and any other site with a bundler. Not for building 3D scenes, models or product viewers from scratch.
 license: MIT
 compatibility: Needs a website whose code can be changed. The check needs Node 22 or later and Chrome, Edge or Chromium. Visitors need a browser with WebGL; without it the page stays flat.
 ---
@@ -28,7 +28,7 @@ Open `references/setups.md`, find the framework, and do what it says: copy the f
 
 ## 3. Check it on the production build
 
-Build and start the site as it is deployed (`next start`, `vite preview`), then:
+Build and start the site as it is deployed (`next start`, `vite preview`), then run the check. `$SKILL` is the folder this file is in:
 
 ```bash
 node "$SKILL"/scripts/check.mjs http://localhost:3000
@@ -36,7 +36,7 @@ node "$SKILL"/scripts/check.mjs http://localhost:3000
 
 The production build matters: development servers send unsplit code and draw overlays of their own. The check presses the button as a visitor would, on a desktop and on a phone, scrolls down, closes, and says what is `WRONG`. Add addresses of other kinds of pages the site has (a post, a project), as the button is on those too: at most three.
 
-**Then open the pictures it lists.** The check can't see ugliness. Look at `…-flat.png` beside `…-read.png` (the page as the kit read it; carousels are left out of that one) and at every `…-curved-*.png`:
+**Then open the pictures it lists.** The check can't see ugliness. If you can't look at pictures yourself, ask the user to open them and answer the questions below. Look at `…-flat.png` beside `…-read.png` (the page as the kit read it; carousels are left out of that one) and at every `…-curved-*.png`:
 
 - Is every section there, with its pictures and icons?
 - Does the text read sharply, and is nothing doubled or laid over something else?
