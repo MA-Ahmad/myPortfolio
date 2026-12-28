@@ -36,8 +36,9 @@ export class Pages {
 
   constructor(
     private settings: Settings,
-    private host: ParentNode
+    private place: () => HTMLElement
   ) {}
+  private host: HTMLElement | null = null;
 
   open() {
     return (this.ready ??= this.load());
@@ -45,6 +46,8 @@ export class Pages {
 
   private async load() {
     const { pages = [], dark, width, picture } = this.settings;
+    if (!pages.length) return;
+    const host = (this.host = this.place());
     const opened = await Promise.all(
       pages.map(async (page) => {
         const { at, name, open, settings = {} } = typeof page === 'string' ? { at: page } : page;
@@ -56,7 +59,7 @@ export class Pages {
         frame.style.cssText = `position:fixed;left:0;top:0;border:0;visibility:hidden;pointer-events:none;z-index:-1;width:${document.documentElement.clientWidth}px;height:${window.innerHeight}px`;
         const loaded = new Promise((done) => frame.addEventListener('load', done, { once: true }));
         frame.src = at;
-        this.host.append(frame);
+        host.append(frame);
         await Promise.race([loaded, pause(9000)]);
         const doc = frame.contentDocument;
         if (!doc?.body?.childElementCount) {
@@ -106,6 +109,8 @@ export class Pages {
 
   close() {
     for (const { frame } of this.joined) frame.remove();
+    this.host?.remove();
+    this.host = null;
     this.joined = [];
     this.ready = null;
   }

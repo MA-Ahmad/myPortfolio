@@ -55,12 +55,14 @@ const barless = () => {
   const names = ['scrollbar-width', 'scrollbar-gutter'];
   const had = names.map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
   const { overflowY } = getComputedStyle(document.documentElement);
-  if (window.innerWidth === document.documentElement.clientWidth && document.documentElement.getBoundingClientRect().width >= window.innerWidth - 0.5) return () => {};
+  const roomless = window.innerWidth === document.documentElement.clientWidth && document.documentElement.getBoundingClientRect().width >= window.innerWidth - 0.5;
+  // One that takes no room still comes up over the sheet whenever the page underneath is scrolled along.
   if (overflowY !== 'hidden') style.setProperty('scrollbar-width', 'none', 'important');
-  style.setProperty('scrollbar-gutter', 'auto', 'important');
+  if (!roomless) style.setProperty('scrollbar-gutter', 'auto', 'important');
   return () => {
     for (const [name, value, priority] of had) value ? style.setProperty(name, value, priority) : style.removeProperty(name);
-    if (!style.length) document.documentElement.removeAttribute('style');
+    // Asked for first: Chrome only writes the attribute down then, and one not yet written can't be taken away.
+    if (!document.documentElement.getAttribute('style')) document.documentElement.removeAttribute('style');
   };
 };
 
@@ -76,19 +78,16 @@ const nameless = () => {
 };
 
 const frames = () => {
-  let host = document.querySelector<HTMLElement>('[data-curved-3d-pages]');
-  if (!host) {
-    host = document.createElement('div');
-    host.dataset.curved3dPages = '';
-    host.setAttribute('data-curved-3d-ignore', '');
-    host.inert = true;
-    document.body.append(host);
-  }
+  const host = document.createElement('div');
+  host.dataset.curved3dPages = '';
+  host.setAttribute('data-curved-3d-ignore', '');
+  host.inert = true;
+  document.body.append(host);
   return host;
 };
 
 const pagesFor = (settings: Settings) => {
-  if (pages?.of !== settings) pages = { of: settings, is: new Pages(settings, frames()) };
+  if (pages?.of !== settings) pages = { of: settings, is: new Pages(settings, frames) };
   return pages.is;
 };
 
@@ -142,6 +141,8 @@ export class View {
     sheet.replaceSync(CSS_TEXT);
     shadow.adoptedStyleSheets = [sheet];
     this.host.setAttribute('data-curved-3d-ignore', '');
+    // So that a check from outside (the skill's scripts/check.mjs) can ask what was read, whoever opened the view.
+    Object.assign(this.host, { report: () => this.report(), proof: () => this.proof(), words: () => this.words() });
     shadow.innerHTML = `<div class="root" data-phase="loading"><div class="void"></div><div class="stage" aria-hidden="true"></div><div class="twins" aria-hidden="true"></div><canvas class="overlay" aria-hidden="true"></canvas><div class="track" tabindex="-1"><div class="length"></div></div><nav class="hud"><ul></ul></nav><div class="hud"><button type="button" class="back"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/></svg><span></span><kbd>Esc</kbd></button></div></div>`;
     const find = <T extends Element>(selector: string) => shadow.querySelector<T>(selector)!;
     this.root = find('.root');
@@ -1162,6 +1163,7 @@ export class View {
     const joined = pagesFor(this.settings).missing;
     return {
       sheet: { width: scan.width, height: scan.height, left: scan.left },
+      pages: scan.parts.length,
       sections: scan.sections.map((s) => ({ name: s.name, at: Math.round(s.y), lines: s.targets.map((t) => [Math.round(t.x), Math.round(t.y)]) })),
       raised: { ...count, outlines: scan.cuts.length },
       links: scan.links.length,
@@ -1173,5 +1175,16 @@ export class View {
 
   proof(scale = 1) {
     return this.stage.proof(scale);
+  }
+
+  /** Every word on the sheet, as one text. */
+  private words() {
+    const said = (op: Op) => {
+      if (op.kind === 'text') return op.text;
+      // A part the browser draws by itself keeps its words in the page.
+      const root = op.kind === 'image' ? op.live?.getRootNode() : null;
+      return root instanceof ShadowRoot ? (root.host.textContent ?? '') : '';
+    };
+    return everyOp(this.stage.scan.ops).map(said).join(' ');
   }
 }

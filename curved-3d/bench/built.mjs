@@ -539,6 +539,17 @@ const PAGES = {
       })
     ],
     good: (now, [seen]) => seen.stretched > 1000 && seen.seen[0] > 150 && seen.seen[3] > 200 && seen.stands
+  },
+  // Nothing of the view is left on the page once it is closed, and the page's own scrollbar never lies over the sheet.
+  left: {
+    html: '<!doctype html><html lang="en"><body><h1>Nothing left</h1>' + '<p style="height:300px">A line of the page.</p>'.repeat(6) + '</body></html>',
+    run: [
+      (tab) => tab.evaluate(() => ({ bar: document.documentElement.style.scrollbarWidth, frames: document.querySelectorAll('[data-curved3d-pages]').length })),
+      (tab) => tab.keyboard.press('Escape'),
+      rest(2500),
+      (tab) => tab.evaluate(() => ({ html: document.documentElement.cloneNode().outerHTML, last: document.body.lastElementChild.tagName }))
+    ],
+    good: (now, [open, closed]) => open.bar === 'none' && !open.frames && closed.html === '<html lang="en"></html>' && closed.last === 'P'
   }
 };
 
