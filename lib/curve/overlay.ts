@@ -229,20 +229,22 @@ export class Overlay {
   private standing({ path, view }: Frame, wall: Wall) {
     const { g } = this;
     const cell = wall.uniforms.uCell.value;
-    const shown = ramp(wall.up, 0.62, 0.95);
-    if (shown <= 0) return;
+    const shown = ramp(wall.up, 0.6, 0.95);
+    const named = ramp(wall.up, 0.05, 0.3);
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
-    for (const { text, u, v } of wall.months) {
-      const p = wall.project(path, u, v);
-      g.font = `400 ${clamp(0.62 * cell * p.scale, 7.5, 15)}px ${this.sans}`;
-      g.fillStyle = `rgba(255,255,255,${0.6 * shown})`;
-      g.fillText(text, p.x, p.y);
+    for (const month of wall.months) {
+      const p = wall.ride(path, month);
+      if (!p.seen) continue;
+      g.font = `400 ${clamp(0.62 * p.cell, 7.5, 15)}px ${this.sans}`;
+      g.fillStyle = `rgba(255,255,255,${0.6 * named})`;
+      g.fillText(month.text, p.x, p.y);
     }
+    if (shown <= 0) return;
     const foot = wall.project(path, 0.75 - wall.width / 2, 0.62);
     const size = clamp(1.35 * cell * foot.scale, 15, 34);
     // It counts up as the days arrive.
-    const total = Math.round(wall.total * (1 - Math.pow(1 - ramp(wall.up, 0.3, 1), 2))).toLocaleString('en-US');
+    const total = Math.round(wall.total * (1 - Math.pow(1 - ramp(wall.up, 0.45, 1), 2))).toLocaleString('en-US');
     g.font = `600 ${size}px ${this.sans}`;
     g.fillStyle = `rgba(250,250,250,${shown})`;
     g.fillText(total, foot.x, foot.y);

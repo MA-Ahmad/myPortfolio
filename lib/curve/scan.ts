@@ -292,8 +292,7 @@ function scan(): Scan | null {
       ops.push({ ...box, kind: 'fill', color: style.fill, r: 0, clips, alpha: parseFloat(style.fillOpacity) });
       const print = `${style.fill}|${style.fillOpacity}`;
       if (!greys.has(print)) {
-        const a = parseFloat(style.fillOpacity);
-        greys.set(print, toRgb(style.fill)[1] * a + toRgb(getComputedStyle(scope).backgroundColor)[1] * (1 - a));
+        greys.set(print, toRgb(style.fill, parseFloat(style.fillOpacity), getComputedStyle(scope).backgroundColor)[1]);
       }
       days.push({ ...box, level: Number(rect.dataset.level), date: rect.dataset.date ?? '', shade: greys.get(print)! });
     }
@@ -390,9 +389,13 @@ function fontMetrics(font: string) {
   return found;
 }
 
-/** Any CSS colour as numbers, by painting one pixel of it. */
-function toRgb(color: string): [number, number, number] {
+/** Any CSS colour as numbers, by painting one pixel: as seen over `under`, if it lets that through (in itself or by `alpha`). */
+function toRgb(color: string, alpha = 1, under = '#000'): [number, number, number] {
   probe ??= document.createElement('canvas').getContext('2d')!;
+  probe.globalAlpha = 1;
+  probe.fillStyle = under;
+  probe.fillRect(0, 0, 1, 1);
+  probe.globalAlpha = alpha;
   probe.fillStyle = color;
   probe.fillRect(0, 0, 1, 1);
   const { data } = probe.getImageData(0, 0, 1, 1);
