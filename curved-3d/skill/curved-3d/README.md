@@ -6,7 +6,7 @@ A skill that adds a "3D" button to your website. Pressed, it stands the page on 
 
 **Claude Code**: put this folder in `~/.claude/skills/curved-3d` (every project) or `.claude/skills/curved-3d` (one project), then start a new session.
 
-**Claude app**: upload the zip under Settings, Capabilities, Skills.
+**Claude app**: open [claude.ai/plugins](https://claude.ai/plugins), press Add, then "Upload plugin", and choose the zip of this folder.
 
 ## Use
 
