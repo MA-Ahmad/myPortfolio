@@ -48,6 +48,7 @@ export class Path {
   private lean = new Float32Array(SAMPLES);
   private rest = { y: 0, z: 0 };
   private view: View = { width: 1, height: 1 };
+  private spot = { x: 0, y: 0, z: 0 };
 
   constructor(view: View, shape: Shape) {
     this.fit(view, shape);
@@ -135,15 +136,27 @@ export class Path {
     }
   }
 
-  /** Screen position of a point `h` above the sheet, `x` from its middle. */
-  project(x: number, s: number, h = 0): Point {
+  /** Where a point `h` above the sheet is in the scene, before the turn towards the mouse. */
+  point<T extends { x: number; y: number; z: number }>(x: number, s: number, h: number, out: T): T {
     const at = (s - this.start) / this.step;
     const i = Math.min(SAMPLES - 2, Math.max(0, Math.floor(at)));
     const f = at - i;
     const t = this.table;
     const theta = t[i * 3 + 2] + (t[i * 3 + 5] - t[i * 3 + 2]) * clamp(f);
-    const y = t[i * 3] + (t[i * 3 + 3] - t[i * 3]) * f + Math.sin(theta) * h;
-    let z = t[i * 3 + 1] + (t[i * 3 + 4] - t[i * 3 + 1]) * f + Math.cos(theta) * h;
+    out.x = x;
+    out.y = t[i * 3] + (t[i * 3 + 3] - t[i * 3]) * f + Math.sin(theta) * h;
+    out.z = t[i * 3 + 1] + (t[i * 3 + 4] - t[i * 3 + 1]) * f + Math.cos(theta) * h;
+    return out;
+  }
+
+  /** Screen position of a point `h` above the sheet, `x` from its middle. */
+  project(x: number, s: number, h = 0): Point {
+    const p = this.point(x, s, h, this.spot);
+    return this.look(p.x, p.y, p.z);
+  }
+
+  /** Screen position of a point of the scene. */
+  look(x: number, y: number, z: number): Point {
     // The same turn as the scene's own matrix: yaw, then pitch, about the anchor.
     const px = x * Math.cos(this.yaw) + z * Math.sin(this.yaw);
     z = -x * Math.sin(this.yaw) + z * Math.cos(this.yaw);

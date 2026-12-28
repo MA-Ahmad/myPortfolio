@@ -30,7 +30,10 @@ import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_H
 import { type View, Path, shapeFor } from './path';
 import { Pictures, paint } from './paint';
 import { pixelFragment, pixelVertex } from './pixels';
-import { type Label, buildScenery } from './scenery';
+import { Solids, buildBeside } from './beside';
+import type { Label } from './scenery';
+import { Wall, slabFragment, slabVertex, wallDayFragment, wallDayVertex } from './wall';
+import type { Activity } from 'lib/github-contributions';
 import { type Rect, THINGS, Things, measure } from './things';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
 import { groundFragment, groundVertex, lineFragment, lineVertex, machineFragment, machineVertex, solidFragment, solidVertex, STOPS, TRACK_REACH, trackFragment, trackVertex } from './shaders';
@@ -53,12 +56,6 @@ const loadModel = () =>
     .then((response) => (response.ok ? response.arrayBuffer() : null))
     .catch(() => null));
 
-/** The other set of things beside the sheet, asked for with `?shapes=anatomy` and kept for the visit. */
-let machines: typeof import('./anatomy') | null = null;
-const loadMachines = async () => {
-  if (new URLSearchParams(location.search).get('shapes') === 'anatomy') machines ??= await import('./anatomy');
-};
-
 /** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
 export function warm() {
   const scan = scanPage();
@@ -69,10 +66,11 @@ export function warm() {
 
 type Uniforms = Record<string, IUniform>;
 
-export type Hit = { link: number; day: Day | null; solid: Solid | null };
+/** `calendar`: on the calendar as it lies on the sheet, `wall` on it as it stands. */
+export type Hit = { link: number; day: Day | null; solid: Solid | null; calendar?: boolean; wall?: boolean };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; wall: Wall | null; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
 
 const NOTHING: Hit = { link: -1, day: null, solid: null };
 
@@ -97,6 +95,13 @@ export class Stage {
   private model: ArrayBuffer | null = null;
   private labels: Label[] = [];
   private things = new Things();
+  private wall = new Wall();
+  /** Whether this page has a calendar to stand up, its days as they lie, and as they stand. */
+  private hasWall = false;
+  private lying: Mesh[] = [];
+  /** The day a finger chose on the wall. */
+  private touched = -1;
+  private upright: Mesh[] = [];
   private trash: { dispose(): void }[] = [];
   private frame = 0;
   private last = 0;
@@ -119,7 +124,8 @@ export class Stage {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    private reduced: boolean
+    private reduced: boolean,
+    private year: Activity[]
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
     // Colours are written as the page has them, so the flat sheet matches it exactly.
@@ -139,6 +145,7 @@ export class Stage {
       uTime: { value: 0 },
       uDone: { value: 0 },
       uThings: { value: new Float32Array(THINGS) },
+      uUp: { value: 0 },
       uSince: { value: 0 },
       uTouch: { value: new Vector3() }
     };
@@ -149,7 +156,7 @@ export class Stage {
   async load() {
     const scan = scanPage();
     if (!scan) return false;
-    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready, loadMachines()]);
+    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready]);
     if (this.dead) return false;
     this.build(scan);
     return true;
@@ -189,6 +196,8 @@ export class Stage {
       return mesh;
     };
 
+    this.lying = [];
+    this.upright = [];
     const lines = new Lines();
     const density = Math.min(3, Math.max(2, this.renderer.getPixelRatio() * (this.view.width >= 768 ? 1.35 : 1.15)));
     const limit = this.renderer.capabilities.maxTextureSize;
@@ -224,7 +233,7 @@ export class Stage {
       // The days stand too close together to shade one another without going black.
       const days = new Triangles();
       scan.days.forEach((day, i) => inside(day.y) && addDay(days, day, half, 1000 + i));
-      if (days.position.length) add(days.geometry(), material(solidVertex, solidFragment, own), 3);
+      if (days.position.length) this.lying.push(add(days.geometry(), material(solidVertex, solidFragment, own), 3) as Mesh);
     }
 
     const plain: Uniforms = { ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) } };
@@ -286,17 +295,21 @@ export class Stage {
     const after = scan.height + 6;
     // Its cells are finer, as the sheet is so much nearer here.
     if (last - after > 40) starlight(after, last + 240, phoneSize ? 5 : 6.5, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
-    if (machines) {
-      const solids = new machines.Solids();
-      this.labels = machines.buildAnatomy(lines, solids, scan, phoneSize);
-      this.things.set(measure(lines, solids));
-      // Pushed back a touch, so the lines along their edges are drawn in full.
-      add(solids.geometry(), material(machineVertex, machineFragment, base, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 3);
-    } else {
-      this.labels = buildScenery(lines, scan, phoneSize);
-      this.things.set(measure(lines));
-    }
+    const objects = new Solids();
+    this.labels = buildBeside(lines, objects, scan, phoneSize);
+    this.things.set(measure(lines, objects));
+    // Pushed back a touch, so the lines along their edges are drawn in full.
+    add(objects.geometry(), material(machineVertex, machineFragment, base, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 3);
     add(lines.geometry(), material(lineVertex, lineFragment, base, { transparent: true, depthWrite: false }), 5, true);
+    this.hasWall = this.wall.set(this.year, scan, phoneSize);
+    if (this.hasWall) {
+      const own: Uniforms = { ...base, ...this.wall.uniforms };
+      this.upright.push(
+        add(this.wall.slabGeometry(), material(slabVertex, slabFragment, own, { transparent: true }), 7) as Mesh,
+        add(this.wall.dayGeometry(this.year, scan), material(wallDayVertex, wallDayFragment, own, { transparent: true }), 8) as Mesh
+      );
+      if (this.wall.standing) this.fitWall();
+    }
     this.renderer.compile(this.scene, this.camera);
   }
 
@@ -358,6 +371,30 @@ export class Stage {
     }
   }
 
+  /** Stands the calendar up, or lays it back on the sheet. */
+  standWall(on: boolean) {
+    if (!this.hasWall || on === this.wall.standing || (on && this.open < 0.9)) return;
+    if (on) window.scrollTo({ top: this.fitWall(), behavior: this.reduced ? 'auto' : 'smooth' });
+    this.wall.stand(on);
+    this.touched = -1;
+    this.hit = NOTHING;
+  }
+
+  get standing() {
+    return this.wall.standing;
+  }
+
+  /** A finger can't hover: a tap on a day of the wall names it. */
+  touchWall(point: { x: number; y: number }) {
+    this.touched = this.wall.pick(this.path, point);
+  }
+
+  private fitWall() {
+    const { path, view, scan, most } = this;
+    const middleAt = (scroll: number) => scroll + view.height / 2 + path.lead * (1 - Math.min(1, scroll / most));
+    return this.wall.fit(path, view, most, scan.width + scan.gutter * 2, view.width >= 1024, middleAt, (middle) => this.scrollOf(middle));
+  }
+
   /** Parts of the screen that the things beside the sheet keep clear of. */
   keepClear(taken: Rect[]) {
     this.things.keepClear(taken);
@@ -374,17 +411,27 @@ export class Stage {
   /** Where to scroll for section `index` to rest in the upper part of the screen, and be the current one. */
   scrollFor(index: number) {
     const { sections } = this.scan;
-    const { lead, current } = this.path;
+    const { current } = this.path;
     const next = sections[index + 1]?.y ?? Infinity;
     const middle = Math.min(sections[index].y + this.view.height * 0.3, next - current - 12);
-    // The lead shrinks on the way down, see `tick`.
+    return this.scrollOf(middle);
+  }
+
+  /** The scroll position that has a point of the page at the anchor. The lead shrinks on the way down, see `tick`. */
+  private scrollOf(middle: number) {
+    const { lead } = this.path;
     return (middle - this.view.height / 2 - lead) / (1 - Math.min(0.9, lead / this.most));
   }
 
   /** What is under a point of the screen: the tallest piece first, then the sheet itself. */
   pick(point: { x: number; y: number }): Hit {
     if (this.open < 0.9) return NOTHING;
-    const { scan, path } = this;
+    const { scan, path, wall } = this;
+    if (wall.up > 0) {
+      const index = wall.standing && wall.up > 0.85 ? wall.pick(path, point) : -1;
+      wall.hot = index;
+      return { ...NOTHING, wall: index >= 0 || wall.covers(path, point) };
+    }
     const half = scan.width / 2;
     const under = (h: number) => {
       const { x, s } = path.unproject(point.x, point.y, h);
@@ -400,9 +447,14 @@ export class Stage {
     for (const h of DAY_HEIGHTS) {
       const p = under(h);
       const day = scan.days.find((d) => dayHeight(d) === h && within({ ...d, x: d.x - 1, y: d.y - 1, w: d.w + 2, h: d.h + 2 }, p));
-      if (day) return { link: -1, day, solid: null };
+      if (day) return { link: -1, day, solid: null, calendar: this.hasWall };
     }
-    return { link: this.linkAt(under(0)), day: null, solid: null };
+    const p = under(0);
+    const link = this.linkAt(p);
+    // From the names of its months down to its legend.
+    const top = Math.min(...scan.days.slice(0, 7).map((d) => d.y)) - 24;
+    const calendar = this.hasWall && link < 0 && p.x >= scan.days[0].x && p.x <= scan.width - scan.days[0].x && p.y >= top && p.y <= wall.foot;
+    return { link, day: null, solid: null, calendar };
   }
 
   private linkAt(p: { x: number; y: number }) {
@@ -439,13 +491,22 @@ export class Stage {
     const settle = 1 - Math.exp(-dt / 260);
     this.lean.x += (aim.x - this.lean.x) * settle;
     this.lean.y += (aim.y - this.lean.y) * settle;
-    this.path.yaw = -this.lean.x * 0.07 * this.open;
-    this.path.pitch = -this.lean.y * 0.035 * this.open;
+    // Standing, the calendar can be looked round, and turns a little by itself where there is no mouse.
+    const { up } = this.wall;
+    const idle = this.reduced ? 0 : 0.05 * up * Math.sin((now - this.started) / 1900);
+    this.path.yaw = -this.lean.x * (0.07 + 0.33 * up) * this.open + idle;
+    this.path.pitch = -this.lean.y * (0.035 + 0.13 * up) * this.open;
     this.root.rotation.set(this.path.pitch, this.path.yaw, 0);
 
     this.path.bend(this.open);
     if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
+    if (!this.pointer) this.wall.hot = this.touched;
     this.hover(dt);
+    if (!this.wanted) this.wall.stand(false);
+    this.wall.update(this.path, this.middle, this.view, dt, this.reduced);
+    this.shared.uUp.value = this.wall.up;
+    for (const mesh of this.lying) mesh.visible = this.wall.up === 0;
+    for (const mesh of this.upright) mesh.visible = this.wall.up > 0;
     this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
 
     const { shared } = this;
@@ -473,6 +534,7 @@ export class Stage {
       open: this.open,
       labels: this.labels,
       things: this.things,
+      wall: this.hasWall ? this.wall : null,
       hit: this.hit,
       view: this.view,
       time: now - this.started,

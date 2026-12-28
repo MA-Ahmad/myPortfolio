@@ -5,10 +5,11 @@ import { GITHUB_MARK } from './github-mark';
 import { type Label, Pen, blossom, drum, floor, layers, mark, pixels, seeds, tower } from './scenery';
 
 /**
- * The other set of things beside the sheet (`?shapes=anatomy`): two plain solid objects (a key,
- * a football), GitHub's mark in line, and the line drawings and sculptures from `scenery.ts` that
- * were kept. Solid parts in near-black, thin lit edges and one bright part. Built as real geometry, since they are seen from every side of the bend. Measures
- * are page pixels; x across, y towards the viewer, h off the floor.
+ * What stands on the dark floor beside the sheet, each thing about the section it stands next to: two
+ * plain solid objects (a key, a football), GitHub's mark in line, and the drawings and sculptures
+ * from `scenery.ts`. The solid ones are real geometry, since they are seen from every side of the
+ * bend: near-black, thin lit edges and one bright part. Measures are page pixels; x across, y towards
+ * the viewer, h off the floor.
  */
 
 type V2 = [number, number];
@@ -316,7 +317,7 @@ function ball(b: Bench) {
 type Spot = { x: number; y: number; side: -1 | 1; delay: number };
 
 /** Stands each of them at its section, with room round it. */
-export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize: boolean): Label[] {
+export function buildBeside(lines: Lines, solids: Solids, scan: Scan, phoneSize: boolean): Label[] {
   const edge = scan.width / 2 + scan.gutter;
   const out = edge + (phoneSize ? 74 : 190);
   lines.spin = [0, 0, 0, 0];
@@ -331,7 +332,6 @@ export function buildAnatomy(lines: Lines, solids: Solids, scan: Scan, phoneSize
     bench.place(spot);
     draw(bench);
   };
-  // The sculptures of hairlines from the first set.
   const drawn = (draw: (p: Pen) => void) => ({ x, y, side, delay }: Spot) => {
     pen.place(x, y, side, delay);
     draw(pen);

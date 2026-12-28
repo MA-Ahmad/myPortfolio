@@ -2,6 +2,7 @@ import { formatDay } from 'lib/dates';
 import type { Frame } from './stage';
 import { dayHeight } from './build';
 import type { Box, Note } from './scan';
+import type { Wall } from './wall';
 
 /**
  * Text and wires that face the screen but are tied to points of the sheet: ruler numbers, measures,
@@ -54,8 +55,10 @@ export class Overlay {
     }
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, view.width, view.height);
-    const seen = ramp(open, 0.55, 1);
-    if (seen <= 0) return;
+    if (frame.wall?.up) this.standing(frame, frame.wall);
+    // The rest steps back while the calendar stands.
+    const seen = ramp(open, 0.55, 1) * (1 - ramp(frame.wall?.up ?? 0, 0, 0.45));
+    if (seen <= 0) return void (this.areas = []);
 
     this.measures(frame, seen);
     this.wires(frame, seen);
@@ -222,19 +225,52 @@ export class Overlay {
     }
   }
 
+  /** The months, the total and the day pointed at, on the calendar as it stands. */
+  private standing({ path, view }: Frame, wall: Wall) {
+    const { g } = this;
+    const cell = wall.uniforms.uCell.value;
+    const shown = ramp(wall.up, 0.62, 0.95);
+    if (shown <= 0) return;
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    for (const { text, u, v } of wall.months) {
+      const p = wall.project(path, u, v);
+      g.font = `400 ${clamp(0.62 * cell * p.scale, 7.5, 15)}px ${this.sans}`;
+      g.fillStyle = `rgba(255,255,255,${0.6 * shown})`;
+      g.fillText(text, p.x, p.y);
+    }
+    const foot = wall.project(path, 0.75 - wall.width / 2, 0.62);
+    const size = clamp(1.35 * cell * foot.scale, 15, 34);
+    // It counts up as the days arrive.
+    const total = Math.round(wall.total * (1 - Math.pow(1 - ramp(wall.up, 0.3, 1), 2))).toLocaleString('en-US');
+    g.font = `600 ${size}px ${this.sans}`;
+    g.fillStyle = `rgba(250,250,250,${shown})`;
+    g.fillText(total, foot.x, foot.y);
+    const across = g.measureText(wall.total.toLocaleString('en-US')).width;
+    g.font = `400 ${clamp(size * 0.46, 10.5, 15)}px ${this.sans}`;
+    g.fillStyle = `rgba(255,255,255,${0.6 * shown})`;
+    g.fillText(view.width < 768 ? 'contributions' : 'contributions in the last year', foot.x + across + size * 0.32, foot.y);
+    const day = wall.standing && wall.up > 0.85 ? wall.days[wall.hot] : null;
+    if (!day) return;
+    const p = wall.project(path, day.u, day.v + 0.5, day.out + 0.45);
+    this.tag(p, `${day.count || 'No'} contribution${day.count === 1 ? '' : 's'} on ${formatDay(day.date)}`, 42, view.width);
+  }
+
   private tooltip({ hit, scan, path, scroll, view }: Frame) {
     const { day } = hit;
     if (!day) return;
-    const { g } = this;
-    const days = scan.days;
     const count = this.counts?.get(day.date) ?? 0;
     const p = path.project(day.x + day.w / 2 - scan.width / 2, day.y + day.h / 2 - scroll, dayHeight(day) + 7);
-    const text = `${count} contribution${count === 1 ? '' : 's'} on ${formatDay(day.date)}`;
-    if (!days.length) return;
+    this.tag(p, `${count} contribution${count === 1 ? '' : 's'} on ${formatDay(day.date)}`, 46, view.width);
+  }
+
+  /** A light tag that points down at `p`, `above` it. */
+  private tag(p: { x: number; y: number }, text: string, above: number, across: number) {
+    const { g } = this;
     g.font = `400 13px ${this.sans}`;
     const w = g.measureText(text).width + 24;
-    const x = clamp(p.x - w / 2, 8, view.width - w - 8);
-    const y = p.y - 46;
+    const x = clamp(p.x - w / 2, 8, across - w - 8);
+    const y = p.y - above;
     g.fillStyle = '#fafafa';
     g.beginPath();
     g.roundRect(x, y, w, 32, 8);

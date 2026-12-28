@@ -29,7 +29,8 @@ export type Solid = Box & {
 };
 
 export type Letter = { char: string; x: number; baseline: number; size: number; lift: number; cy: number };
-export type Day = Box & { level: number; date: string };
+/** `shade` is the grey it is printed in, 0 to 1. */
+export type Day = Box & { level: number; date: string; shade: number };
 export type Link = Box & { element: HTMLElement };
 export type Section = Box & { key: string; name: string; targets: { x: number; y: number; h: number }[] };
 export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
@@ -280,6 +281,7 @@ function scan(): Scan | null {
     }
   };
 
+  const greys = new Map<string, number>();
   const readCalendar = (svg: SVGSVGElement, clips: Clip[]) => {
     const within = clips.at(-1);
     const seen = (box: Box) => !within || (box.x >= within.x - 1 && box.x + box.w <= within.x + within.w + 1);
@@ -288,7 +290,12 @@ function scan(): Scan | null {
       if (!seen(box)) continue;
       const style = getComputedStyle(rect);
       ops.push({ ...box, kind: 'fill', color: style.fill, r: 0, clips, alpha: parseFloat(style.fillOpacity) });
-      days.push({ ...box, level: Number(rect.dataset.level), date: rect.dataset.date ?? '' });
+      const print = `${style.fill}|${style.fillOpacity}`;
+      if (!greys.has(print)) {
+        const a = parseFloat(style.fillOpacity);
+        greys.set(print, toRgb(style.fill)[1] * a + toRgb(getComputedStyle(scope).backgroundColor)[1] * (1 - a));
+      }
+      days.push({ ...box, level: Number(rect.dataset.level), date: rect.dataset.date ?? '', shade: greys.get(print)! });
     }
     for (const label of svg.querySelectorAll('text')) {
       const box = boxOf(label.getBoundingClientRect());

@@ -108,10 +108,13 @@ export const solidVertex = /* glsl */ `${COMMON}
 export const FALLOFF = /* glsl */ `
   uniform vec2 uScreen;
   uniform float uOpen;
+  /** The calendar's wall is up (wall.ts), and everything else steps back. */
+  uniform float uUp;
   // The near edge falls into the dark, as the floor of a stage does.
   float falloff() {
     float y = gl_FragCoord.y / uScreen.y;
-    return mix(1.0, smoothstep(-0.05, 0.17, y) * mix(1.0, 0.78, smoothstep(0.72, 1.05, y)), uOpen);
+    float shade = mix(1.0, smoothstep(-0.05, 0.17, y) * mix(1.0, 0.78, smoothstep(0.72, 1.05, y)), uOpen);
+    return shade * (1.0 - 0.74 * smoothstep(0.0, 0.7, uUp));
   }
 `;
 
@@ -299,7 +302,7 @@ export const trackFragment = /* glsl */ `
   }
 `;
 
-/** The machines beside the sheet (`anatomy.ts`): near-black faces told apart by the way they look. */
+/** The machines beside the sheet (`beside.ts`): near-black faces told apart by the way they look. */
 export const machineVertex = /* glsl */ `${COMMON}${BESIDE}
   in vec3 position;
   in vec3 normal;

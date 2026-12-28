@@ -109,10 +109,39 @@
 }
 
 .item:focus-visible,
-.back:focus-visible {
+.back:focus-visible,
+.wall:focus-visible {
   outline: 2px solid rgb(255 255 255 / 0.6);
   outline-offset: 4px;
   border-radius: 6px;
+}
+
+/* Moved with the calendar every frame (placeWallButton). */
+.wall {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  height: 1.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.625rem 0 0.5rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  background: rgb(18 18 21 / 0.92);
+  color: var(--ink);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  transform-origin: 100% 50%;
+  visibility: hidden;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+
+/* A finger gets more to press than it can see. */
+.wall::after {
+  content: '';
+  position: absolute;
+  inset: -0.5rem;
 }
 
 .back {
@@ -151,6 +180,11 @@
 
   .back:hover {
     background: rgb(32 32 36 / 0.92);
+  }
+
+  .wall:hover {
+    border-color: rgb(255 255 255 / 0.36);
+    background: rgb(38 38 43 / 0.95);
   }
 
   .back kbd {
