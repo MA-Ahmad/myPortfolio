@@ -223,7 +223,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       }
       const note = overlay.noteAt(point);
       const element = stage.scan.links[note?.link ?? link]?.element;
-      // The calendar and the logo rise in silence.
+      // The calendar has its bricks, and the logo rises in silence.
       if (element && (note || !(calendar || logo))) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
