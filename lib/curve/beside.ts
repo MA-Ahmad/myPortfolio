@@ -1,13 +1,12 @@
 import { BufferAttribute, BufferGeometry, ShapeUtils, Vector2 } from 'three';
 import type { Lines } from './build';
 import type { Scan } from './scan';
-import { GITHUB_MARK } from './github-mark';
 import { type Label, Pen, blossom, drum, floor, layers, mark, pixels, seeds, tower } from './scenery';
 
 /**
  * What stands on the dark floor beside the sheet, each thing about the section it stands next to: two
- * plain solid objects (a key, a football), GitHub's mark in line, and the drawings and sculptures
- * from `scenery.ts`. The solid ones are real geometry, since they are seen from every side of the
+ * plain solid objects (a key, a football), and the drawings and sculptures from `scenery.ts`; the
+ * calendar's wall stands among them too (`wall.ts`). The solid ones are real geometry, since they are seen from every side of the
  * bend: near-black, thin lit edges and one bright part. Measures are page pixels; x across, y towards
  * the viewer, h off the floor.
  */
@@ -264,15 +263,6 @@ function keySwitch(b: Bench) {
   b.still();
 }
 
-/** GitHub: its mark in one thin line, standing on the floor. */
-function github(pen: Pen) {
-  const size = 62;
-  const foot = Math.min(...GITHUB_MARK.map(([, y]) => y));
-  pen.swaying(0.5, EVEN);
-  pen.poly(GITHUB_MARK.map(([x, y]): V3 => [x * size, 0, (y - foot) * size]), true, 0.7);
-  pen.still();
-}
-
 /** Football stickers: a ball of thirty-two panels. */
 function ball(b: Bench) {
   b.plate(116, 116);
@@ -337,7 +327,6 @@ export function buildBeside(lines: Lines, solids: Solids, scan: Scan, phoneSize:
     draw(pen);
   };
   at('intro', 0.3, -1, solid(keySwitch));
-  at('github', 0.95, 1, drawn(github));
   at('product', 0.5, -1, drawn(mark));
   at('blocks', 0.27, -1, solid(ball), 34);
   at('blocks', 0.76, 1, drawn(pixels), 14);

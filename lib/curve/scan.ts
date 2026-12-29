@@ -29,8 +29,7 @@ export type Solid = Box & {
 };
 
 export type Letter = { char: string; x: number; baseline: number; size: number; lift: number; cy: number };
-/** `shade` is the grey it is printed in, 0 to 1. */
-export type Day = Box & { level: number; date: string; shade: number };
+export type Day = Box & { level: number; date: string };
 export type Link = Box & { element: HTMLElement };
 export type Section = Box & { key: string; name: string; targets: { x: number; y: number; h: number }[] };
 export type Note = { text: string; x: number; y: number; h: number; side: -1 | 1; link: number };
@@ -281,7 +280,6 @@ function scan(): Scan | null {
     }
   };
 
-  const greys = new Map<string, number>();
   const readCalendar = (svg: SVGSVGElement, clips: Clip[]) => {
     const within = clips.at(-1);
     const seen = (box: Box) => !within || (box.x >= within.x - 1 && box.x + box.w <= within.x + within.w + 1);
@@ -290,11 +288,7 @@ function scan(): Scan | null {
       if (!seen(box)) continue;
       const style = getComputedStyle(rect);
       ops.push({ ...box, kind: 'fill', color: style.fill, r: 0, clips, alpha: parseFloat(style.fillOpacity) });
-      const print = `${style.fill}|${style.fillOpacity}`;
-      if (!greys.has(print)) {
-        greys.set(print, toRgb(style.fill, parseFloat(style.fillOpacity), getComputedStyle(scope).backgroundColor)[1]);
-      }
-      days.push({ ...box, level: Number(rect.dataset.level), date: rect.dataset.date ?? '', shade: greys.get(print)! });
+      days.push({ ...box, level: Number(rect.dataset.level), date: rect.dataset.date ?? '' });
     }
     for (const label of svg.querySelectorAll('text')) {
       const box = boxOf(label.getBoundingClientRect());
@@ -389,13 +383,9 @@ function fontMetrics(font: string) {
   return found;
 }
 
-/** Any CSS colour as numbers, by painting one pixel: as seen over `under`, if it lets that through (in itself or by `alpha`). */
-function toRgb(color: string, alpha = 1, under = '#000'): [number, number, number] {
+/** Any CSS colour as numbers, by painting one pixel of it. */
+function toRgb(color: string): [number, number, number] {
   probe ??= document.createElement('canvas').getContext('2d')!;
-  probe.globalAlpha = 1;
-  probe.fillStyle = under;
-  probe.fillRect(0, 0, 1, 1);
-  probe.globalAlpha = alpha;
   probe.fillStyle = color;
   probe.fillRect(0, 0, 1, 1);
   const { data } = probe.getImageData(0, 0, 1, 1);

@@ -55,7 +55,7 @@ export class Overlay {
     }
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, view.width, view.height);
-    if (frame.wall?.up) this.standing(frame, frame.wall);
+    if (frame.wall?.there) this.standing(frame, frame.wall);
     // The rest steps back while the calendar stands.
     const seen = ramp(open, 0.55, 1) * (1 - ramp(frame.wall?.up ?? 0, 0, 0.16));
     if (seen <= 0) return void (this.areas = []);
@@ -225,33 +225,34 @@ export class Overlay {
     }
   }
 
-  /** The months, the total and the day pointed at, on the calendar as it stands. */
+  /** The months, the total and the day pointed at, on the calendar's wall. */
   private standing({ path, view }: Frame, wall: Wall) {
     const { g } = this;
     const cell = wall.uniforms.uCell.value;
-    const shown = ramp(wall.up, 0.6, 0.95);
-    const named = ramp(wall.up, 0.05, 0.3);
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    // Written on the wall itself: turned and squeezed as it is at that spot.
+    const write = (text: string, u: number, v: number, size: number, most: number, weight: number, alpha: number) => {
+      const p = wall.project(path, u, v);
+      const unit = cell * p.scale;
+      const px = Math.min(most, size * unit);
+      // Too small to read, it isn't there.
+      alpha *= wall.there * ramp(px, 5.5, 8);
+      if (alpha <= 0) return 0;
+      const [a, b] = [wall.project(path, u + 1, v), wall.project(path, u, v + 1)];
+      g.setTransform((ratio * (a.x - p.x)) / unit, (ratio * (a.y - p.y)) / unit, (ratio * (p.x - b.x)) / unit, (ratio * (p.y - b.y)) / unit, ratio * p.x, ratio * p.y);
+      g.font = `${weight} ${px}px ${this.sans}`;
+      g.fillStyle = `rgba(250,250,250,${alpha})`;
+      g.fillText(text, 0, 0);
+      const across = g.measureText(text).width / unit;
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      return across;
+    };
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
-    for (const month of wall.months) {
-      const p = wall.ride(path, month);
-      if (!p.seen) continue;
-      g.font = `400 ${clamp(0.62 * p.cell, 7.5, 15)}px ${this.sans}`;
-      g.fillStyle = `rgba(255,255,255,${0.6 * named})`;
-      g.fillText(month.text, p.x, p.y);
-    }
-    if (shown <= 0) return;
-    const foot = wall.project(path, 0.75 - wall.width / 2, 0.62);
-    const size = clamp(1.35 * cell * foot.scale, 15, 34);
-    // It counts up as the days arrive.
-    const total = Math.round(wall.total * (1 - Math.pow(1 - ramp(wall.up, 0.45, 1), 2))).toLocaleString('en-US');
-    g.font = `600 ${size}px ${this.sans}`;
-    g.fillStyle = `rgba(250,250,250,${shown})`;
-    g.fillText(total, foot.x, foot.y);
-    const across = g.measureText(wall.total.toLocaleString('en-US')).width;
-    g.font = `400 ${clamp(size * 0.46, 10.5, 15)}px ${this.sans}`;
-    g.fillStyle = `rgba(255,255,255,${0.6 * shown})`;
-    g.fillText(view.width < 768 ? 'contributions' : 'contributions in the last year', foot.x + across + size * 0.32, foot.y);
+    for (const { text, u, v } of wall.months) write(text, u, v, 0.62, 15, 400, 0.6);
+    const left = 0.75 - wall.width / 2;
+    const across = write(wall.total.toLocaleString('en-US'), left, 0.62, 1.35, 34, 600, 1);
+    if (across) write(view.width < 768 ? 'contributions' : 'contributions in the last year', left + across + 0.42, 0.62, 0.62, 15, 400, 0.6);
     const day = wall.standing && wall.up > 0.85 ? wall.days[wall.hot] : null;
     if (!day) return;
     const p = wall.project(path, day.u, day.v + 0.5, day.out + 0.45);
