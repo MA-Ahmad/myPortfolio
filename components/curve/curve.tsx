@@ -108,7 +108,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     overlay.counts = new Map(contributions.map((day) => [day.date, day.count]));
     overlay.onActive = (index) => {
       setActive(index);
-      if (stage.open > 0.97 && stage.logo.up + stage.wallUp === 0) sound.click(0.09);
+      if (stage.open > 0.97 && stage.logo.up + stage.wallUp === 0) sound.tick();
     };
     const abort = new AbortController();
     const { signal } = abort;
@@ -125,7 +125,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     });
     stage.onFrame = (frame) => {
       overlay.draw(frame);
-      sound.watch(frame);
       root.toggleAttribute('data-hot', frame.hit.link >= 0 || !!frame.hit.calendar || !!frame.hit.wall || !!frame.hit.logo);
       root.toggleAttribute('data-held', stage.logo.held);
       setHeld(stage.logo.held);
@@ -172,7 +171,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       if (event.pointerType !== 'mouse') return;
       const point = pointOf(event);
       const note = overlay.noteAt(point);
-      sound.pointed(point);
       stage.setPointer(onControls(event) ? null : point);
       if (note) {
         stage.setPointer(null);
@@ -209,10 +207,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     window.addEventListener('pointercancel', letGo, { signal });
     root.addEventListener('click', (event) => {
       if (onControls(event) || !ready) return;
-      if (stage.logo.held) {
-        if (dragged) return;
-        return stage.pickUp(false);
-      }
+      if (stage.logo.held) return void (dragged || stage.pickUp(false));
       const point = pointOf(event);
       const { link, calendar, wall, logo } = stage.pick(point);
       if (stage.standing) {
@@ -222,17 +217,15 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         return;
       }
       const note = overlay.noteAt(point);
-      const element = stage.scan.links[note?.link ?? link]?.element;
-      // The calendar has its bricks, and the logo rises in silence.
-      if (element && (note || !(calendar || logo))) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
-      else element?.click();
+      else stage.scan.links[note?.link ?? link]?.element.click();
     }, { signal });
-    // The buttons over the sheet knock when pressed, but for those marked quiet.
-    root.addEventListener('click', (event) => {
-      if (onControls(event) && !(event.target as Element).closest('[data-quiet]')) sound.thock();
-    }, { signal, capture: true });
+    // Opened by a press, the sound card can start now; opened by a link, only at the first press.
+    sound.wake();
+    const wake = () => sound.wake();
+    window.addEventListener('pointerup', wake, { signal });
+    window.addEventListener('keydown', wake, { signal });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
     document.addEventListener('focusin', (event) => {
       if (!ready || root.contains(event.target as Node)) return;
@@ -247,7 +240,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         return stage.logo.rotate(turn[0] * 0.22, turn[1] * 0.22);
       }
       if (event.key !== 'Escape') return;
-      if (!stage.logo.held && !stage.standing) sound.thock();
       if (stage.logo.held) stage.pickUp(false);
       else if (stage.standing) stage.standWall(false);
       else exit();
@@ -307,7 +299,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={wallRef}
           type="button"
           className={s.wall}
-          data-quiet
           aria-pressed={standing}
           aria-label="Stand the GitHub calendar up"
           onClick={() => stageRef.current?.standWall(!stageRef.current.standing)}
@@ -319,7 +310,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={pickRef}
           type="button"
           className={s.pick}
-          data-quiet
           disabled={held}
           onClick={() => {
             pickedRef.current = true;
@@ -339,7 +329,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
               Try {PRODUCT.name}
               <ArrowUpRightIcon size={15} aria-hidden />
             </a>
-            <button type="button" data-quiet onClick={() => stageRef.current?.pickUp(false)}>
+            <button type="button" onClick={() => stageRef.current?.pickUp(false)}>
               Put it back
             </button>
           </div>
@@ -357,10 +347,9 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           <button
             type="button"
             className={s.sound}
-            data-quiet
-            aria-label="Sounds"
+            aria-label="Sound"
             aria-pressed={heard}
-            title={heard ? 'Turn sounds off' : 'Turn sounds on'}
+            title={heard ? 'Turn sound off' : 'Turn sound on'}
             onClick={() => {
               sound.set(!heard);
               setHeard(!heard);
