@@ -7,6 +7,7 @@ import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
 import { Overlay } from 'lib/curve/overlay';
 import { CurveSound } from 'lib/curve/sound';
+import { OPENINGS, type Opening } from 'lib/curve/opening';
 import { type Frame, Stage } from 'lib/curve/stage';
 import s from './curve.module.css';
 
@@ -71,7 +72,10 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const [active, setActive] = useState(0);
   const [standing, setStanding] = useState(false);
   const [held, setHeld] = useState(false);
-  const [sound] = useState(() => new CurveSound());
+  const [sound] = useState(() => new CurveSound(reduced));
+  // While the sound of the calendar and the logo is being chosen: `/?curve=1&sounds=1`.
+  const [choosing] = useState(() => new URLSearchParams(window.location.search).has('sounds'));
+  const [opening, setOpening] = useState<Opening>(sound.style);
   const [heard, setHeard] = useState(sound.on);
   const pickedRef = useRef(false);
   const placeDotsRef = useRef(() => {});
@@ -211,7 +215,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       if (onControls(event) || !ready) return;
       if (stage.logo.held) {
         if (dragged) return;
-        sound.thock();
+        sound.click();
         return stage.pickUp(false);
       }
       const point = pointOf(event);
@@ -220,21 +224,23 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         // A finger reads the days with a tap; anywhere else, and any click, lays it back.
         if (wall && (event as PointerEvent).pointerType === 'touch') stage.touchWall(point);
         else {
-          sound.thock();
+          sound.click();
           stage.standWall(false);
         }
         return;
       }
       const note = overlay.noteAt(point);
       const element = stage.scan.links[note?.link ?? link]?.element;
-      if (((calendar || logo) && !note) || element) sound.thock();
+      // What rises has a sound of its own; the press is only a tick.
+      if ((calendar || logo) && !note) sound.click();
+      else if (element) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
       else element?.click();
     }, { signal });
-    // The buttons over the sheet all knock when pressed; the one for sound answers for itself.
+    // The buttons over the sheet knock when pressed, but for those that set off a sound of their own.
     root.addEventListener('click', (event) => {
-      if (onControls(event) && !(event.target as Element).closest('[data-sound]')) sound.thock();
+      if (onControls(event) && !(event.target as Element).closest('[data-own-sound]')) sound.thock();
     }, { signal, capture: true });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
     document.addEventListener('focusin', (event) => {
@@ -250,7 +256,8 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         return stage.logo.rotate(turn[0] * 0.22, turn[1] * 0.22);
       }
       if (event.key !== 'Escape') return;
-      sound.thock();
+      if (stage.logo.held || stage.standing) sound.click();
+      else sound.thock();
       if (stage.logo.held) stage.pickUp(false);
       else if (stage.standing) stage.standWall(false);
       else exit();
@@ -310,6 +317,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={wallRef}
           type="button"
           className={s.wall}
+          data-own-sound
           aria-pressed={standing}
           aria-label="Stand the GitHub calendar up"
           onClick={() => stageRef.current?.standWall(!stageRef.current.standing)}
@@ -321,6 +329,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={pickRef}
           type="button"
           className={s.pick}
+          data-own-sound
           disabled={held}
           onClick={() => {
             pickedRef.current = true;
@@ -340,11 +349,30 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
               Try {PRODUCT.name}
               <ArrowUpRightIcon size={15} aria-hidden />
             </a>
-            <button type="button" onClick={() => stageRef.current?.pickUp(false)}>
+            <button type="button" data-own-sound onClick={() => stageRef.current?.pickUp(false)}>
               Put it back
             </button>
           </div>
         </div>
+        {choosing && (
+          <div className={s.choice} role="group" aria-label="Opening sound">
+            {OPENINGS.map((style) => (
+              <button
+                key={style}
+                type="button"
+                data-own-sound
+                aria-pressed={style === opening}
+                onClick={() => {
+                  sound.style = style;
+                  setOpening(style);
+                  sound.opening('wall', true);
+                }}
+              >
+                {style}
+              </button>
+            ))}
+          </div>
+        )}
         <div ref={cornerRef} className={s.corner}>
           <button type="button" className={s.back} onClick={exit}>
             {/* A flat page with its lines of text. */}
@@ -358,7 +386,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           <button
             type="button"
             className={s.sound}
-            data-sound
+            data-own-sound
             aria-label="Sounds"
             aria-pressed={heard}
             title={heard ? 'Turn sounds off' : 'Turn sounds on'}

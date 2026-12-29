@@ -1,14 +1,15 @@
+import { type Opening, type Riser, playOpening, roomOf } from './opening';
 import type { Frame } from './stage';
 
 /**
- * The curved page's sounds, the same three as in Nuqty's logo picker, synthesized so there is nothing
- * to download:
+ * The curved page's small sounds, the three of Nuqty's logo picker, synthesized so there is nothing to
+ * download, and one long soft one for the calendar and the logo on their way (`opening.ts`):
  *
  * - `click`: a dry tick, 18 ms. The mouse reaching a raised piece, a new section going by, the logo
  *   passing a notch as it turns.
- * - `thock`: a low, soft knock. A press, and a thing landing back on the sheet.
- * - `note`: a pentatonic pluck, so any run of them is in tune. The days of the standing calendar (a
- *   day without contributions is a shorter, falling note), and the calendar and the logo on their way up.
+ * - `thock`: a low, soft knock. A press, and the page landing flat.
+ * - `note`: a pentatonic pluck, so any run of them is in tune, for the days of the standing calendar (a
+ *   day without contributions is a shorter, falling note).
  *
  * On until the visitor turns it off; the choice is remembered. A browser lets a page make sound only
  * once it has been pressed, so opened by a link it is silent until then.
@@ -19,18 +20,8 @@ const LEVEL = 0.4;
 const PENTA = [0, 2, 4, 7, 9];
 /** How far the logo turns from one notch to the next. */
 const NOTCH = Math.PI / 8;
-/** Notes on the way up: how far along each is heard, and which. */
-const CLIMB = [
-  [0.08, 3],
-  [0.3, 5],
-  [0.52, 7],
-  [0.74, 9],
-  [0.96, 11]
-];
-const LIFT = [
-  [0.1, 5],
-  [0.62, 9]
-];
+/** How long the calendar and the logo are on their way, up and down, as in `wall.ts` and `logo.ts`. */
+const MOVES: Record<Riser, [number, number]> = { wall: [1.7, 1.25], logo: [1.3, 1.05] };
 
 export class CurveSound {
   on = CurveSound.wanted();
@@ -38,7 +29,13 @@ export class CurveSound {
   private bus: AudioNode | null = null;
   private pointer = { x: -1, y: -1, moved: false };
   private last: Record<string, number> = {};
-  private seen = { link: -1, day: -1, wall: 0, logo: 0, open: 0, notch: 0 };
+  private seen = { link: -1, day: -1, wall: false, logo: false, open: 0, notch: 0 };
+  /** The way to the speakers for the long sounds: no compressor, a little room. */
+  private air: AudioNode | null = null;
+  private hush = () => {};
+  style: Opening = 'air';
+
+  constructor(private reduced = false) {}
 
   static wanted() {
     try {
@@ -95,13 +92,13 @@ export class CurveSound {
         this.note(Math.max(0, across) + Math.min(8, Math.max(0, Math.floor((day.v / wall.height) * 9))), day.count > 0, 0.6);
       }
       seen.day = wall.hot;
-      this.climb(CLIMB, seen.wall, wall.up);
-      seen.wall = wall.up;
+      if (wall.standing !== seen.wall && open > 0.5) this.opening('wall', wall.standing);
+      seen.wall = wall.standing;
     }
 
     if (logo) {
-      this.climb(LIFT, seen.logo, logo.up);
-      seen.logo = logo.up;
+      if (logo.held !== seen.logo && open > 0.5) this.opening('logo', logo.held);
+      seen.logo = logo.held;
       const notch = Math.round(logo.angle / NOTCH);
       if (notch !== seen.notch && logo.held && logo.turned) this.click(0.09);
       seen.notch = notch;
@@ -112,11 +109,20 @@ export class CurveSound {
     seen.open = open;
   }
 
-  /** The notes something passes on its way up, and the knock as it lands. */
-  private climb(steps: number[][], from: number, to: number) {
-    const passed = steps.filter(([at]) => from < at && to >= at).pop();
-    if (passed) this.note(passed[1], true, 0.5);
-    if (from > 0 && to === 0) this.thock(0.3);
+  /** The one long sound of the calendar or the logo setting off, up or down. */
+  opening(what: Riser, up: boolean) {
+    this.hush();
+    const ctx = this.on ? this.wake() : null;
+    if (!ctx || !this.air) return;
+    if (ctx.state !== 'running') {
+      const asked = performance.now();
+      ctx.resume().then(
+        () => performance.now() - asked < 300 && ctx === this.ctx && ctx.state === 'running' && this.opening(what, up),
+        () => {}
+      );
+      return;
+    }
+    this.hush = playOpening(ctx, this.air, this.style, what, up, this.reduced ? 0.5 : MOVES[what][up ? 0 : 1]);
   }
 
   private free(kind: string, gap: number) {
@@ -162,6 +168,12 @@ export class CurveSound {
       level.gain.value = LEVEL;
       bus.connect(level).connect(ctx.destination);
       this.bus = bus;
+      const air = ctx.createGain();
+      const wet = ctx.createGain();
+      wet.gain.value = 0.22;
+      air.connect(ctx.destination);
+      air.connect(roomOf(ctx)).connect(wet).connect(ctx.destination);
+      this.air = air;
       this.ctx = ctx;
     } catch {
       this.on = false;
@@ -171,6 +183,6 @@ export class CurveSound {
 
   dispose() {
     void this.ctx?.close();
-    this.ctx = this.bus = null;
+    this.ctx = this.bus = this.air = null;
   }
 }
