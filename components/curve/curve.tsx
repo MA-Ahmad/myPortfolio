@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useReducedMotion } from 'framer-motion';
-import { ArrowUpRightIcon, ChartColumnIcon } from 'lucide-react';
+import { ArrowUpRightIcon, ChartColumnIcon, Volume2Icon, VolumeOffIcon } from 'lucide-react';
 import { PRODUCT } from 'data/profile';
 import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
 import { Overlay } from 'lib/curve/overlay';
+import { CurveSound } from 'lib/curve/sound';
 import { type Frame, Stage } from 'lib/curve/stage';
 import s from './curve.module.css';
 
@@ -58,7 +59,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const stageHostRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const navRef = useRef<HTMLUListElement>(null);
-  const backRef = useRef<HTMLButtonElement>(null);
+  const cornerRef = useRef<HTMLDivElement>(null);
   const wallRef = useRef<HTMLButtonElement>(null);
   const pickRef = useRef<HTMLButtonElement>(null);
   const productRef = useRef<HTMLDivElement>(null);
@@ -70,6 +71,8 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const [active, setActive] = useState(0);
   const [standing, setStanding] = useState(false);
   const [held, setHeld] = useState(false);
+  const [sound] = useState(() => new CurveSound());
+  const [heard, setHeard] = useState(sound.on);
   const pickedRef = useRef(false);
   const placeDotsRef = useRef(() => {});
   const closeRef = useRef(onClose);
@@ -103,7 +106,10 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     stageRef.current = stage;
     const overlay = new Overlay(overlayCanvas);
     overlay.counts = new Map(contributions.map((day) => [day.date, day.count]));
-    overlay.onActive = setActive;
+    overlay.onActive = (index) => {
+      setActive(index);
+      if (stage.open > 0.97 && stage.logo.up + stage.wallUp === 0) sound.click(0.09);
+    };
     const abort = new AbortController();
     const { signal } = abort;
     let ready = false;
@@ -111,7 +117,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
 
     const placeDots = (placeDotsRef.current = () => {
       const dots = [...(navRef.current?.querySelectorAll('[data-dot]') ?? [])].map((dot) => dot.getBoundingClientRect());
-      const taken = [navRef.current, backRef.current].map((element) => element?.getBoundingClientRect());
+      const taken = [navRef.current, cornerRef.current].map((element) => element?.getBoundingClientRect());
       stage.keepClear(
         taken.flatMap((box) => (box?.width ? [{ x0: box.left, y0: box.top, x1: box.right, y1: box.bottom }] : []))
       );
@@ -119,6 +125,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     });
     stage.onFrame = (frame) => {
       overlay.draw(frame);
+      sound.watch(frame);
       root.toggleAttribute('data-hot', frame.hit.link >= 0 || !!frame.hit.calendar || !!frame.hit.wall || !!frame.hit.logo);
       root.toggleAttribute('data-held', stage.logo.held);
       setHeld(stage.logo.held);
@@ -165,6 +172,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       if (event.pointerType !== 'mouse') return;
       const point = pointOf(event);
       const note = overlay.noteAt(point);
+      sound.pointed(point);
       stage.setPointer(onControls(event) ? null : point);
       if (note) {
         stage.setPointer(null);
@@ -201,20 +209,33 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     window.addEventListener('pointercancel', letGo, { signal });
     root.addEventListener('click', (event) => {
       if (onControls(event) || !ready) return;
-      if (stage.logo.held) return void (dragged || stage.pickUp(false));
+      if (stage.logo.held) {
+        if (dragged) return;
+        sound.thock();
+        return stage.pickUp(false);
+      }
       const point = pointOf(event);
       const { link, calendar, wall, logo } = stage.pick(point);
       if (stage.standing) {
         // A finger reads the days with a tap; anywhere else, and any click, lays it back.
         if (wall && (event as PointerEvent).pointerType === 'touch') stage.touchWall(point);
-        else stage.standWall(false);
+        else {
+          sound.thock();
+          stage.standWall(false);
+        }
         return;
       }
       const note = overlay.noteAt(point);
+      const element = stage.scan.links[note?.link ?? link]?.element;
+      if (((calendar || logo) && !note) || element) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
-      else stage.scan.links[note?.link ?? link]?.element.click();
+      else element?.click();
     }, { signal });
+    // The buttons over the sheet all knock when pressed; the one for sound answers for itself.
+    root.addEventListener('click', (event) => {
+      if (onControls(event) && !(event.target as Element).closest('[data-sound]')) sound.thock();
+    }, { signal, capture: true });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
     document.addEventListener('focusin', (event) => {
       if (!ready || root.contains(event.target as Node)) return;
@@ -229,6 +250,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         return stage.logo.rotate(turn[0] * 0.22, turn[1] * 0.22);
       }
       if (event.key !== 'Escape') return;
+      sound.thock();
       if (stage.logo.held) stage.pickUp(false);
       else if (stage.standing) stage.standWall(false);
       else exit();
@@ -241,10 +263,11 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       clearTimeout(timer);
       clearTimeout(leaving);
       stage.dispose();
+      sound.dispose();
       canvas.remove();
       stageRef.current = null;
     };
-  }, [contributions, exit, reduced]);
+  }, [contributions, exit, reduced, sound]);
 
   // The wires leave from the list's dots, which exist once the sections are known.
   useEffect(() => placeDotsRef.current(), [sections]);
@@ -322,15 +345,31 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
             </button>
           </div>
         </div>
-        <button ref={backRef} type="button" className={s.back} onClick={exit}>
-          {/* A flat page with its lines of text. */}
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <rect x="4" y="2.5" width="16" height="19" rx="3" />
-            <path d="M8.5 8h7M8.5 12.5h7M8.5 17h4" />
-          </svg>
-          Back to flat
-          <kbd>Esc</kbd>
-        </button>
+        <div ref={cornerRef} className={s.corner}>
+          <button type="button" className={s.back} onClick={exit}>
+            {/* A flat page with its lines of text. */}
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <rect x="4" y="2.5" width="16" height="19" rx="3" />
+              <path d="M8.5 8h7M8.5 12.5h7M8.5 17h4" />
+            </svg>
+            Back to flat
+            <kbd>Esc</kbd>
+          </button>
+          <button
+            type="button"
+            className={s.sound}
+            data-sound
+            aria-label="Sounds"
+            aria-pressed={heard}
+            title={heard ? 'Turn sounds off' : 'Turn sounds on'}
+            onClick={() => {
+              sound.set(!heard);
+              setHeard(!heard);
+            }}
+          >
+            {heard ? <Volume2Icon size={16} aria-hidden /> : <VolumeOffIcon size={16} aria-hidden />}
+          </button>
+        </div>
       </div>
     </div>,
     document.body

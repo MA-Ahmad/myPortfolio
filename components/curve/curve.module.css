@@ -120,6 +120,7 @@
 
 .item:focus-visible,
 .back:focus-visible,
+.sound:focus-visible,
 .pick:focus-visible,
 .actions > :focus-visible,
 .wall:focus-visible {
@@ -259,10 +260,17 @@
   scale: 0.97;
 }
 
-.back {
+.corner {
   position: absolute;
   left: 50%;
   bottom: max(1.125rem, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 0.5rem;
+  transform: translateX(-50%);
+}
+
+.back,
+.sound {
   display: inline-flex;
   height: 2.5rem;
   align-items: center;
@@ -273,11 +281,22 @@
   background: rgb(12 12 14 / 0.86);
   color: var(--ink);
   font-size: 0.875rem;
-  transform: translateX(-50%);
+  white-space: nowrap;
   transition: background-color 150ms ease-out, scale 150ms ease-out;
 }
 
-.back:active {
+.sound {
+  width: 2.5rem;
+  justify-content: center;
+  padding: 0;
+}
+
+.sound[aria-pressed='false'] {
+  color: var(--quiet);
+}
+
+.back:active,
+.sound:active {
   scale: 0.97;
 }
 
@@ -301,7 +320,8 @@
     background: rgb(38 38 43 / 0.95);
   }
 
-  .back:hover {
+  .back:hover,
+  .sound:hover {
     background: rgb(32 32 36 / 0.92);
   }
 
@@ -321,7 +341,7 @@
   }
 
   /* At the top, where the sheet is narrow, so it never sits on the page. */
-  .back {
+  .corner {
     top: clamp(1.25rem, 2.6vw, 2.25rem);
     bottom: auto;
     left: clamp(1.25rem, 2.6vw, 2.75rem);

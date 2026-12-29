@@ -419,6 +419,11 @@ export class Stage {
     this.hit = NOTHING;
   }
 
+  /** How far up the calendar is, 0 to 1. */
+  get wallUp() {
+    return this.wall.up;
+  }
+
   get standing() {
     return this.wall.standing;
   }
@@ -514,7 +519,8 @@ export class Stage {
 
   private tick = (now: number) => {
     this.frame = requestAnimationFrame(this.tick);
-    const dt = Math.min(50, now - this.last);
+    // The first frame can carry a time from before the start.
+    const dt = Math.min(50, Math.max(0, now - this.last));
     this.last = now;
 
     const pace = this.reduced ? 1 : this.wanted ? dt / OPEN_MS : -dt / CLOSE_MS;

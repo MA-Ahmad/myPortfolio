@@ -104,6 +104,11 @@ export class Logo {
     }
   }
 
+  /** How far it has been turned, either way. */
+  get angle() {
+    return this.yaw + this.pitch;
+  }
+
   grab(point: { x: number; y: number }) {
     this.grip = { ...point, at: performance.now() };
     this.speed.yaw = this.speed.pitch = 0;
