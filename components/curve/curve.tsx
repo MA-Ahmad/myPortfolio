@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useReducedMotion } from 'framer-motion';
-import { ChartColumnIcon, SquareIcon } from 'lucide-react';
+import { ArrowUpRightIcon, ChartColumnIcon, SquareIcon } from 'lucide-react';
+import { PRODUCT } from 'data/profile';
 import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
 import { Overlay } from 'lib/curve/overlay';
@@ -33,6 +34,22 @@ function placeWallButton(button: HTMLButtonElement, { wall, path, scan, scroll, 
   button.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-100%, -50%) scale(${scale.toFixed(3)})`;
 }
 
+/** Keeps what is said of the product under its logo while that is held up, or beside it where the screen is low. */
+function placeProduct(box: HTMLElement, { logo, open }: Frame) {
+  const shown = logo ? Math.max(0, (logo.up - 0.62) / 0.38) * (open > 0.97 ? 1 : 0) : 0;
+  box.style.visibility = shown > 0.02 ? 'visible' : 'hidden';
+  box.style.opacity = shown.toFixed(3);
+  if (!logo || !shown) return;
+  const { x, y, width, beside } = logo.spot;
+  box.toggleAttribute('data-beside', beside);
+  box.toggleAttribute('data-turned', logo.turned);
+  const [left, top] = beside ? [x + width * 0.85, y] : [x, y + width * 0.66];
+  box.style.transform = `translate(${left.toFixed(1)}px, ${(top + (1 - shown) * 14).toFixed(1)}px) translate(${beside ? '0, -50%' : '-50%, 0'})`;
+}
+
+/** A press that travels this many pixels turns the logo; a shorter one is a click. */
+const DRAG_SLOP = 5;
+
 /**
  * The home page as a curved sheet (`lib/curve`). The real page stays underneath and keeps the
  * scrolling, the links and what screen readers read; this draws it and passes clicks back to it.
@@ -43,6 +60,8 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const navRef = useRef<HTMLUListElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const wallRef = useRef<HTMLButtonElement>(null);
+  const pickRef = useRef<HTMLButtonElement>(null);
+  const productRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Stage | null>(null);
   const reduced = !!useReducedMotion();
@@ -50,6 +69,8 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const [sections, setSections] = useState<{ key: string; name: string }[]>([]);
   const [active, setActive] = useState(0);
   const [standing, setStanding] = useState(false);
+  const [held, setHeld] = useState(false);
+  const pickedRef = useRef(false);
   const placeDotsRef = useRef(() => {});
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -98,9 +119,14 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     });
     stage.onFrame = (frame) => {
       overlay.draw(frame);
-      root.toggleAttribute('data-hot', frame.hit.link >= 0 || !!frame.hit.calendar || !!frame.hit.wall);
+      root.toggleAttribute('data-hot', frame.hit.link >= 0 || !!frame.hit.calendar || !!frame.hit.wall || !!frame.hit.logo);
+      root.toggleAttribute('data-held', stage.logo.held);
+      setHeld(stage.logo.held);
       setStanding(stage.standing);
       if (wallRef.current) placeWallButton(wallRef.current, frame);
+      if (productRef.current) placeProduct(productRef.current, frame);
+      // Picked up from the keyboard, the way on is there once it has arrived.
+      if (pickedRef.current && stage.logo.up === 1 && document.activeElement === document.body) productRef.current?.querySelector('a')?.focus({ preventScroll: true });
     };
     stage.onClosed = () => {
       setPhase('gone');
@@ -134,7 +160,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
     observer.observe(root);
 
     const pointOf = (event: PointerEvent | MouseEvent) => ({ x: event.clientX, y: event.clientY });
-    const onControls = (event: Event) => event.target instanceof Element && !!event.target.closest('button');
+    const onControls = (event: Event) => event.target instanceof Element && !!event.target.closest('button, a');
     root.addEventListener('pointermove', (event) => {
       if (event.pointerType !== 'mouse') return;
       const point = pointOf(event);
@@ -149,10 +175,35 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       stage.setPointer(null);
       stage.point(-1);
     }, { signal });
+    // Held up, the logo turns with a drag from anywhere.
+    let press: { x: number; y: number } | null = null;
+    let dragged = false;
+    root.addEventListener('pointerdown', (event) => {
+      dragged = false;
+      if (!stage.logo.held || onControls(event) || !event.isPrimary) return;
+      press = pointOf(event);
+    }, { signal });
+    window.addEventListener('pointermove', (event) => {
+      if (!press || !event.isPrimary) return;
+      const point = pointOf(event);
+      if (!dragged && Math.hypot(point.x - press.x, point.y - press.y) > DRAG_SLOP) {
+        dragged = true;
+        stage.logo.grab(point);
+        root.setAttribute('data-turning', '');
+      } else if (dragged) stage.logo.drag(point);
+    }, { signal });
+    const letGo = () => {
+      press = null;
+      stage.logo.release();
+      root.removeAttribute('data-turning');
+    };
+    window.addEventListener('pointerup', letGo, { signal });
+    window.addEventListener('pointercancel', letGo, { signal });
     root.addEventListener('click', (event) => {
       if (onControls(event) || !ready) return;
+      if (stage.logo.held) return void (dragged || stage.pickUp(false));
       const point = pointOf(event);
-      const { link, calendar, wall } = stage.pick(point);
+      const { link, calendar, wall, logo } = stage.pick(point);
       if (stage.standing) {
         // A finger reads the days with a tap; anywhere else, and any click, lays it back.
         if (wall && (event as PointerEvent).pointerType === 'touch') stage.touchWall(point);
@@ -161,6 +212,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       }
       const note = overlay.noteAt(point);
       if (calendar && !note) stage.standWall(true);
+      else if (logo && !note) stage.pickUp(true);
       else stage.scan.links[note?.link ?? link]?.element.click();
     }, { signal });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
@@ -170,8 +222,15 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       stage.point(stage.scan.links.findIndex((link) => link.element === event.target));
     }, { signal });
     window.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (stage.standing) stage.standWall(false);
+      if (event.defaultPrevented) return;
+      const turn = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (turn && stage.logo.held) {
+        event.preventDefault();
+        return stage.logo.rotate(turn[0] * 0.22, turn[1] * 0.22);
+      }
+      if (event.key !== 'Escape') return;
+      if (stage.logo.held) stage.pickUp(false);
+      else if (stage.standing) stage.standWall(false);
       else exit();
     }, { signal });
     window.addEventListener(CURVE_EXIT_EVENT, exit, { signal });
@@ -189,6 +248,13 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
 
   // The wires leave from the list's dots, which exist once the sections are known.
   useEffect(() => placeDotsRef.current(), [sections]);
+
+  // Put back, the keyboard returns to where the logo was picked up.
+  useEffect(() => {
+    if (held) return;
+    if (pickedRef.current) pickRef.current?.focus({ preventScroll: true });
+    pickedRef.current = false;
+  }, [held]);
 
   const goTo = (index: number) => {
     const stage = stageRef.current;
@@ -228,6 +294,34 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           <ChartColumnIcon size={13} aria-hidden />
           {standing ? 'Lay it flat' : 'Stand it up'}
         </button>
+        <button
+          ref={pickRef}
+          type="button"
+          className={s.pick}
+          disabled={held}
+          onClick={() => {
+            pickedRef.current = true;
+            stageRef.current?.pickUp(true);
+          }}
+        >
+          Pick up the {PRODUCT.name} logo
+        </button>
+        <div ref={productRef} className={s.product}>
+          <span className={s.hint} aria-hidden>
+            Drag to turn
+          </span>
+          <h2>{PRODUCT.name}</h2>
+          <p>{PRODUCT.description.split('. ')[0]}.</p>
+          <div className={s.actions}>
+            <a href={PRODUCT.url} target="_blank" rel="noopener">
+              Try {PRODUCT.name}
+              <ArrowUpRightIcon size={15} aria-hidden />
+            </a>
+            <button type="button" onClick={() => stageRef.current?.pickUp(false)}>
+              Put it back
+            </button>
+          </div>
+        </div>
         <button ref={backRef} type="button" className={s.back} onClick={exit}>
           <SquareIcon size={15} aria-hidden />
           Back to flat

@@ -26,13 +26,14 @@ import {
 } from 'three';
 import { FACE_FILLS, SHIFT_X, SHIFT_Y, VIEW_W } from 'components/portfolio/mark-isometric';
 import { PRODUCT } from 'data/profile';
-import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_HEIGHTS, dayHeight } from './build';
+import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_HEIGHTS, dayHeight, readModel } from './build';
 import { type View, Path, shapeFor } from './path';
 import { Pictures, paint } from './paint';
 import { pixelFragment, pixelVertex } from './pixels';
 import { Solids, buildBeside } from './beside';
 import type { Label } from './scenery';
 import { Wall, slabFragment, slabVertex, wallDayFragment, wallDayVertex } from './wall';
+import { LOGO_ID, Logo, logoEdgeFragment, logoFragment, logoVertex } from './logo';
 import type { Activity } from 'lib/github-contributions';
 import { type Rect, THINGS, Things, measure } from './things';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
@@ -64,13 +65,18 @@ export function warm() {
   void loadModel();
 }
 
+const smooth = (t: number) => {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+};
+
 type Uniforms = Record<string, IUniform>;
 
-/** `calendar`: on the calendar as it lies on the sheet, `wall` on it as it stands. */
-export type Hit = { link: number; day: Day | null; solid: Solid | null; calendar?: boolean; wall?: boolean };
+/** `calendar`: on the calendar as it lies on the sheet, `wall` on it as it stands, `logo`: on the product's. */
+export type Hit = { link: number; day: Day | null; solid: Solid | null; calendar?: boolean; wall?: boolean; logo?: boolean };
 
 /** Everything a frame of the overlay needs to draw in step with the scene. */
-export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; wall: Wall | null; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
+export type Frame = { scan: Scan; path: Path; scroll: number; ahead: number; open: number; labels: Label[]; things: Things; wall: Wall | null; logo: Logo | null; hit: Hit; view: View; time: number; track: { x: number; y: number; done: number } };
 
 const NOTHING: Hit = { link: -1, day: null, solid: null };
 
@@ -102,6 +108,11 @@ export class Stage {
   /** The day a finger chose on the wall. */
   private touched = -1;
   private upright: Mesh[] = [];
+  /** The product's logo: whether there is one, as it lies on its card, and as it is picked up. */
+  readonly logo = new Logo();
+  private hasLogo = false;
+  private laid: Mesh[] = [];
+  private raised: (Mesh | LineSegments)[] = [];
   private trash: { dispose(): void }[] = [];
   private frame = 0;
   private last = 0;
@@ -146,6 +157,9 @@ export class Stage {
       uDone: { value: 0 },
       uThings: { value: new Float32Array(THINGS) },
       uUp: { value: 0 },
+      uDim: { value: 0 },
+      /** The logo is held up, and even the lights of the page go down. */
+      uHush: { value: 0 },
       uSince: { value: 0 },
       uTouch: { value: new Vector3() }
     };
@@ -180,7 +194,8 @@ export class Stage {
       uInk: { value: new Color().setRGB(0.985, 0.985, 0.985) },
       uInkFlat: { value: new Color().setRGB(0.98, 0.98, 0.98) },
       uMapped: { value: 1 },
-      uHatch: { value: 0 }
+      uHatch: { value: 0 },
+      uShade: { value: 1 }
     };
     const material = (vertexShader: string, fragmentShader: string, uniforms: Uniforms, more = {}) => {
       const made = new RawShaderMaterial({ glslVersion: GLSL3, vertexShader, fragmentShader, uniforms, side: DoubleSide, ...more });
@@ -198,6 +213,8 @@ export class Stage {
 
     this.lying = [];
     this.upright = [];
+    this.laid = [];
+    this.raised = [];
     const lines = new Lines();
     const density = Math.min(3, Math.max(2, this.renderer.getPixelRatio() * (this.view.width >= 768 ? 1.35 : 1.15)));
     const limit = this.renderer.capabilities.maxTextureSize;
@@ -253,10 +270,25 @@ export class Stage {
     const letters = new Triangles();
     for (const letter of scan.letters) addLetter(letters, letter, half);
     const card = scan.solids.find((solid) => solid.kind === 'card');
-    if (this.model && scan.logo && card) addModel(letters, this.model, scan.logo, half, card.top, card);
     const cut = letters.geometry();
     add(cut, material(solidVertex, solidFragment, plain), 4);
     this.shadow(cut, plain, material, add);
+
+    this.hasLogo = !!(this.model && scan.logo && card);
+    if (this.model && scan.logo && card) {
+      const parts = readModel(this.model, scan.logo, half, card);
+      this.logo.set(parts);
+      const lying = new Triangles();
+      addModel(lying, parts, LOGO_ID);
+      const geometry = lying.geometry();
+      this.laid.push(add(geometry, material(solidVertex, solidFragment, plain), 4) as Mesh);
+      this.shadow(geometry, { ...plain, uShade: this.logo.shadow }, material, add);
+      const own: Uniforms = { ...base, ...this.logo.uniforms };
+      this.raised.push(
+        add(this.logo.geometry(parts), material(logoVertex, logoFragment, own, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 7),
+        add(this.logo.edges(parts), material(logoVertex, logoEdgeFragment, own, { transparent: true, depthWrite: false }), 8, true)
+      );
+    }
 
     if (scan.mark) {
       const mark = new Triangles();
@@ -373,10 +405,17 @@ export class Stage {
 
   /** Stands the calendar up, or lays it back on the sheet. */
   standWall(on: boolean) {
-    if (!this.hasWall || on === this.wall.standing || (on && this.open < 0.9)) return;
+    if (!this.hasWall || on === this.wall.standing || (on && (this.open < 0.9 || this.logo.up))) return;
     if (on) window.scrollTo({ top: this.fitWall(), behavior: this.reduced ? 'auto' : 'smooth' });
     this.wall.stand(on);
     this.touched = -1;
+    this.hit = NOTHING;
+  }
+
+  /** Picks the product's logo up off its card, or puts it back. */
+  pickUp(on: boolean) {
+    if (!this.hasLogo || on === this.logo.held || (on && (this.open < 0.9 || this.wall.up))) return;
+    this.logo.pickUp(on);
     this.hit = NOTHING;
   }
 
@@ -427,6 +466,7 @@ export class Stage {
   pick(point: { x: number; y: number }): Hit {
     if (this.open < 0.9) return NOTHING;
     const { scan, path, wall } = this;
+    if (this.logo.up > 0) return NOTHING;
     if (wall.up > 0) {
       const index = wall.standing && wall.up > 0.85 ? wall.pick(path, point) : -1;
       wall.hot = index;
@@ -442,7 +482,10 @@ export class Stage {
     for (const h of heights) {
       const p = under(h);
       const solid = scan.solids.find((s) => s.top === h && within(s, p));
-      if (solid) return { link: solid.link >= 0 ? solid.link : this.linkAt(p), day: null, solid };
+      if (solid) {
+        const link = solid.link >= 0 ? solid.link : this.linkAt(p);
+        return { link, day: null, solid, logo: this.hasLogo && link < 0 && solid.kind === 'card' && within(scan.logo!, p) };
+      }
     }
     for (const h of DAY_HEIGHTS) {
       const p = under(h);
@@ -503,9 +546,18 @@ export class Stage {
     if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
     if (!this.pointer) this.wall.hot = this.touched;
     this.hover(dt);
-    if (!this.wanted) this.wall.stand(false);
+    if (!this.wanted) {
+      this.wall.stand(false);
+      this.logo.pickUp(false);
+    }
     this.wall.update(this.path, this.middle, this.view, dt, this.reduced);
+    this.logo.update(this.path, this.middle, this.view, dt, this.reduced, this.lean);
     this.shared.uUp.value = this.wall.up;
+    // The logo has words under it, so the page goes darker behind that.
+    const hush = (this.shared.uHush.value = smooth(this.logo.up / 0.85));
+    this.shared.uDim.value = Math.max(0.74 * smooth(this.wall.up / 0.7), 0.94 * hush);
+    for (const mesh of this.laid) mesh.visible = this.logo.up === 0;
+    for (const mesh of this.raised) mesh.visible = this.logo.up > 0;
     for (const mesh of this.lying) mesh.visible = this.wall.up === 0;
     for (const mesh of this.upright) mesh.visible = this.wall.up > 0;
     this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
@@ -536,6 +588,7 @@ export class Stage {
       labels: this.labels,
       things: this.things,
       wall: this.hasWall ? this.wall : null,
+      logo: this.hasLogo ? this.logo : null,
       hit: this.hit,
       view: this.view,
       time: now - this.started,
@@ -550,9 +603,9 @@ export class Stage {
   };
 
   private hover(dt: number) {
-    const { solid, day } = this.hit;
-    const id = solid ? this.scan.solids.indexOf(solid) : day ? 1000 + this.scan.days.indexOf(day) : -1;
-    if (id >= 0 && (solid ? this.hit.link >= 0 : true) && !this.hovers.some((h) => h.id === id)) {
+    const { solid, day, logo } = this.hit;
+    const id = logo ? LOGO_ID : solid ? this.scan.solids.indexOf(solid) : day ? 1000 + this.scan.days.indexOf(day) : -1;
+    if (id >= 0 && (solid && !logo ? this.hit.link >= 0 : true) && !this.hovers.some((h) => h.id === id)) {
       this.hovers.unshift({ id, amount: 0 });
       this.hovers.length = Math.min(2, this.hovers.length);
     }

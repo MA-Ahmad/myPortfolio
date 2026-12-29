@@ -280,8 +280,22 @@ export function addMark(into: Triangles, lines: Lines, faces: string[], view: { 
   });
 }
 
-/** Reads the one mesh out of the product's own .glb and stands it on its card. */
-export function addModel(into: Triangles, file: ArrayBuffer, box: Box, half: number, base: number, card: Solid) {
+/** The product's logo as it lies on its card: about its own middle, y up the page, in the page's pixels. */
+export type ModelParts = {
+  position: Float32Array;
+  normal: Float32Array;
+  light: Float32Array;
+  /** Its middle on the page (x from the sheet's middle, z up from it), the middle of its card, and how wide it is. */
+  x: number;
+  y: number;
+  z: number;
+  cy: number;
+  size: number;
+};
+const MODEL_DEPTH = 30;
+
+/** Reads the one mesh out of the product's own .glb, sized for its card. */
+export function readModel(file: ArrayBuffer, box: Box, half: number, card: Solid): ModelParts {
   const view = new DataView(file);
   const jsonLength = view.getUint32(12, true);
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 20, jsonLength)));
@@ -294,19 +308,27 @@ export function addModel(into: Triangles, file: ArrayBuffer, box: Box, half: num
     return accessor.componentType === 5126 ? new Float32Array(slice) : new Uint32Array(slice);
   };
   const mesh = json.meshes[0].primitives[0];
-  const position = read(mesh.attributes.POSITION);
-  const normal = read(mesh.attributes.NORMAL);
+  const points = read(mesh.attributes.POSITION);
+  const normals = read(mesh.attributes.NORMAL);
   const index = read(mesh.indices);
   const { min, max } = json.accessors[mesh.attributes.POSITION];
-  const size = (Math.min(box.w, box.h) * 0.56) / Math.max(max[0] - min[0], max[1] - min[1]);
+  const size = Math.min(box.w, box.h) * 0.56;
+  const scale = size / Math.max(max[0] - min[0], max[1] - min[1]);
   const [mx, my] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
-  const seed = [card.cy, 0.5, -1] as const;
-  for (const i of index) {
-    const x = box.x - half + box.w / 2 + (position[i * 3] - mx) * size;
-    const y = box.y + box.h / 2 - (position[i * 3 + 1] - my) * size;
-    const z = base + ((position[i * 3 + 2] - min[2]) / (max[2] - min[2])) * 30;
-    const [nx, ny, nz] = [normal[i * 3], -normal[i * 3 + 1], normal[i * 3 + 2]];
-    const light = nz > 0.7 ? 0.14 + 0.1 * (0.5 - (position[i * 3 + 1] - my) / (max[1] - min[1])) : 0.09 + 0.2 * Math.max(0, ny) - 0.03 * nx;
-    into.vertex(x, y, z, 0, 0, light, 0, seed);
-  }
+  const position = new Float32Array(index.length * 3);
+  const normal = new Float32Array(index.length * 3);
+  const light = new Float32Array(index.length);
+  index.forEach((i, k) => {
+    const [nx, ny, nz] = [normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]];
+    const up = points[i * 3 + 1] - my;
+    position.set([(points[i * 3] - mx) * scale, up * scale, ((points[i * 3 + 2] - min[2]) / (max[2] - min[2]) - 0.5) * MODEL_DEPTH], k * 3);
+    normal.set([nx, ny, nz], k * 3);
+    light[k] = nz > 0.7 ? 0.14 + 0.1 * (0.5 - up / (max[1] - min[1])) : 0.09 + 0.2 * Math.max(0, -ny) - 0.03 * nx;
+  });
+  return { position, normal, light, x: box.x - half + box.w / 2, y: box.y + box.h / 2, z: card.top + MODEL_DEPTH / 2, cy: card.cy, size };
+}
+
+export function addModel(into: Triangles, { position, light, x, y, z, cy }: ModelParts, id: number) {
+  const seed = [cy, 0.5, id] as const;
+  light.forEach((shade, k) => into.vertex(x + position[k * 3], y - position[k * 3 + 1], z + position[k * 3 + 2], 0, 0, shade, 0, seed));
 }

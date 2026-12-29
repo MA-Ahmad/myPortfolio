@@ -108,13 +108,13 @@ export const solidVertex = /* glsl */ `${COMMON}
 export const FALLOFF = /* glsl */ `
   uniform vec2 uScreen;
   uniform float uOpen;
-  /** The calendar's wall is up (wall.ts), and everything else steps back. */
-  uniform float uUp;
+  /** How far everything steps back while the calendar's wall is up or the product's logo is held. */
+  uniform float uDim;
   // The near edge falls into the dark, as the floor of a stage does.
   float falloff() {
     float y = gl_FragCoord.y / uScreen.y;
     float shade = mix(1.0, smoothstep(-0.05, 0.17, y) * mix(1.0, 0.78, smoothstep(0.72, 1.05, y)), uOpen);
-    return shade * (1.0 - 0.74 * smoothstep(0.0, 0.7, uUp));
+    return shade * (1.0 - uDim);
   }
 `;
 
@@ -125,6 +125,7 @@ export const solidFragment = /* glsl */ `
   uniform vec3 uInk;
   uniform vec3 uInkFlat;
   uniform float uHatch;
+  uniform float uShade;
   in vec2 vPage;
   in vec2 vUv;
   in vec2 vShade;
@@ -134,7 +135,7 @@ export const solidFragment = /* glsl */ `
   ${FALLOFF}
   void main() {
     if (uShadow > 0.5) {
-      color = vec4(0.0, 0.0, 0.0, 0.5 * vUp * uOpen);
+      color = vec4(0.0, 0.0, 0.0, 0.5 * vUp * uOpen * uShade);
       return;
     }
     // A wall takes the colour of the piece's own edge, never quite black, so its form still reads.
@@ -265,6 +266,7 @@ export const trackFragment = /* glsl */ `
   uniform vec2 uScreen;
   uniform float uOpen;
   uniform float uDone;
+  uniform float uHush;
   uniform float uLength;
   uniform float uStops[${STOPS}];
   in vec2 vAt;
@@ -298,7 +300,7 @@ export const trackFragment = /* glsl */ `
     }
     float up = gl_FragCoord.y / uScreen.y;
     a *= smoothstep(-0.04, 0.09, up) * mix(1.0, 0.7, smoothstep(0.75, 1.02, up));
-    color = vec4(vec3(1.0), clamp(a, 0.0, 1.0) * smoothstep(0.35, 0.95, uOpen));
+    color = vec4(vec3(1.0), clamp(a, 0.0, 1.0) * smoothstep(0.35, 0.95, uOpen) * (1.0 - 0.85 * uHush));
   }
 `;
 

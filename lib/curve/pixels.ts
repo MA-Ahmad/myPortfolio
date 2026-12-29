@@ -26,6 +26,7 @@ export const pixelFragment = /* glsl */ `
   uniform float uHalf;
   uniform float uTop;
   uniform float uEnd;
+  uniform float uHush;
   /** The mouse on the sheet, and how much it is there. */
   uniform vec3 uTouch;
   in vec2 vAt;
@@ -91,7 +92,7 @@ export const pixelFragment = /* glsl */ `
     vec2 soft = max(fwidth(vAt / uPitch), vec2(0.0001));
     vec2 body = clamp((size - off) / soft + 0.5, 0.0, 1.0) * min(vec2(1.0), size * 2.0 / soft);
     float a = body.x * body.y * shown * (1.0 - smoothstep(0.96, 1.0, down));
-    color = vec4(vec3(tone, tone, min(1.0, tone * 1.04)) * mix(1.0, falloff(), 0.6), a * smoothstep(0.2, 0.6, uOpen));
+    color = vec4(vec3(tone, tone, min(1.0, tone * 1.04)) * mix(1.0, falloff(), 0.6), a * smoothstep(0.2, 0.6, uOpen) * (1.0 - 0.6 * uHush));
     if (color.a < 0.003) discard;
   }
 `;
