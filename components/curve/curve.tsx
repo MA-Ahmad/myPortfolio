@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useReducedMotion } from 'framer-motion';
-import { ArrowUpRightIcon, ChartColumnIcon, SquareIcon } from 'lucide-react';
+import { ArrowUpRightIcon, ChartColumnIcon } from 'lucide-react';
 import { PRODUCT } from 'data/profile';
 import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
@@ -323,7 +323,11 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           </div>
         </div>
         <button ref={backRef} type="button" className={s.back} onClick={exit}>
-          <SquareIcon size={15} aria-hidden />
+          {/* A flat page with its lines of text. */}
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <rect x="4" y="2.5" width="16" height="19" rx="3" />
+            <path d="M8.5 8h7M8.5 12.5h7M8.5 17h4" />
+          </svg>
           Back to flat
           <kbd>Esc</kbd>
         </button>
