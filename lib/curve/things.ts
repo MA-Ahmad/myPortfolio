@@ -8,7 +8,7 @@ import type { Path, View } from './path';
 
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
 /** A thing's own box, in page pixels: how far it reaches across, down the page and up. */
-export type Bounds = Rect & { h: number };
+type Bounds = Rect & { h: number };
 type Vertices = { position: number[]; seeds: number[]; spins: number[] };
 
 /** As many as the shaders have room for. */
@@ -110,12 +110,6 @@ export class Things {
     }
     free *= view.width >= 1024 ? smooth(-30, 4, side) : smooth(-2, 10, side);
     return { box, free };
-  }
-
-  /** Whether a thing would stand wholly on the screen, with some air at its side. */
-  fits(bounds: Bounds, middle: number, path: Path, view: View) {
-    const { box, free } = this.at(bounds, (bounds.y0 + bounds.y1) / 2 - middle, path, view);
-    return free > 0.95 && box.x1 < view.width - 22 && box.y1 < view.height * 0.86;
   }
 
   /**

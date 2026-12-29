@@ -96,10 +96,9 @@ export class Stage {
   private labels: Label[] = [];
   private things = new Things();
   private wall = new Wall();
-  /** Whether this page has a calendar to make a wall of. */
+  /** Whether this page has a calendar to stand up, its days as they lie, and as they stand. */
   private hasWall = false;
-  /** Its place among the things beside the sheet. */
-  private wallThing = -1;
+  private lying: Mesh[] = [];
   /** The day a finger chose on the wall. */
   private touched = -1;
   private upright: Mesh[] = [];
@@ -197,6 +196,7 @@ export class Stage {
       return mesh;
     };
 
+    this.lying = [];
     this.upright = [];
     const lines = new Lines();
     const density = Math.min(3, Math.max(2, this.renderer.getPixelRatio() * (this.view.width >= 768 ? 1.35 : 1.15)));
@@ -233,7 +233,7 @@ export class Stage {
       // The days stand too close together to shade one another without going black.
       const days = new Triangles();
       scan.days.forEach((day, i) => inside(day.y) && addDay(days, day, half, 1000 + i));
-      if (days.position.length) add(days.geometry(), material(solidVertex, solidFragment, own), 3);
+      if (days.position.length) this.lying.push(add(days.geometry(), material(solidVertex, solidFragment, own), 3) as Mesh);
     }
 
     const plain: Uniforms = { ...base, uMapped: { value: 0 }, uMap: { value: null }, uTile: { value: new Vector3(1, 0, 1) } };
@@ -297,28 +297,16 @@ export class Stage {
     if (last - after > 40) starlight(after, last + 240, phoneSize ? 5 : 6.5, { uTop: { value: last }, uEnd: { value: after }, uSince: this.arrived });
     const objects = new Solids();
     this.labels = buildBeside(lines, objects, scan, phoneSize);
-    const bounds = measure(lines, objects);
-    this.hasWall = this.wall.set(this.year, scan, phoneSize);
-    if (this.hasWall && !phoneSize) {
-      const { path, view } = this;
-      const { yaw, pitch } = path;
-      path.yaw = path.pitch = 0;
-      path.bend(1);
-      this.wall.settle((bounds) => this.things.fits(bounds, view.height / 2 + path.lead, path, view));
-      Object.assign(path, { yaw, pitch });
-      path.bend(this.open);
-    }
-    // It gives way to the section list as the drawings do.
-    this.wallThing = this.hasWall ? bounds.length : -1;
-    this.things.set(this.hasWall ? [...bounds, this.wall.bounds] : bounds);
+    this.things.set(measure(lines, objects));
     // Pushed back a touch, so the lines along their edges are drawn in full.
     add(objects.geometry(), material(machineVertex, machineFragment, base, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 3);
     add(lines.geometry(), material(lineVertex, lineFragment, base, { transparent: true, depthWrite: false }), 5, true);
+    this.hasWall = this.wall.set(this.year, scan, phoneSize);
     if (this.hasWall) {
       const own: Uniforms = { ...base, ...this.wall.uniforms };
       this.upright.push(
         add(this.wall.slabGeometry(), material(slabVertex, slabFragment, own, { transparent: true }), 7) as Mesh,
-        add(this.wall.dayGeometry(this.year), material(wallDayVertex, wallDayFragment, own, { transparent: true }), 8) as Mesh
+        add(this.wall.dayGeometry(this.year, scan), material(wallDayVertex, wallDayFragment, own, { transparent: true }), 8) as Mesh
       );
       if (this.wall.standing) this.fitWall();
     }
@@ -383,7 +371,7 @@ export class Stage {
     }
   }
 
-  /** Brings the calendar's wall to the middle, or puts it back at the side. */
+  /** Stands the calendar up, or lays it back on the sheet. */
   standWall(on: boolean) {
     if (!this.hasWall || on === this.wall.standing || (on && this.open < 0.9)) return;
     if (on) window.scrollTo({ top: this.fitWall(), behavior: this.reduced ? 'auto' : 'smooth' });
@@ -444,8 +432,6 @@ export class Stage {
       wall.hot = index;
       return { ...NOTHING, wall: index >= 0 || wall.covers(path, point) };
     }
-    wall.wanted = this.hasWall && wall.there > 0.5 && wall.covers(path, point);
-    if (wall.wanted) return { ...NOTHING, wall: true };
     const half = scan.width / 2;
     const under = (h: number) => {
       const { x, s } = path.unproject(point.x, point.y, h);
@@ -467,7 +453,8 @@ export class Stage {
     const link = this.linkAt(p);
     // From the names of its months down to its legend.
     const top = Math.min(...scan.days.slice(0, 7).map((d) => d.y)) - 24;
-    const calendar = this.hasWall && link < 0 && p.x >= scan.days[0].x && p.x <= scan.width - scan.days[0].x && p.y >= top && p.y <= wall.foot;
+    const right = Math.max(scan.width - scan.days[0].x, ...scan.days.slice(-7).map((d) => d.x + d.w));
+    const calendar = this.hasWall && link < 0 && p.x >= scan.days[0].x && p.x <= right && p.y >= top && p.y <= wall.foot;
     return { link, day: null, solid: null, calendar };
   }
 
@@ -514,16 +501,14 @@ export class Stage {
 
     this.path.bend(this.open);
     if (this.pointer && this.wanted) this.hit = this.pick(this.pointer);
-    if (!this.pointer) {
-      this.wall.hot = this.touched;
-      this.wall.wanted = false;
-    }
+    if (!this.pointer) this.wall.hot = this.touched;
     this.hover(dt);
     if (!this.wanted) this.wall.stand(false);
-    this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
-    if (this.hasWall) this.wall.update(this.path, this.middle, this.view, dt, this.reduced, this.things.shown[this.wallThing] * Math.max(0, this.open * 4 - 3), now - this.started);
+    this.wall.update(this.path, this.middle, this.view, dt, this.reduced);
     this.shared.uUp.value = this.wall.up;
-    for (const mesh of this.upright) mesh.visible = this.wall.there > 0;
+    for (const mesh of this.lying) mesh.visible = this.wall.up === 0;
+    for (const mesh of this.upright) mesh.visible = this.wall.up > 0;
+    this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
 
     const { shared } = this;
     shared.uOpen.value = this.open;
