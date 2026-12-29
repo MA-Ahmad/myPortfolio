@@ -7,7 +7,6 @@ import type { Activity } from 'lib/github-contributions';
 import { CURVE_EXIT_EVENT } from 'lib/curve';
 import { Overlay } from 'lib/curve/overlay';
 import { CurveSound } from 'lib/curve/sound';
-import { OPENINGS, type Opening } from 'lib/curve/opening';
 import { type Frame, Stage } from 'lib/curve/stage';
 import s from './curve.module.css';
 
@@ -72,10 +71,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
   const [active, setActive] = useState(0);
   const [standing, setStanding] = useState(false);
   const [held, setHeld] = useState(false);
-  const [sound] = useState(() => new CurveSound(reduced));
-  // While the sound of the calendar and the logo is being chosen: `/?curve=1&sounds=1`.
-  const [choosing] = useState(() => new URLSearchParams(window.location.search).has('sounds'));
-  const [opening, setOpening] = useState<Opening>(sound.style);
+  const [sound] = useState(() => new CurveSound());
   const [heard, setHeard] = useState(sound.on);
   const pickedRef = useRef(false);
   const placeDotsRef = useRef(() => {});
@@ -215,7 +211,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       if (onControls(event) || !ready) return;
       if (stage.logo.held) {
         if (dragged) return;
-        sound.click();
         return stage.pickUp(false);
       }
       const point = pointOf(event);
@@ -223,17 +218,13 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       if (stage.standing) {
         // A finger reads the days with a tap; anywhere else, and any click, lays it back.
         if (wall && (event as PointerEvent).pointerType === 'touch') stage.touchWall(point);
-        else {
-          sound.click();
-          stage.standWall(false);
-        }
+        else stage.standWall(false);
         return;
       }
       const note = overlay.noteAt(point);
       const element = stage.scan.links[note?.link ?? link]?.element;
-      // What rises has a sound of its own; the press is only a tick.
-      if ((calendar || logo) && !note) sound.click();
-      else if (element) sound.thock();
+      // What rises has a sound of its own.
+      if (element && (note || !(calendar || logo))) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
       else element?.click();
@@ -256,8 +247,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
         return stage.logo.rotate(turn[0] * 0.22, turn[1] * 0.22);
       }
       if (event.key !== 'Escape') return;
-      if (stage.logo.held || stage.standing) sound.click();
-      else sound.thock();
+      if (!stage.logo.held && !stage.standing) sound.thock();
       if (stage.logo.held) stage.pickUp(false);
       else if (stage.standing) stage.standWall(false);
       else exit();
@@ -354,25 +344,6 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
             </button>
           </div>
         </div>
-        {choosing && (
-          <div className={s.choice} role="group" aria-label="Opening sound">
-            {OPENINGS.map((style) => (
-              <button
-                key={style}
-                type="button"
-                data-own-sound
-                aria-pressed={style === opening}
-                onClick={() => {
-                  sound.style = style;
-                  setOpening(style);
-                  sound.opening('wall', true);
-                }}
-              >
-                {style}
-              </button>
-            ))}
-          </div>
-        )}
         <div ref={cornerRef} className={s.corner}>
           <button type="button" className={s.back} onClick={exit}>
             {/* A flat page with its lines of text. */}

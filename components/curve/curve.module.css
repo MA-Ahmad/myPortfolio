@@ -269,34 +269,6 @@
   transform: translateX(-50%);
 }
 
-/* Only while the opening sound is being chosen. */
-.choice {
-  position: absolute;
-  bottom: calc(max(1.125rem, env(safe-area-inset-bottom)) + 3.25rem);
-  left: 50%;
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid rgb(255 255 255 / 0.16);
-  border-radius: 999px;
-  background: rgb(12 12 14 / 0.92);
-  transform: translateX(-50%);
-}
-
-.choice button {
-  height: 2rem;
-  padding: 0 0.875rem;
-  border-radius: 999px;
-  color: var(--quiet);
-  font-size: 0.8125rem;
-  text-transform: capitalize;
-}
-
-.choice button[aria-pressed='true'] {
-  background: var(--ink);
-  color: #0c0c0e;
-}
-
 .back,
 .sound {
   display: inline-flex;
