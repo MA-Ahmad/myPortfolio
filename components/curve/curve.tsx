@@ -223,15 +223,15 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
       }
       const note = overlay.noteAt(point);
       const element = stage.scan.links[note?.link ?? link]?.element;
-      // What rises has a sound of its own.
+      // The calendar and the logo rise in silence.
       if (element && (note || !(calendar || logo))) sound.thock();
       if (calendar && !note) stage.standWall(true);
       else if (logo && !note) stage.pickUp(true);
       else element?.click();
     }, { signal });
-    // The buttons over the sheet knock when pressed, but for those that set off a sound of their own.
+    // The buttons over the sheet knock when pressed, but for those marked quiet.
     root.addEventListener('click', (event) => {
-      if (onControls(event) && !(event.target as Element).closest('[data-own-sound]')) sound.thock();
+      if (onControls(event) && !(event.target as Element).closest('[data-quiet]')) sound.thock();
     }, { signal, capture: true });
     // Tabbing goes through the real page; the piece it reaches is lifted here.
     document.addEventListener('focusin', (event) => {
@@ -307,7 +307,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={wallRef}
           type="button"
           className={s.wall}
-          data-own-sound
+          data-quiet
           aria-pressed={standing}
           aria-label="Stand the GitHub calendar up"
           onClick={() => stageRef.current?.standWall(!stageRef.current.standing)}
@@ -319,7 +319,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           ref={pickRef}
           type="button"
           className={s.pick}
-          data-own-sound
+          data-quiet
           disabled={held}
           onClick={() => {
             pickedRef.current = true;
@@ -339,7 +339,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
               Try {PRODUCT.name}
               <ArrowUpRightIcon size={15} aria-hidden />
             </a>
-            <button type="button" data-own-sound onClick={() => stageRef.current?.pickUp(false)}>
+            <button type="button" data-quiet onClick={() => stageRef.current?.pickUp(false)}>
               Put it back
             </button>
           </div>
@@ -357,7 +357,7 @@ export default function Curve({ contributions, onClose }: { contributions: Activ
           <button
             type="button"
             className={s.sound}
-            data-own-sound
+            data-quiet
             aria-label="Sounds"
             aria-pressed={heard}
             title={heard ? 'Turn sounds off' : 'Turn sounds on'}
