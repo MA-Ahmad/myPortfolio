@@ -20,17 +20,27 @@ const FALL_MS = 1250;
 /** Leans back by this much, and turns this far from its middle to its side, in radians. */
 const TILT = 0.1;
 const BOW = 0.2;
+/** Standing, it is held this far clear of the sheet, and is this thick, in cells. */
+const LIFT = 1.1;
+const THICK = 0.6;
 /** The strip along its foot that carries the year's total. */
 const FOOT = 2.7;
 /** A row of weeks with the names of its months above. */
-const ROW = 8.45;
+const ROW = 8.95;
+/** How high over the row's foot the names stand: clear of the tallest day of its top line. */
+const NAME = 7.72;
 /** How far down the screen its foot comes to rest, where the page can scroll that far. */
 const REST = 0.76;
 /** A day is this much of its cell. */
-const DAY = 0.84;
+const DAY = 0.8;
+/** Its edges are cut off by this much of it. */
+const BEVEL = 0.09;
 /** How bright a day is on the wall, by its level, and how far it reaches out. */
-const LIT = [0.08, 0.19, 0.33, 0.54, 0.86];
-const OUT = [0.14, 0.6, 1.05, 1.6, 2.2];
+const LIT = [0.085, 0.2, 0.34, 0.55, 0.86];
+const OUT = [0.22, 0.8, 1.35, 1.95, 2.6];
+
+/** How round its corners are, in cells; as the shaders write it. */
+const ROUND = '0.75';
 
 /** How far the board lies above the sheet, and how far it reaches past the days, in the page's pixels. */
 const CLEAR = 0.8;
@@ -66,6 +76,7 @@ export class Wall {
     uCell: { value: 1 },
     uBow: { value: 1 },
     uTilt: { value: TILT },
+    uLift: { value: 0 },
     uHot: { value: new Vector2(-1, 0) },
     /** Turning up, growing tall and growing wide, each 0 to 1. */
     uMove: { value: new Vector3() },
@@ -103,6 +114,7 @@ export class Wall {
     this.uniforms.uFrom.value.set(Math.max(right, -left) + EDGE, this.foot - top + 24, this.foot - grid.y(6), grid.pitch);
     this.uniforms.uHinge.value = this.foot;
     this.months = [];
+    let owed = -1;
     this.days = year.map(({ date, count, level }, i) => {
       const week = Math.floor((before + i) / 7);
       const [row, column] = [Math.floor(week / columns), week % columns];
@@ -110,8 +122,14 @@ export class Wall {
       const v = FOOT + (rows - 1 - row) * ROW;
       const last = this.months.at(-1);
       // Named over its first week, unless that would run off the end of the row.
-      if (date.endsWith('-01') && column < columns - 1 && !(last?.v === v + 7.32 && u - last.u < 2)) {
-        this.months.push({ text: MONTHS[Number(date.slice(5, 7)) - 1], u: u - DAY / 2, v: v + 7.32, x: grid.x(week) - grid.w / 2 });
+      if (date.endsWith('-01') && column < columns - 1 && !(last?.v === v + NAME && u - last.u < 2)) {
+        this.months.push({ text: MONTHS[Number(date.slice(5, 7)) - 1], u: u - DAY / 2, v: v + NAME, x: grid.x(week) - grid.w / 2 });
+      }
+      // The next row's first week names it then.
+      if (date.endsWith('-01') && column === columns - 1) owed = week;
+      else if (owed >= 0 && column === 0) {
+        this.months.push({ text: MONTHS[Number(date.slice(5, 7)) - 1], u: u - DAY / 2, v: v + NAME, x: grid.x(owed) - grid.w / 2 });
+        owed = -1;
       }
       return { date, count, u, v: v + 6.5 - ((before + i) % 7), out: OUT[level] ?? OUT[0] };
     });
@@ -148,20 +166,48 @@ export class Wall {
     return geometry;
   }
 
-  /** What the days are set in. It goes on below the sheet, so its curved foot is never seen to hover. */
+  /**
+   * What the days are set in: its face, then the rim that gives it its thickness. `position` runs over
+   * the board (-1 to 1 across, 0 to 1 up, 0 to -1 back), `out2` is which way the rim faces.
+   */
   slabGeometry() {
     const cuts = 40;
     const position: number[] = [];
+    const out: number[] = [];
     const up = 8;
     for (let i = 0; i < cuts; i++) {
       const [a, b] = [(i / cuts) * 2 - 1, ((i + 1) / cuts) * 2 - 1];
       for (let j = 0; j < up; j++) {
         const [c, d] = [j / up, (j + 1) / up];
-        for (const [u, v] of [[a, c], [b, c], [b, d], [a, c], [b, d], [a, d]]) position.push(u, v, 0);
+        for (const [u, v] of [[a, c], [b, c], [b, d], [a, c], [b, d], [a, d]]) {
+          position.push(u, v, 0);
+          out.push(0, 0);
+        }
       }
     }
+    const round: [number, number, number, number][] = [];
+    const corner = (u: number, v: number, from: number) => {
+      for (let i = 0; i <= 8; i++) {
+        const a = from + (i / 8) * (Math.PI / 2);
+        round.push([u, v, Math.cos(a), Math.sin(a)]);
+      }
+    };
+    corner(1, 0, -Math.PI / 2);
+    corner(1, 1, 0);
+    for (let i = 1; i < cuts; i++) round.push([1 - (i / cuts) * 2, 1, 0, 1]);
+    corner(-1, 1, Math.PI / 2);
+    corner(-1, 0, Math.PI);
+    for (let i = 1; i < cuts; i++) round.push([(i / cuts) * 2 - 1, 0, 0, -1]);
+    round.forEach((from, i) => {
+      const to = round[(i + 1) % round.length];
+      for (const [[u, v, x, y], z] of [[from, 0], [from, -1], [to, -1], [from, 0], [to, -1], [to, 0]] as const) {
+        position.push(u, v, z);
+        out.push(x, y);
+      }
+    });
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
+    geometry.setAttribute('out2', new BufferAttribute(new Float32Array(out), 2));
     return geometry;
   }
 
@@ -176,8 +222,9 @@ export class Wall {
     const tall = p.y - (view.width < 768 ? 14 : 30);
     const wide = Math.min(view.width - (listed ? 480 : 24), sheet * p.scale * 1.16);
     // The sides stand nearer than the middle, so they are seen a little larger.
-    const cell = Math.min(tall / (this.height * 1.05), wide / (this.width * 1.07)) / p.scale;
+    const cell = Math.min(tall / ((this.height + LIFT) * 1.05), wide / (this.width * 1.07)) / p.scale;
     this.uniforms.uCell.value = cell;
+    this.uniforms.uLift.value = LIFT * cell;
     this.uniforms.uTo.value.set((this.width / 2) * cell, this.height * cell, 0, cell);
     this.uniforms.uBow.value = (this.width * cell) / 2 / BOW;
     return this.resting;
@@ -223,7 +270,7 @@ export class Wall {
     const { y: l, z: w } = uMove.value;
     const cell = mix(uFrom.value.w, uTo.value.w, w);
     const across = mix(x, u * uTo.value.w, w);
-    const p = this.on(path, across, mix(uFrom.value.z, (v - 6.82) * uTo.value.w, l) + 6.82 * cell);
+    const p = this.on(path, across, mix(uFrom.value.z, (v - NAME + 0.5) * uTo.value.w, l) + (NAME - 0.5) * cell);
     return { ...p, cell: cell * p.scale, seen: across < this.now().half - cell * 1.6 };
   }
 
@@ -233,8 +280,9 @@ export class Wall {
   }
 
   private on(path: Path, x: number, v: number, out = 0) {
-    const { uFoot, uBow, uLean, uMove } = this.uniforms;
+    const { uFoot, uBow, uLean, uLift, uMove } = this.uniforms;
     const turned = uMove.value.x;
+    v += uLift.value * turned;
     const a = (x / uBow.value) * turned;
     const lean = mix(uLean.value, TILT, turned);
     const near = x * Math.tan(a / 2) + Math.cos(a) * out;
@@ -291,7 +339,10 @@ function handleOf({ days, ops }: Scan) {
   return legend ? { x: legend.x - 14, y: legend.y + legend.h / 2 + 5 } : spot;
 }
 
-/** A box of one, standing on its back: its five sides that can be seen. */
+/**
+ * A box standing on its back with the edges of its face cut off: the sides that can be seen. In z, 0 is
+ * its back, 1 where the cut begins and 2 its face, which the shader draws in by the cut.
+ */
 function boxGeometry() {
   const position: number[] = [];
   const normal: number[] = [];
@@ -302,11 +353,15 @@ function boxGeometry() {
     }
   };
   const h = 0.5;
-  side([0, 0, 1], [[-h, -h, 1], [h, -h, 1], [h, h, 1], [-h, h, 1]]);
-  side([0, 1, 0], [[-h, h, 1], [h, h, 1], [h, h, 0], [-h, h, 0]]);
-  side([0, -1, 0], [[-h, -h, 0], [h, -h, 0], [h, -h, 1], [-h, -h, 1]]);
-  side([1, 0, 0], [[h, -h, 1], [h, -h, 0], [h, h, 0], [h, h, 1]]);
-  side([-1, 0, 0], [[-h, -h, 0], [-h, -h, 1], [-h, h, 1], [-h, h, 0]]);
+  side([0, 0, 1], [[-h, -h, 2], [h, -h, 2], [h, h, 2], [-h, h, 2]]);
+  // Each side in turn, counter-clockwise from the bottom one.
+  const ring = [[-h, -h], [h, -h], [h, h], [-h, h]];
+  const faces = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  faces.forEach(([x, y], i) => {
+    const [a, b] = [ring[i], ring[(i + 1) % 4]];
+    side([x, y, 0], [[...a, 0], [...b, 0], [...b, 1], [...a, 1]]);
+    side([x * Math.SQRT1_2, y * Math.SQRT1_2, Math.SQRT1_2], [[...a, 1], [...b, 1], [...b, 2], [...a, 2]]);
+  });
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
   geometry.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
@@ -317,6 +372,7 @@ const PLACE = /* glsl */ `
   uniform vec3 uFoot;
   uniform float uBow;
   uniform float uTilt;
+  uniform float uLift;
   uniform vec3 uMove;
   uniform vec4 uFrom;
   uniform vec4 uTo;
@@ -327,6 +383,7 @@ const PLACE = /* glsl */ `
     float a = spot.x / uBow * turned;
     float lean = mix(uLean, uTilt, turned);
     float near = spot.x * tan(a * 0.5);
+    spot.y += uLift * turned;
     float x = abs(a) < 0.0001 ? spot.x : sin(a) / a * spot.x;
     return uFoot + vec3(x, spot.y * cos(lean) + near * sin(lean), near * cos(lean) - spot.y * sin(lean));
   }
@@ -345,6 +402,7 @@ export const wallDayVertex = /* glsl */ `${COMMON}${PLACE}
   uniform vec2 uHot;
   out vec3 vNormal;
   out vec2 vAt;
+  out float vRise;
   out vec3 vLook;
   out float vHot;
   out float vIn;
@@ -363,10 +421,15 @@ export const wallDayVertex = /* glsl */ `${COMMON}${PLACE}
     vec2 size = mix(flat4.zw, vec2(uTo.w * ${DAY.toFixed(2)}), uMove.z);
     float deep = mix(look3.x, wall4.z * uTo.w, uMove.z) + vHot * 0.45 * uTo.w;
     vec3 at = boardAt(spot, uMove.x) + settled(vec2(flat4.x, uHinge - flat4.y));
-    at += across * position.x * size.x + up * position.y * size.y + face * (position.z * deep + ${(CLEAR * 2).toFixed(1)});
+    // The cut only comes with the turn: printed on the page, the days are plain.
+    float cut = min(${BEVEL.toFixed(2)} * size.x * uMove.x, deep);
+    size -= position.z > 1.5 ? 2.0 * cut : 0.0;
+    float rise = position.z > 1.5 ? deep : position.z > 0.5 ? deep - cut : 0.0;
+    at += across * position.x * size.x + up * position.y * size.y + face * (rise + ${(CLEAR * 2).toFixed(1)});
 
     vNormal = normal;
-    vAt = normal.z > 0.5 ? position.xy : vec2(0.0);
+    vAt = position.xy;
+    vRise = rise / uTo.w;
     vLook = vec3(look3.yz, uMove.y);
     vIn = mix(uFrom.x, uTo.x, uMove.z) - spot.x - position.x * size.x;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
@@ -377,6 +440,7 @@ export const wallDayFragment = /* glsl */ `
   precision highp float;
   in vec3 vNormal;
   in vec2 vAt;
+  in float vRise;
   in vec3 vLook;
   in float vHot;
   in float vIn;
@@ -387,26 +451,37 @@ export const wallDayFragment = /* glsl */ `
     float t = vLook.z;
     // The print's own grey to begin with, then lit from above and the left.
     float grey = mix(vLook.x + 0.045, vLook.y, t);
-    float lit = vNormal.z > 0.5 ? 1.0 : vNormal.y > 0.5 ? 0.74 : vNormal.y < -0.5 ? 0.36 : vNormal.x < 0.0 ? 0.6 : 0.46;
-    vec2 edge = (0.5 - abs(vAt)) / max(fwidth(vAt), vec2(0.0001));
-    float rim = vNormal.z > 0.5 ? 1.0 - smoothstep(0.6, 1.6, min(edge.x, edge.y)) : 0.0;
-    grey = mix(grey * lit + 0.012, lit, vHot);
-    grey += rim * (0.04 + 0.12 * grey) * t;
+    // The cut edges catch the light above and lose it below; the sides go dark towards the board.
+    float lit = 0.0;
+    if (vNormal.z > 0.9) lit = 1.0 + 0.1 * (vAt.y - vAt.x) * t;
+    else if (vNormal.z > 0.1) lit = 1.0 + (vNormal.y * 0.62 - vNormal.x * 0.4 + 0.12) * t;
+    else lit = (0.5 + vNormal.y * 0.22 - vNormal.x * 0.14) * mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 1.1, vRise), t);
+    float cut = vNormal.z > 0.1 && vNormal.z < 0.9 ? max(vNormal.y - vNormal.x, 0.0) : 0.0;
+    grey = mix(grey * lit + 0.012, min(lit, 1.0), vHot);
+    grey += cut * 0.09 * t;
     color = vec4(vec3(grey, grey, grey * mix(1.04, 1.0, vHot)) * mix(falloff(), 1.0, t), 1.0);
   }
 `;
 
 export const slabVertex = /* glsl */ `${COMMON}${PLACE}
   in vec3 position;
+  in vec2 out2;
   out vec2 vAt;
   out vec2 vSize;
+  out vec3 vRim;
   void main() {
     vSize = vec2(mix(uFrom.x, uTo.x, uMove.z), mix(uFrom.y, uTo.y, uMove.y));
-    // Standing, it goes on below the sheet.
-    vAt = vec2(position.x * vSize.x, mix(-1.6 * uTo.w * uMove.x, vSize.y, position.y));
+    float R = ${ROUND} * mix(uFrom.w, uTo.w, uMove.z);
+    bool rim = dot(out2, out2) > 0.5;
+    vAt = rim
+      ? vec2(position.x * (vSize.x - R), mix(R, vSize.y - R, position.y)) + out2 * R
+      : vec2(position.x * vSize.x, position.y * vSize.y);
+    vRim = vec3(out2, position.z);
     float lean = mix(uLean, uTilt, uMove.x);
-    vec3 at = boardAt(vAt, uMove.x) + settled(vec2(vAt.x, min(max(vAt.y, 0.0), uFrom.y)));
-    at += vec3(0.0, sin(lean), cos(lean)) * ${CLEAR.toFixed(1)};
+    float turn = vAt.x / uBow * uMove.x;
+    vec3 at = boardAt(vAt, uMove.x) + settled(vec2(vAt.x, min(vAt.y, uFrom.y)));
+    vec3 face = vec3(0.0, sin(lean), cos(lean)) * cos(turn) - vec3(sin(turn), 0.0, 0.0);
+    at += face * (${CLEAR.toFixed(1)} + position.z * ${THICK} * uTo.w * uMove.x);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
     // Behind the days that are set in it, however flat they are.
     gl_Position.z += 0.0002 * gl_Position.w;
@@ -421,11 +496,19 @@ export const slabFragment = /* glsl */ `
   uniform float uUp;
   in vec2 vAt;
   in vec2 vSize;
+  in vec3 vRim;
   out vec4 color;
   void main() {
-    float R = 0.75 * mix(uFrom.w, uTo.w, uMove.z);
-    // Distance in from its outline, rounded at the two corners that can be seen.
-    vec2 q = vec2(vSize.x - abs(vAt.x), vSize.y - vAt.y);
+    float there = smoothstep(0.0, 0.14, uUp);
+    if (dot(vRim.xy, vRim.xy) > 0.5) {
+      // Its thickness, lit from above.
+      float edge = (0.13 + 0.1 * vRim.y) * (1.0 + 0.45 * vRim.z);
+      color = vec4(vec3(edge, edge, edge * 1.06), there);
+      return;
+    }
+    float R = ${ROUND} * mix(uFrom.w, uTo.w, uMove.z);
+    // Distance in from its outline, rounded at the corners.
+    vec2 q = vec2(vSize.x - abs(vAt.x), min(vSize.y - vAt.y, vAt.y));
     float in_ = q.x < R && q.y < R ? R - length(R - q) : min(q.x, q.y);
     float px = max(fwidth(in_), 0.0001);
     float grey = 0.047 + 0.022 * smoothstep(0.0, vSize.y, vAt.y);
@@ -433,7 +516,7 @@ export const slabFragment = /* glsl */ `
     float rule = 1.0 - smoothstep(0.4, 1.4, abs(vAt.y - ${(FOOT - 0.5).toFixed(2)} * uTo.w) / max(fwidth(vAt.y), 0.0001));
     grey = mix(grey, 0.16, rule * step(R, q.x) * smoothstep(0.5, 1.0, uMove.y));
     grey = mix(grey, 0.34 + 0.22 * smoothstep(0.0, vSize.y, vAt.y), 1.0 - smoothstep(0.7, 1.7, in_ / px));
-    float a = clamp(in_ / px + 0.5, 0.0, 1.0) * smoothstep(0.0, 0.14, uUp);
+    float a = clamp(in_ / px + 0.5, 0.0, 1.0) * there;
     if (a < 0.01) discard;
     color = vec4(vec3(grey, grey, grey * 1.06), a);
   }
