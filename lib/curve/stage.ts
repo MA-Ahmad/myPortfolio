@@ -499,10 +499,11 @@ export class Stage {
     }
     const p = under(0);
     const link = this.linkAt(p);
+    if (!this.hasWall) return { link, day: null, solid: null };
     // From the names of its months down to its legend.
     const top = Math.min(...scan.days.slice(0, 7).map((d) => d.y)) - 24;
     const right = Math.max(scan.width - scan.days[0].x, ...scan.days.slice(-7).map((d) => d.x + d.w));
-    const calendar = this.hasWall && link < 0 && p.x >= scan.days[0].x && p.x <= right && p.y >= top && p.y <= wall.foot;
+    const calendar = link < 0 && p.x >= scan.days[0].x && p.x <= right && p.y >= top && p.y <= wall.foot;
     return { link, day: null, solid: null, calendar };
   }
 

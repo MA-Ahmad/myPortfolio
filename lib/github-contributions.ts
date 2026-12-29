@@ -23,8 +23,10 @@ export function fetchGitHubContributions(username = GITHUB_USERNAME): Promise<Ac
   return data;
 }
 
-async function requestContributions(username: string, attempts = 2): Promise<Activity[]> {
+async function requestContributions(username: string, attempts = 4): Promise<Activity[]> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    // The API has short outages: a moment later it often answers.
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 700 * (attempt - 1)));
     try {
       const res = await fetch(`${CONTRIBUTIONS_API}/${username}?y=last`);
       if (res.ok) {

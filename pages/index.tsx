@@ -36,8 +36,19 @@ type HomePageProps = {
   socialStats: SocialStats;
 };
 
-const Index: NextPage<HomePageProps> = ({ contributions, socialStats }) => {
+const Index: NextPage<HomePageProps> = ({ contributions: built, socialStats }) => {
   const router = useRouter();
+  // Built while the contributions API was down, the page asks for them itself.
+  const [fetched, setFetched] = useState<Activity[]>(built);
+  const contributions = built.length ? built : fetched;
+  useEffect(() => {
+    if (built.length) return;
+    let gone = false;
+    void fetchGitHubContributions().then((days) => !gone && days.length > 0 && setFetched(days));
+    return () => {
+      gone = true;
+    };
+  }, [built]);
   const [run, setRun] = useState<RedrawRun | null>(null);
   const runs = useRef(0);
 
@@ -94,6 +105,11 @@ export const getStaticProps: GetStaticProps<HomePageProps> = async () => {
     fetchGitHubContributions(),
     fetchSocialStats()
   ]);
+
+  // Later on, a failure keeps the page that is there: the last one with its calendar.
+  if (!contributions.length && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+    throw new Error('GitHub contributions: none to show, keeping the last page');
+  }
 
   return {
     props: { contributions, socialStats },
