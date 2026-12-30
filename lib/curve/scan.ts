@@ -160,7 +160,7 @@ function scan(): Scan | null {
     }
   };
 
-  const walk = (element: Element, clips: Clip[], alpha: number, solid: Solid | null, link: number, mark: string) => {
+  const walk = (element: Element, clips: Clip[], alpha: number, solid: Solid | null, link: number) => {
     if (element.matches(SKIP)) return;
     const style = getComputedStyle(element);
     if (style.display === 'none') return;
@@ -216,8 +216,7 @@ function scan(): Scan | null {
       if (media) {
         const src = element.currentSrc || element.src;
         const fit = style.objectFit === 'cover' ? 'cover' : style.objectFit === 'contain' ? 'contain' : 'fill';
-        // The product's still is stood up as the model itself.
-        if (mark !== 'logo') target.push({ ...common, kind: 'image', src, fit, r: radius, filter: style.filter });
+        target.push({ ...common, kind: 'image', src, fit, r: radius, filter: style.filter });
       }
       borders(style, common, radius, target);
     }
@@ -231,7 +230,7 @@ function scan(): Scan | null {
       if (child instanceof Text) {
         if (visible) readText(child, element, style, clips, alpha, title ?? 0, solid);
       } else if (child instanceof Element) {
-        walk(child, clips, alpha, solid, link, child.matches('#product img[loading="lazy"]') ? 'logo' : '');
+        walk(child, clips, alpha, solid, link);
       }
     }
     pseudo(element, '::after', clips);
@@ -307,7 +306,7 @@ function scan(): Scan | null {
 
   const column: Clip = { x: 0, y: -10, w: width, h: 1e6, r: 0 };
   // The site's bar stays off the sheet: its links are in the section list and on the flat page.
-  for (const root of [scope.querySelector('main')!, footer]) walk(root, [column], 1, null, -1, '');
+  for (const root of [scope.querySelector('main')!, footer]) walk(root, [column], 1, null, -1);
 
   const height = boxOf(footer.getBoundingClientRect());
   const find = (selector: string) => {
@@ -337,7 +336,8 @@ function scan(): Scan | null {
       return box.h > 0 && years ? [{ y: box.y + box.h / 2, years }] : [];
     }),
     mark: find('main figure svg'),
-    logo: find('#product img[loading="lazy"]')
+    // The product's film is not painted: its logo stands there as a model.
+    logo: find('#product video')
   };
 }
 
