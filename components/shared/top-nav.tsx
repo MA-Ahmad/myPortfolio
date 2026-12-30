@@ -1,10 +1,11 @@
-import { FileUserIcon, SwatchBookIcon } from 'lucide-react';
+import { BoxIcon, FileUserIcon, SwatchBookIcon } from 'lucide-react';
 import { ColorModeSwitcher } from '../theme/ColorModeSwitcher';
 import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { CommandMenu } from 'components/command-menu/command-menu';
 import { PROFILE } from 'data/profile';
 import { cn } from 'lib/cn';
+import { preloadCurve } from 'lib/curve';
 import { PLAY_EXIT_EVENT, isPlaying } from 'lib/play';
 
 const pageLinks: { name: string; path: string }[] = [
@@ -67,6 +68,29 @@ const PlayButton = () => {
   );
 };
 
+/** Bends the home page into 3D (lib/curve); it is home-page only. */
+const CurveButton = () => {
+  const router = useRouter();
+  if (router.pathname !== '/') return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        router.replace({ pathname: '/', query: { curve: '1' } }, undefined, { shallow: true, scroll: false })
+      }
+      onPointerEnter={preloadCurve}
+      onFocus={preloadCurve}
+      aria-label="See this page in 3D"
+      title="See this page in 3D"
+      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-muted active:scale-[0.96]"
+    >
+      <BoxIcon className="size-3.5" />
+      3D
+    </button>
+  );
+};
+
 export default function TopNav({ wide = false }: { wide?: boolean }) {
   return (
     <header className="sticky top-0 z-50 max-w-[100vw] overflow-x-clip bg-background px-2">
@@ -111,6 +135,7 @@ export default function TopNav({ wide = false }: { wide?: boolean }) {
             <FileUserIcon className="size-3.5" />
           </a>
           <PlayButton />
+          <CurveButton />
           {/* On phones search lives in the bottom dock, which opens this same menu. */}
           <CommandMenu triggerClassName="max-md:hidden" />
           <span className="mx-1 hidden h-5 w-px bg-line sm:block" />

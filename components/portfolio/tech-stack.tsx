@@ -1,6 +1,9 @@
 import { skillsArray } from 'data/data';
 import { Panel, PanelHeader, PanelTitle } from './panel';
 
+/** One-colour icons are turned over in the colour mode where they would vanish. */
+const INVERT: Record<string, string> = { black: 'dark:invert', white: 'invert dark:invert-0', '': '' };
+
 const ID = 'stack';
 
 export function TechStack() {
@@ -56,7 +59,7 @@ export function TechStack() {
                           height={14}
                           loading="lazy"
                           decoding="async"
-                          className="pointer-events-none size-3.5 shrink-0 object-contain"
+                          className={`pointer-events-none size-3.5 shrink-0 object-contain ${INVERT[item.ink ?? '']}`}
                         />
                         {item.name}
                       </span>

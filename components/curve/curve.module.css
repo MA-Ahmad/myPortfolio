@@ -1,0 +1,361 @@
+/* The curved page (lib/curve): always dark, laid over the page it is made from. */
+.root {
+  --ink: #fafafa;
+  --quiet: rgb(255 255 255 / 0.5);
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  color: var(--ink);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.root[data-hot] {
+  cursor: pointer;
+}
+
+.root[data-held] {
+  cursor: grab;
+  /* A finger turns the logo rather than scrolling the page under it. */
+  touch-action: none;
+}
+
+.root[data-turning] {
+  cursor: grabbing;
+}
+
+.void {
+  position: absolute;
+  inset: 0;
+  background: #030304;
+  opacity: 0;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  --curve-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.root[data-phase='open'] .void,
+.root[data-phase='open'] .stage,
+.root[data-phase='closing'] .stage {
+  opacity: 1;
+}
+
+.root[data-phase='closing'] .void {
+  opacity: 0;
+  transition: opacity 520ms ease-in 420ms;
+}
+
+/* The controls come in once the sheet has bent, and leave before it lies flat. */
+.hud {
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.root[data-phase='open'] .hud {
+  opacity: 1;
+  transition: opacity 500ms ease-out 900ms;
+}
+
+.nav {
+  position: absolute;
+  left: clamp(1.25rem, 2.6vw, 2.75rem);
+  top: 50%;
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  transform: translateY(-50%);
+}
+
+.item {
+  display: flex;
+  width: 8.75rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3125rem 0;
+  color: var(--quiet);
+  font: 400 0.8125rem / 1.25rem ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  text-align: left;
+  transition: color 160ms ease-out;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--quiet);
+  transition: background-color 160ms ease-out, box-shadow 160ms ease-out, transform 160ms ease-out;
+}
+
+.item[aria-current] {
+  color: var(--ink);
+}
+
+.item[aria-current] .dot {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+  transform: scale(1.15);
+}
+
+.item:focus-visible,
+.back:focus-visible,
+.sound:focus-visible,
+.pick:focus-visible,
+.actions > :focus-visible,
+.wall:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.6);
+  outline-offset: 4px;
+}
+
+.item:focus-visible {
+  border-radius: 6px;
+}
+
+/* Moved with the calendar every frame (placeWallButton). */
+.wall {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  height: 1.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.625rem 0 0.5rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  background: rgb(18 18 21 / 0.92);
+  color: var(--ink);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  transform-origin: 100% 50%;
+  visibility: hidden;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+
+/* A finger gets more to press than it can see. */
+.wall::after {
+  content: '';
+  position: absolute;
+  inset: -0.5rem;
+}
+
+/* For the keyboard: with a mouse or a finger the logo itself is pressed. */
+.pick {
+  position: absolute;
+  left: 50%;
+  top: 1.25rem;
+  height: 2.25rem;
+  padding: 0 1rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  background: rgb(18 18 21 / 0.92);
+  color: var(--ink);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.pick:focus-visible {
+  opacity: 1;
+}
+
+/* Moved with the logo every frame (placeProduct). */
+.product {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  width: min(21rem, calc(100vw - 3rem));
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.product[data-beside] {
+  width: 17rem;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.product h2 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.product p {
+  margin-top: 0.375rem;
+  color: rgb(255 255 255 / 0.66);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.hint {
+  margin-bottom: 1rem;
+  color: var(--quiet);
+  font-size: 0.8125rem;
+  transition: opacity 200ms ease-out;
+}
+
+.product[data-turned] .hint {
+  opacity: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1.125rem;
+}
+
+.actions > * {
+  display: inline-flex;
+  height: 2.5rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 1rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  background: rgb(18 18 21 / 0.92);
+  color: var(--ink);
+  font-size: 0.875rem;
+  text-decoration: none;
+  transition: background-color 150ms ease-out, scale 150ms ease-out;
+}
+
+.actions > a {
+  border-color: transparent;
+  background: var(--ink);
+  color: #0c0c0e;
+  font-weight: 500;
+}
+
+.actions > :active {
+  scale: 0.97;
+}
+
+.corner {
+  position: absolute;
+  left: 50%;
+  bottom: max(1.125rem, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 0.5rem;
+  transform: translateX(-50%);
+}
+
+.back,
+.sound {
+  display: inline-flex;
+  height: 2.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 1rem 0 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 999px;
+  background: rgb(12 12 14 / 0.86);
+  color: var(--ink);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  transition: background-color 150ms ease-out, scale 150ms ease-out;
+}
+
+.sound {
+  width: 2.5rem;
+  justify-content: center;
+  padding: 0;
+}
+
+.sound[aria-pressed='false'] {
+  color: var(--quiet);
+}
+
+.back:active,
+.sound:active {
+  scale: 0.97;
+}
+
+.back kbd {
+  display: none;
+  margin-left: 0.25rem;
+  color: var(--quiet);
+  font: 400 0.75rem ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@media (hover: hover) {
+  .item:hover {
+    color: var(--ink);
+  }
+
+  .actions > a:hover {
+    background: #dcdce0;
+  }
+
+  .actions > button:hover {
+    background: rgb(38 38 43 / 0.95);
+  }
+
+  .back:hover,
+  .sound:hover {
+    background: rgb(32 32 36 / 0.92);
+  }
+
+  .wall:hover {
+    border-color: rgb(255 255 255 / 0.36);
+    background: rgb(38 38 43 / 0.95);
+  }
+
+  .back kbd {
+    display: inline;
+  }
+}
+
+@media (min-width: 1024px) {
+  .nav {
+    display: block;
+  }
+
+  /* At the top, where the sheet is narrow, so it never sits on the page. */
+  .corner {
+    top: clamp(1.25rem, 2.6vw, 2.25rem);
+    bottom: auto;
+    left: clamp(1.25rem, 2.6vw, 2.75rem);
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .void,
+  .root[data-phase='closing'] .void {
+    transition: opacity 200ms ease-out;
+  }
+
+  .root[data-phase='open'] .hud {
+    transition: opacity 200ms ease-out;
+  }
+}

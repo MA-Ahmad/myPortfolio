@@ -84,7 +84,8 @@ export const skillsArray = [
     name: 'shadcn/ui',
     description: 'UI components',
     type: 'Frontend',
-    image: '/assets/images/skills/shadcn.svg'
+    image: '/assets/images/skills/shadcn.svg',
+    ink: 'black'
   },
   {
     name: 'Typescript',
@@ -144,7 +145,8 @@ export const skillsArray = [
     name: 'Cursor',
     description: 'AI code editor',
     type: 'Workflow & AI',
-    image: '/assets/images/skills/cursor.svg'
+    image: '/assets/images/skills/cursor.svg',
+    ink: 'black'
   },
   {
     name: 'Claude',
@@ -156,13 +158,15 @@ export const skillsArray = [
     name: 'ChatGPT',
     description: 'AI assistant',
     type: 'Workflow & AI',
-    image: '/assets/images/skills/chatgpt.svg'
+    image: '/assets/images/skills/chatgpt.svg',
+    ink: 'white'
   },
   {
     name: 'Vercel',
     description: 'Deployment',
     type: 'Workflow & AI',
-    image: '/assets/images/skills/vercel.svg'
+    image: '/assets/images/skills/vercel.svg',
+    ink: 'black'
   },
   {
     name: 'Figma',
