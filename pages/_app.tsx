@@ -1,5 +1,6 @@
 import { ReactElement, ReactNode, useEffect } from 'react';
 import { NextPage } from 'next';
+import dynamic from 'next/dynamic';
 import { AppProps } from 'next/app';
 import { Inter } from 'next/font/google';
 import { ThemeProvider } from 'next-themes';
@@ -11,6 +12,8 @@ import { AnimatePresence } from 'framer-motion';
 import { Analytics } from '@vercel/analytics/react';
 import { cn } from 'lib/cn';
 import '../styles/globals.css';
+
+const CurvedPreview = dynamic(() => import('components/curved/curved-preview'), { ssr: false });
 
 const inter = Inter({
   subsets: ['latin'],
@@ -58,6 +61,7 @@ function MyApp({ Component, pageProps }: AppPropsWithLayout) {
         <TooltipProvider delayDuration={200}>
           {/* Theme Studio previews a page in a frame before opening it; that isn't a visit. */}
           <Analytics beforeSend={(event) => (window.self === window.top ? event : null)} />
+          {router.query.curved === '1' && <CurvedPreview />}
           {getLayout(
             <AnimatePresence
               mode="wait"

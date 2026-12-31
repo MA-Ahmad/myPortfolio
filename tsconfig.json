@@ -68,6 +68,7 @@
     "resume",
     "*.com",
     "*.me",
-    "workers"
+    "workers",
+    "curved-3d"
   ]
 }

@@ -1,0 +1,12 @@
+[
+  { "name": "agency", "root": "startbootstrap-agency/dist", "npm": "startbootstrap-agency@7.0.12" },
+  { "name": "blog", "root": "startbootstrap-clean-blog/dist", "npm": "startbootstrap-clean-blog@6.0.9", "settings": { "pages": [{ "at": "/post.html", "name": "Post" }, { "at": "/about.html", "name": "About" }] } },
+  { "name": "grayscale", "root": "startbootstrap-grayscale/dist", "npm": "startbootstrap-grayscale@7.0.6" },
+  { "name": "dashboard", "root": "startbootstrap-sb-admin-2", "npm": "startbootstrap-sb-admin-2@4.1.4" },
+  { "name": "shop", "root": "startbootstrap-shop-homepage/dist", "npm": "startbootstrap-shop-homepage@5.0.6" },
+  { "name": "argon", "root": "argon-design-system-free", "path": "/examples/landing.html", "npm": "argon-design-system-free@1.2.0" },
+  { "name": "softui", "root": "soft-ui-design-system", "path": "/pages/about-us.html", "npm": "soft-ui-design-system@1.0.4" },
+  { "name": "notus", "root": "notus-js", "path": "/pages/landing.html", "npm": "notus-js@1.1.0" },
+  { "name": "docusaurus", "root": "docusaurus", "npm": "create-docusaurus@3.10.2, built", "settings": { "pages": [{ "at": "/docs/intro", "name": "Tutorial" }] } },
+  { "name": "vitepress", "root": "vitepress", "path": "/guide/markdown-examples.html", "npm": "vitepress@1.6.4, built from its template" }
+]

@@ -1,0 +1,36 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Motion</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 sans-serif;background:#0d0d12;color:#eee}main{width:1000px;margin:0 auto;padding:40px 0}h1{font-size:44px;margin:0 0 20px}h2{font-size:26px;margin:50px 0 16px}
+.wins{overflow:hidden}.wins>div{display:flex;gap:12px}.win{flex:none;width:180px;height:76px;border:1px solid #444;border-radius:10px;background:#1c1c26;padding:10px;display:flex;gap:10px;align-items:center}.win i{width:44px;height:52px;border-radius:6px;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes pulse{50%{transform:scale(.55);background:#f36;border-radius:50%}}@keyframes wipe{from{clip-path:inset(0 100% 0 0)}50%{clip-path:inset(0)}to{clip-path:inset(0 0 0 100%)}}
+.css{display:flex;gap:60px;align-items:center;height:120px}.css b{width:80px;height:80px;background:#4af;display:block}.css b:nth-child(1){animation:spin 3s linear infinite}.css b:nth-child(2){animation:pulse 2s ease-in-out infinite}.css b:nth-child(3){animation:wipe 3s ease-in-out infinite;width:240px}
+.word span{display:inline-block;font-size:60px;font-weight:700}.tilt{perspective:700px;height:200px}.tilt div{width:300px;height:180px;border-radius:16px;background:linear-gradient(120deg,#63f,#f6a);padding:20px;font-size:24px}
+.scene{position:relative;height:320px;overflow:hidden;border-radius:16px}.scene canvas{position:absolute;inset:0;width:100%;height:100%}.scene p{position:absolute;left:30px;bottom:20px;font-size:34px;margin:0}
+</style>
+<main><h1>Motion</h1>
+<section id="a"><h2>Live wins</h2><div class="wins" data-m="wins"><div id="row"></div></div></section>
+<section id="b"><h2>Keyframes</h2><div class="css" data-m="css"><b></b><b></b><b></b></div></section>
+<section id="c"><h2>Letters</h2><div class="word" data-m="word" id="word"></div></section>
+<section id="d"><h2>Morph</h2><div data-m="morph"><svg width="300" height="180" viewBox="0 0 300 180"><path id="blob" fill="#fc3"/></svg></div></section>
+<section id="e"><h2>Tilt</h2><div class="tilt" data-m="tilt"><div id="tilt">A card that leans</div></div></section>
+<section id="f"><h2>Scene</h2><div class="scene" data-m="scene"><canvas id="gl" width="1000" height="320"></canvas><p>Words over a drawing</p></div></section>
+<section id="g"><h2>Numbers</h2><div data-m="numbers"><p id="num" style="font-size:40px;margin:0;width:400px"></p></div></section>
+<h2>End</h2><p>Some words that say what this is about, long enough to fill a line or two of the page.</p><div style="height:500px"></div></main>
+<script>
+// The way animation libraries do it: a frame loop that writes styles.
+const names=['Crash','Dice','Keno','Mines','Roulette'];let n=0;
+const card=()=>{const e=document.createElement('div');e.className='win';const h=(n*67)%360;e.innerHTML='<i style="background:hsl('+h+',70%,50%)"></i><span><b>$'+(n*3.7+1).toFixed(2)+'</b><br>'+names[n++%5]+'</span>';return e};
+for(let i=0;i<8;i++)row.append(card());
+const jobs=new Set();const run=(ms,f)=>{const t0=performance.now();const j=t=>{const k=Math.min(1,Math.max(0,(t-t0)/ms));f(1-(1-k)**3);if(k===1)jobs.delete(j)};f(0);jobs.add(j)};
+setInterval(()=>{const old=[...row.children];const c=card();row.prepend(c);row.lastElementChild.remove();
+ for(const e of row.children)if(e!==c)run(600,k=>e.style.transform=k<1?'translateX('+(-192*(1-k))+'px)':'none');run(600,k=>{c.style.opacity=k;c.style.transform='scale('+(.6+.4*k)+')'})},1300);
+word.innerHTML=[...'Springing'].map(c=>'<span>'+c+'</span>').join('');
+const g=gl.getContext('webgl');
+const loop=t=>{const s=t/1000;for(const j of[...jobs])j(t);
+ [...word.children].forEach((e,i)=>e.style.transform='translateY('+(Math.sin(s*3+i*.5)*18).toFixed(2)+'px) rotate('+(Math.sin(s*2+i)*12).toFixed(2)+'deg)');
+ blob.setAttribute('d','M'+Array.from({length:40},(_,i)=>{const a=i/40*6.283,r=60+18*Math.sin(a*3+s*3);return(150+r*Math.cos(a)).toFixed(1)+' '+(90+r*Math.sin(a)).toFixed(1)}).join('L')+'Z');
+ tilt.style.transform='rotateX('+(Math.sin(s*1.7)*22).toFixed(2)+'deg) rotateY('+(Math.cos(s*1.3)*30).toFixed(2)+'deg)';
+ g.enable(g.SCISSOR_TEST);g.scissor(0,0,1000,320);g.clearColor(.1,.12,.3,1);g.clear(16384);g.scissor(400+Math.sin(s*2)*350,100,160,120);g.clearColor(1,.5,.2,1);g.clear(16384);
+ num.textContent=Math.round(s*137).toLocaleString();
+ requestAnimationFrame(loop)};requestAnimationFrame(loop);
+</script>

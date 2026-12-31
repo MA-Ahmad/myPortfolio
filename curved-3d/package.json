@@ -1,0 +1,18 @@
+{
+  "name": "curved-3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "build": "tsc --noEmit && vite build && node build-kit.mjs",
+    "typecheck": "tsc --noEmit",
+    "bench": "node bench/run.mjs"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "three": "^0.186.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}
