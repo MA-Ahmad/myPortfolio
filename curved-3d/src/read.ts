@@ -127,6 +127,11 @@ const FIELD = 'input:not([type=button],[type=submit],[type=reset],[type=checkbox
 const PRESS = 'a[href],button,summary,[role=button],[role=link],[role=tab],[onclick],input,textarea,select,label';
 
 /** Whether a colour has no strength at all. The last of three plain numbers is its blue, not its strength. */
+/** Whether a gradient has run out by one of its ends. */
+const fades = (paint: string) => {
+  const colors = /gradient\(/.test(paint) ? (paint.match(/(?:rgba?|hsla?|oklab|oklch|lab|lch|color)\([^()]*\)|\btransparent\b/g) ?? []) : [];
+  return colors.length > 1 && (isClear(colors[0]) || isClear(colors[colors.length - 1]));
+};
 export const isClear = (color: string) => !color || color === 'transparent' || /(?:\/|^\w+\((?:[^,]+,){3})\s*0(\.0+)?%?\s*\)$/.test(color);
 
 /** Splits a CSS list on its top-level commas. */
@@ -2570,6 +2575,8 @@ const far = (part: Element) => {
     const only = !surface.lined && !surface.shadow && isClear(style.backgroundColor);
     const behind = kind !== 'image' && only ? urlOf(splitList(style.backgroundImage)[0]) : null;
     if (behind && this.pictures.seeThrough(this.address(behind))) return;
+    // A colour that fades away to one side, for words over a picture, is a veil and has no edge there.
+    if (only && kind !== 'image' && kind !== 'button' && style.backgroundImage !== 'none' && !element.matches(PRESS) && splitList(style.backgroundImage).every(fades)) return;
     // A picture whose ground is the very colour it lies on has no edge to stand up by.
     const mark = behind ? this.address(behind) : kind === 'image' && is(element, 'IMG') && !surface.lined && !surface.shadow ? this.address(this.sourceOf(element)) : '';
     if (is(element, 'VIDEO') && !surface.lined && !surface.shadow && !surface.filled && this.pictures.filmClear(element)) return;
@@ -2890,8 +2897,8 @@ const far = (part: Element) => {
     if ((this.mover && (!this.mover.ride || this.mover.masks)) || op.w * op.h > 600_000 || op.w < 2 || op.h < 2 || !this.whole(op, state) || /blur/.test(state.filter)) return;
     // Thin letters have no sides, which would read as a second line: links, and small dark titles, whose sides are as dark as they are.
     const light = (color: string) => toRgb(color, state.behind).reduce((sum, v) => sum + v, 0);
-    // Nor has a drawing of thin lines.
-    if (op.kind === 'image' && op.src && op.w > 50 && op.h > 20 && this.pictures.fine(op.src)) lift = Math.min(lift, 1.7);
+    // Nor has a drawing of thin lines, nor a name drawn as a picture that is as small as such words are.
+    if (op.kind === 'image' && op.src && op.w > 50 && op.h > 20 && ((op.h < 40 && op.w > op.h * 2.2) || this.pictures.fine(op.src))) lift = Math.min(lift, 1.7);
     const low = (op.kind === 'image' && lift < 2) || op.kind === 'text' && (lift < 2.6 || (op.h < 40 && !op.paint.includes('gradient(') && light(op.paint) < light(state.behind)));
     this.cuts.push({ op, lift, low, on: state.solid, cy: op.y + op.h / 2, delay: 0, link: state.link });
   }
@@ -3581,6 +3588,8 @@ const far = (part: Element) => {
       // A line right under the title goes with it.
       found = found.filter((s, i) => i === 0 || s.y - found[i - 1].y > (found[i - 1].at?.matches('h1') ? 90 : 60));
       found = found.filter((s) => s.y >= from - 40 && s.y < height);
+      // When something was written or changed names no part of the page.
+      found = found.filter((s) => !(s.at && !s.at.matches('h1') && /^(last\s+)?(updated|modified|edited|published|posted)\b.*\d/i.test(titled(s.at).trim())));
       // Said twice, it is the first, unless that is a short list on the first screen of what comes in full further down.
       const reachOf = (i: number) => (found[i + 1]?.y ?? height) - found[i].y;
       const told = new Map<string, number>();
@@ -3630,6 +3639,7 @@ const far = (part: Element) => {
     // Not one that is cut off where it is, such as what a list has scrolled away.
     const uncut = (op: Op) => !this.outside.has(op) && op.clips.every((c) => op.y + op.h / 2 > c.y && op.y + op.h / 2 < c.y + c.h && op.x + op.w > c.x && op.x < c.x + c.w);
     const words = [...this.raw, ...this.cuts.map((cut) => cut.op)].filter((op) => op.kind === 'text' && op.alpha > 0.2 && uncut(op));
+    const faint = this.raw.filter((op) => op.kind === 'text' && op.alpha > 0.06 && op.alpha <= 0.2 && uncut(op));
     const tops = new Map(this.cuts.map((cut) => [cut.op, cut.lift]));
     const within = (op: Op, box: Box) => op.x + op.w > box.x - 2 && op.x < box.x + box.w + 2 && op.y + op.h / 2 > box.y && op.y + op.h / 2 < box.y + box.h;
     const first = (from: Op[]) => from.reduce<Op | null>((best, op) => (!best || op.y + op.h / 2 < best.y || (op.x < best.x && op.y < best.y + best.h / 2) ? op : best), null);
@@ -3704,10 +3714,17 @@ const far = (part: Element) => {
       const all = [...within.children];
       return all.filter(traceless).length > 2 ? all.flatMap((child) => (traceless(child) ? [...child.children] : [child])) : all;
     };
+    /** Whether one is of the same kind as another but for a class, such as that of the one that is on. */
+    const alike = (a: string, b: string) => {
+      const [one, other] = [a, b].map((kind) => kind.split(/\s+/).filter(Boolean));
+      const [few, many] = one.length < other.length ? [one, other] : [other, one];
+      return few.length > 1 && few[0] === many[0] && many.length - few.length < 2 && few.every((name) => many.includes(name));
+    };
     /** The lists of a stretch of the page: children of one kind, one under the other. In a grid, the first of each row. */
     const lists = (within: Element, top: number, end: number): Box[][] => {
       const kinds = new Map<string, Box[]>();
       const waiting = new Set<string>();
+      const dim: [string, Element, Box][] = [];
       const inner = kids(within);
       for (const child of inner) {
         if (child.matches('nav,footer,dialog,aside,p,br,script,style,svg,code,span,dt+dd') || within.matches('pre,code') || !child.getClientRects().length) continue;
@@ -3717,9 +3734,25 @@ const far = (part: Element) => {
         // One that has yet to come into view shows nothing so far, and is still an item like the ones that do.
         if (!marked(child, box)) {
           if (box.h > 80 && child.textContent!.trim()) waiting.add(kind);
+          dim.push([kind, child, box]);
           continue;
         }
         kinds.set(kind, [...(kinds.get(kind) ?? []), box]);
+      }
+      // Items that step back while another is the one in the middle are still on the list with it.
+      for (const [kind, child, box] of dim) {
+        const own = kinds.size ? faint.filter((op) => op.x >= box.x - 2 && op.y >= box.y - 2 && op.x + op.w <= box.x + box.w + 2 && op.y + op.h <= box.y + box.h + 2) : [];
+        if (!own.length || ![...kinds].some(([other, boxes]) => alike(kind, other) && Math.abs(boxes[0].x - box.x) < 6)) continue;
+        marks.push(...own.map((op) => ({ x: op.x, y: op.y, w: op.w, h: op.h, top: 0, solid: false })));
+        said.set(child, true);
+        kinds.set(kind, [...(kinds.get(kind) ?? []), box]);
+      }
+      // The one that is on is told by a class more.
+      for (const [kind, [box]] of [...kinds].filter(([, boxes]) => boxes.length === 1)) {
+        const like = [...kinds].find(([other, boxes]) => other !== kind && boxes.length > 1 && alike(kind, other) && Math.abs(boxes[0].x - box.x) < 6 && Math.abs(boxes[0].w - box.w) < 6);
+        if (!like) continue;
+        like[1].push(box);
+        kinds.delete(kind);
       }
       // Cards of a grid are of one kind, however many places each takes up.
       const cards = inner.filter((child) => child.getClientRects().length);
@@ -3870,13 +3903,26 @@ const far = (part: Element) => {
       }
       const span = (rows: Box[]) => rows[rows.length - 1].y + rows[rows.length - 1].h - rows[0].y;
       // Something further in than the rest, such as the labels on a chart, isn't what the section lists.
-      const left = Math.min(...marks.filter((m) => m.y >= from - 2 && m.y + m.h <= end).map((m) => m.x));
+      const here = marks.filter((m) => m.y >= from - 2 && m.y + m.h <= end);
+      let left = Math.min(...here.map((m) => m.x));
       const near = (t: Target) => t.x + width / 2 < left + width * 0.2;
       // One item of a list may start further in than the next, as where only some have a year in front.
-      const main = all.filter((rows) => span(rows) > body * 0.2).flatMap((rows) => {
-        const to = rows.flatMap((box) => item(box) ?? []);
+      const mainly = (but: Box[] = []) => all.filter((rows) => span(rows) > body * 0.2).flatMap((rows) => {
+        const to = rows.flatMap((box) => item(box, but) ?? []);
         return to.filter(near).length > 1 ? to.filter((t) => near(t) || t.x + width / 2 < left + width * 0.35) : to.filter(near);
       });
+      let main = mainly();
+      if (main.length < 3) {
+        // A small index that goes along at the side only names what the section lists.
+        const rails = [...scope.querySelectorAll('nav,aside,[role=navigation]')].filter((one) => one.getClientRects().length && /sticky|fixed|absolute/.test(look(one).position)).map(boxOf);
+        const rest = here.filter((m) => !rails.some((box) => inBox(m, box)));
+        if (rest.length && rest.length < here.length) {
+          const had = { left, main };
+          left = Math.min(...rest.map((m) => m.x));
+          main = mainly(rails);
+          if (main.length < 3) ({ left, main } = had);
+        }
+      }
       // Pieces beside a column that stays put, such as a grid of work next to the introduction, are the list even though they start further in.
       const beyond = own || !at || !bare(at) ? null : all
         .filter((rows) => span(rows) > body * 0.2)

@@ -1,5 +1,6 @@
 import { canLive, mayLive } from './alive';
 import { runs } from './movers';
+import { isClear } from './read';
 
 /**
  * Small parts of the page that change by themselves again and again where they stand: logos that give way
@@ -48,7 +49,7 @@ function regionOf(target: Element, drawn = false): Element | null {
   for (let up = drawn ? null : at.parentElement; up && !up.matches('body,html,main,header,nav,section,article,footer,li,a,button'); up = up.parentElement) {
     const wider = up.getBoundingClientRect();
     const { backgroundColor, borderTopWidth, boxShadow } = win.getComputedStyle(up);
-    if (!small(wider, win) || wider.height > box.height * 1.25 + 8 || boxShadow !== 'none' || borderTopWidth !== '0px' || !/transparent|, 0\)$/.test(backgroundColor)) break;
+    if (!small(wider, win) || wider.height > box.height * 1.25 + 8 || boxShadow !== 'none' || borderTopWidth !== '0px' || !isClear(backgroundColor)) break;
     [at, box] = [up, wider];
   }
   return at;

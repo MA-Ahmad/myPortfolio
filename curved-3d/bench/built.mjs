@@ -574,16 +574,52 @@ const PAGES = {
       return tab.waitForFunction(() => !document.querySelector('curved-3d'), null, { timeout: 8000 }).then(() => ({ by, closed: true }), () => ({ by, closed: false }));
     }),
     good: (now, ways) => ways.length === 3 && ways.every(({ closed }) => closed)
+  },
+  // A black card with a picture of another domain on it keeps the picture once the browser draws it live.
+  black: {
+    html: page('<style>.shell{width:300px;}.lid{width:300px;height:300px;background:#000 url(https://pictures.test/red.png);color:#fff;padding:30px}</style>' + `<main><h1>Black card</h1><div class="shell"><b>Turns</b><div class="lid"><p>Words on the picture.</p></div></div>${filler}</main><script>let n=0;setInterval(()=>{document.querySelector('.shell b').style.width=60+n++%9*9+'px';document.querySelector('.shell').style.opacity=n%2?.9:1},250)</script>`),
+    routes: { 'https://pictures.test/**': (route) => route.fulfill({ contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64') }) },
+    run: [rest(4000), (tab) => tab.evaluate(() => {
+      const { stage } = __curved3d;
+      return stage.strips.all.map(({ mover, chunks: [chunk] }) => {
+        const image = chunk?.map?.image;
+        if (!mover?.element.querySelector('.lid') || !image?.getContext) return null;
+        return [...image.getContext('2d').getImageData(image.width * 0.7 | 0, image.height * 0.8 | 0, 1, 1).data].slice(0, 3).join();
+      }).filter(Boolean);
+    })],
+    good: (now, [seen]) => seen.length > 0 && seen.every((one) => parseInt(one) > 200)
+  },
+  // A colour that fades away over the foot of a card, for the words on it, is no piece of its own; one that doesn't is.
+  veil: {
+    html: page(`<main><h1>Veil</h1><div class="card" style="position:relative;height:300px;background:#fc0"><div class="veil" style="position:relative;margin-top:120px;height:140px;padding:20px;background:linear-gradient(rgba(255,0,0,0),#f00)">Over the picture</div></div><div class="card" style="height:220px;background:#fc0"><div class="face" style="height:140px;padding:20px;background:linear-gradient(#00f,#f00)">A face</div></div>${filler}</main>`),
+    run: [(tab) => tab.evaluate(() => ['.veil', '.face'].map((one) => __curved3d.stage.scan.solids.some((s) => s.element.matches(one))))],
+    good: (now, [stands]) => !stands[0] && stands[1]
+  },
+  // Items that step back while one is on, beside an index that goes along at the side: a line to each. A date is no part of the page.
+  dimmed: {
+    html: page(`<main><h1>Dimmed</h1><p style="font-size:12px">Updated 26 December 2026</p><p>${words}</p><h2>Work</h2><div style="position:relative;width:800px"><nav style="position:sticky;top:20px;width:100px;height:100px;margin-bottom:-100px">${['One', 'Two', 'Three', 'Four'].map((name) => `<button style="display:block;border:0;background:none;padding:0">${name}</button>`).join('')}</nav><div style="margin-left:340px">${['One', 'Two', 'Three', 'Four', 'Five'].map((name, i) => `<div class="item${i ? '' : ' on'}" style="margin-bottom:60px;${i ? 'opacity:.15' : ''}">${name} and what it is<br>A line more about it<br>And one more</div>`).join('')}</div></div></main>`),
+    good: ({ sections }) => sections.some(([name, lines]) => name === 'Work' && lines === 5) && !sections.some(([name]) => /updated/i.test(name))
+  },
+  // Names drawn as small pictures in a row all lie alike, their print alone.
+  names: {
+    html: page(`<main><h1>Names</h1><div style="display:flex;gap:30px">${[24, 28, 33].map((h) => `<img alt="" width="${h * 4.5}" height="${h}" src="https://pictures.test/${h}.svg">`).join('')}</div>${filler}</main>`),
+    routes: { 'https://pictures.test/**': (route) => {
+      const h = parseInt(route.request().url().split('/').pop());
+      return route.fulfill({ contentType: 'image/svg+xml', headers: { 'access-control-allow-origin': '*' }, body: `<svg xmlns="http://www.w3.org/2000/svg" width="${h * 4.5}" height="${h}"><circle cx="14" cy="${h / 2}" r="9"/><rect x="30" y="8" width="${h * 3}" height="${h - 16}"/></svg>` });
+    } },
+    run: [(tab) => tab.evaluate(() => __curved3d.stage.scan.cuts.filter((c) => c.op.kind === 'image').map((c) => c.low))],
+    good: (now, [low]) => low.length > 0 && low.every(Boolean)
   }
 };
 
 const browser = await launch();
 let bad = 0;
 const check = async (name) => {
-  const { html, run = [], good } = PAGES[name];
+  const { html, run = [], routes = {}, good } = PAGES[name];
   const tab = await browser.newPage({ viewport: { width: 1200, height: 760 }, bypassCSP: true });
   await wire(tab);
   await tab.route('https://built.test/**', (route) => (new URL(route.request().url()).pathname.startsWith('/__curved') ? route.fallback() : route.fulfill({ contentType: 'text/html', body: html })));
+  for (const [where, answer] of Object.entries(routes)) await tab.route(where, answer);
   await tab.goto('https://built.test/', { waitUntil: 'load' });
   await tab.addScriptTag({ type: 'module', content: `import { curved3d } from '/__curved/curved-3d.js'; window.view = curved3d({ stars: false, shapes: [], debug: true }); window.opened = view.open();` });
   await tab.waitForFunction(() => window.opened);
@@ -597,7 +633,7 @@ const check = async (name) => {
   const now = await tab.evaluate(scan);
   const ok = good(now, seen);
   if (!ok) bad++;
-  console.log(`${ok ? 'ok   ' : 'WRONG'} ${name.padEnd(9)}${ok ? '' : JSON.stringify([seen, now]).slice(0, 1500)}`);
+  console.log(`${ok ? 'ok   ' : 'WRONG'} ${name.padEnd(9)}${ok ? '' : JSON.stringify([seen, now]).replace(/Some words that say[^"]*?page\. ?/g, "").slice(0, 1500)}`);
   await tab.close();
   return ok;
 };

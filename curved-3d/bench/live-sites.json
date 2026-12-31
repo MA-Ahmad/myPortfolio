@@ -191,5 +191,13 @@
   { "name": "power", "chunk": 23, "url": "https://power.win/" },
   { "name": "nalikes", "chunk": 23, "url": "https://nalikes.com/" },
   { "name": "eduardbodak", "chunk": 23, "url": "https://www.eduardbodak.com/" },
-  { "name": "slopscan", "chunk": 23, "url": "https://www.slopscan.co/" }
+  { "name": "slopscan", "chunk": 23, "url": "https://www.slopscan.co/" },
+  { "name": "mahmad", "chunk": 24, "url": "https://mahmad.me/" },
+  { "name": "zaid", "chunk": 24, "url": "https://zaidmukaddam.com/" },
+  { "name": "vuk", "chunk": 24, "url": "https://vuk.fyi/" },
+  { "name": "kyh", "chunk": 24, "url": "https://www.kyh.io/" },
+  { "name": "joshpuckett", "chunk": 24, "url": "https://joshpuckett.me/" },
+  { "name": "jakubantalik", "chunk": 24, "url": "https://jakubantalik.com/" },
+  { "name": "dina", "chunk": 24, "url": "https://dina.wtf/" },
+  { "name": "designjoy", "chunk": 24, "url": "https://www.designjoy.co/" }
 ]

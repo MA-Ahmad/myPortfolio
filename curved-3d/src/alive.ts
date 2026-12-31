@@ -7,7 +7,7 @@
  */
 import { clean, type Pictures, put } from './paint';
 import { lentBy } from './borrow';
-import type { Op } from './read';
+import { isClear, type Op } from './read';
 
 type Pen = CanvasRenderingContext2D & { drawElementImage(element: Element, x: number, y: number, w: number, h: number): unknown };
 type Stand = HTMLCanvasElement & { requestPaint(): void; clearElementGeometry?(element: Element): void };
@@ -140,7 +140,7 @@ export class Alive {
       }
       const over = ops.slice(i + 1).some((one) => one.alpha > 0.02 && one.kind !== 'shadow' && meets(one, op) && !(one.kind === 'image' && one.live));
       // With words over it and a ground under it, it has no place where it could be painted afterwards.
-      if (over && ops.slice(0, i).some((one) => one.kind === 'fill' && one.element !== element && one.alpha > 0.02 && !/, 0\)$|transparent/.test(one.paint) && meets(one, op))) return no('between');
+      if (over && ops.slice(0, i).some((one) => one.kind === 'fill' && one.element !== element && one.alpha > 0.02 && !isClear(one.paint) && meets(one, op))) return no('between');
       const { width, height } = at.getBoundingClientRect();
       lent.push({ op, at, w: width, h: height, under: over });
     }
