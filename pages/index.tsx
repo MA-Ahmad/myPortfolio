@@ -12,6 +12,7 @@ import {
   fetchGitHubContributions
 } from 'lib/github-contributions';
 import { type SocialStats, fetchSocialStats } from 'lib/social-stats';
+import { HOME_DESCRIPTION, HOME_TITLE } from 'data/constants';
 import { isPlaying } from 'lib/play';
 import { isCurved } from 'lib/curve';
 import {
@@ -85,8 +86,8 @@ const Index: NextPage<HomePageProps> = ({ contributions: built, socialStats }) =
 
   return (
     <PageLayout
-      title="Muhammad Ahmad - Full Stack Developer"
-      description="Muhammad Ahmad is a full stack software engineer with 9+ years in React, Next.js, TypeScript and Ruby on Rails, using AI to design, build and ship faster."
+      title={HOME_TITLE}
+      description={HOME_DESCRIPTION}
     >
       <PersonJsonLd />
       <Home contributions={contributions} socialStats={socialStats} />

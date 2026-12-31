@@ -1,3 +1,23 @@
+// Apps that fetch a shared link to draw its card. In-app browsers must not match, since people use
+// those. Matching is case-sensitive.
+const LINK_PREVIEW_BOTS = [
+  'Twitterbot',
+  'facebookexternalhit',
+  'Facebot',
+  'LinkedInBot',
+  'Slackbot',
+  'Discordbot',
+  'TelegramBot',
+  'WhatsApp/',
+  'redditbot',
+  'Pinterestbot',
+  'SkypeUriPreview',
+  'Bluesky',
+  'Mastodon',
+  'Iframely',
+  'Embedly'
+].join('|');
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -63,6 +83,16 @@ const nextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
+        // A shared `/?curve=1` gets its own card. The home page is static and can't read the query,
+        // so only the apps that draw cards are sent to a page that differs; visitors never are.
+        {
+          source: '/',
+          destination: '/curved-card',
+          has: [
+            { type: 'query', key: 'curve', value: '1' },
+            { type: 'header', key: 'user-agent', value: `.*(?:${LINK_PREVIEW_BOTS}).*` }
+          ]
+        },
         {
           source: '/sitemap.xml',
           destination: '/api/sitemap'

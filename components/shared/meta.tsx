@@ -11,6 +11,8 @@ type Props = {
   imageAlt?: string;
   /** Absolute URL of the page's original copy; defaults to this page without its query or hash. */
   canonical?: string;
+  /** The address a shared link's card stands for (`og:url`), when it isn't the canonical. */
+  shareUrl?: string;
   noindex?: boolean;
 };
 
@@ -21,6 +23,7 @@ const Meta = ({
   image = SEO_IMAGE,
   imageAlt = 'Muhammad Ahmad, drawn as an isometric MA monogram',
   canonical,
+  shareUrl,
   noindex = false
 }: Props): JSX.Element => {
   const { asPath } = useRouter();
@@ -34,7 +37,7 @@ const Meta = ({
       <meta name="description" content={description} />
       {/* A noindexed page must not also name a canonical; Google reads the pair as conflicting. */}
       {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
-      <meta property="og:url" content={url} />
+      <meta property="og:url" content={shareUrl ?? url} />
       <meta property="og:title" content={title} />
       <meta property="og:type" content="website" />
       <meta property="og:image" content={image} />
