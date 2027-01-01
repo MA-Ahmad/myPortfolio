@@ -72,9 +72,9 @@ export const PRODUCT = {
     'Make a pixel logo from a name, a drawing or an upload. Export it as app icons, social pictures, a 3D model or video.',
   url: 'https://nuqty.com/',
   icon: '/nuqty/nuqty-logo.png',
-  // The card's film, and a still of its finished heart. Both are 1200 x 1290 on #0b0b0d.
-  video: '/nuqty/nuqty-heart-black.mp4',
-  poster: '/nuqty/nuqty-heart-black.jpg',
+  // Stills of the card's picture, with the words beside the logo and under it. Taken from the live one.
+  poster: '/nuqty/nuqty-cloth.webp',
+  posterPhone: '/nuqty/nuqty-cloth-phone.webp',
   // The logo in 3D, picked up on the curved page, and a still of it on its grid for the hover card.
   model: '/assets/images/nuqty/mark.glb',
   image: '/assets/images/nuqty/mark-3d.webp',
