@@ -38,6 +38,24 @@ export type BlockMeta = {
 
 export const BLOCKS: BlockMeta[] = [
   {
+    name: 'hologram-2027',
+    title: '2027 hologram',
+    description: 'The new year in sparks, thrown up by a small glass projector. Drag to turn it, press it for a burst.',
+    createdAt: '2027-01-01',
+    files: ['hologram-2027.tsx', 'hologram.ts', 'shaders.ts', 'number.ts', 'sound.ts', 'hologram-2027.module.css'],
+    iframeHeight: 640,
+    dependencies: ['three', 'lucide-react'],
+    devDependencies: ['@types/three'],
+    assets:
+      'The projector and the night behind it, rendered in Blender and stored in the block’s own brightness curve: `room-far.webp`, `room-near.webp`, `glow-far.webp` and `glow-near.webp`, in `public/blocks/hologram-2027/`. `still.jpg` beside them stands in when they can’t load or the browser has no WebGL. The sounds are `sparkle.mp3`, `burst1.mp3` and `burst2.mp3` (CC0 recordings); without them the block is silent.',
+    // The block is always night, so one card serves both color modes.
+    images: {
+      card: '/blocks/hologram-2027/card.webp',
+      og: '/blocks/hologram-2027/og.jpg',
+      alt: '2027 written in golden sparks, standing in the light of a small round glass projector with gold gears inside.'
+    }
+  },
+  {
     name: 'football-stickers',
     title: 'Football stickers',
     description: 'A sheet of football club stickers to peel off, with the sound of it, and stick on a stamp-edged page.',

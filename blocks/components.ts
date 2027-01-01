@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic';
  * so it gets its own chunk and a page only downloads the blocks it shows.
  */
 export const BLOCK_COMPONENTS: Record<string, ComponentType> = {
+  'hologram-2027': dynamic(() => import('./hologram-2027/hologram-2027')),
   'football-stickers': dynamic(() => import('./football-stickers/football-stickers')),
   'ember-intro': dynamic(() => import('./ember-intro/ember-intro')),
   'blossom-picker': dynamic(() => import('./blossom-picker/blossom-picker')),
