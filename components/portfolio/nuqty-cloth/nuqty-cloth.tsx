@@ -15,7 +15,7 @@ const MOST_PIXELS = 4.5e6;
  * The picture behind the product card (`cardRef`), a decoration. A still stands there at once; the
  * live one (three.js, a chunk of its own) loads as the card comes near and takes over from the same
  * moment, so nothing jumps. It runs only on screen, and never with reduced motion or under the
- * curved page, which stands its own model of the logo there.
+ * curved page, which has the logo and the cloth as solid things of its own (`lib/curve/cloth.ts`).
  */
 export function NuqtyCloth({ cardRef }: { cardRef: RefObject<HTMLElement | null> }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -144,7 +144,7 @@ export function NuqtyCloth({ cardRef }: { cardRef: RefObject<HTMLElement | null>
         <source media={WIDE} srcSet={PRODUCT.poster} />
         <img src={PRODUCT.posterPhone} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
       </picture>
-      {/* Where the logo is in the picture: the curved page stands its model there. */}
+      {/* Where the logo is in the picture: the curved page can be clicked to pick it up there. */}
       <div data-product-logo className="absolute inset-x-0 top-0 h-[62%] md:left-1/2 md:h-full" />
     </div>
   );

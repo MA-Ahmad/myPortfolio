@@ -336,7 +336,7 @@ function scan(): Scan | null {
       return box.h > 0 && years ? [{ y: box.y + box.h / 2, years }] : [];
     }),
     mark: find('main figure svg'),
-    // The product's picture is not painted: its logo stands there as a model.
+    // The product's picture is not painted: its logo and cloth stand there as solid things.
     logo: find('#product [data-product-logo]')
   };
 }

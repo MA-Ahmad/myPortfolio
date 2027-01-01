@@ -75,8 +75,7 @@ export const PRODUCT = {
   // Stills of the card's picture, with the words beside the logo and under it. Taken from the live one.
   poster: '/nuqty/nuqty-cloth.webp',
   posterPhone: '/nuqty/nuqty-cloth-phone.webp',
-  // The logo in 3D, picked up on the curved page, and a still of it on its grid for the hover card.
-  model: '/assets/images/nuqty/mark.glb',
+  // The logo in 3D, and the grid it stands on, for the hover card.
   image: '/assets/images/nuqty/mark-3d.webp',
   grid: '/assets/images/nuqty/grid.svg'
 };

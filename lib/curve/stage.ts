@@ -22,18 +22,18 @@ import {
   DoubleSide,
   EqualStencilFunc,
   IncrementStencilOp,
-  BufferAttribute
+  Points
 } from 'three';
 import { FACE_FILLS, SHIFT_X, SHIFT_Y, VIEW_W } from 'components/portfolio/mark-isometric';
-import { PRODUCT } from 'data/profile';
-import { Lines, Triangles, addDay, addLetter, addMark, addModel, addSolid, DAY_HEIGHTS, dayHeight, readModel } from './build';
+import { Lines, Triangles, addDay, addLetter, addMark, addSolid, DAY_HEIGHTS, dayHeight, strip } from './build';
 import { type View, Path, shapeFor } from './path';
 import { Pictures, paint } from './paint';
 import { pixelFragment, pixelVertex } from './pixels';
 import { Solids, buildBeside } from './beside';
 import type { Label } from './scenery';
 import { Wall, slabFragment, slabVertex, wallDayFragment, wallDayVertex } from './wall';
-import { LOGO_ID, Logo, logoEdgeFragment, logoFragment, logoVertex } from './logo';
+import { LOGO_ID, Logo, logoFragment, logoVertex } from './logo';
+import { Cloth, LAID_OVER, clothFragment, clothSparkFragment, clothSparkVertex, clothVertex, glowFragment, glowVertex } from './cloth';
 import type { Activity } from 'lib/github-contributions';
 import { type Rect, THINGS, Things, measure } from './things';
 import { type Box, type Day, type Scan, type Solid, scanPage } from './scan';
@@ -50,19 +50,12 @@ const GLIDE_MS = 170;
 
 /** Kept between visits, and shared with the warm-up below. */
 const pictures = new Pictures();
-let model: Promise<ArrayBuffer | null> | null = null;
-
-const loadModel = () =>
-  (model ??= fetch(PRODUCT.model)
-    .then((response) => (response.ok ? response.arrayBuffer() : null))
-    .catch(() => null));
 
 /** Fetches what the sheet is made of ahead of the press, so it can bend at once. */
 export function warm() {
   const scan = scanPage();
   if (!scan) return;
   void pictures.load(scan.ops);
-  void loadModel();
 }
 
 const smooth = (t: number) => {
@@ -98,7 +91,6 @@ export class Stage {
   private camera = new PerspectiveCamera();
   private view: View = { width: 1, height: 1 };
   private shared: Uniforms;
-  private model: ArrayBuffer | null = null;
   private labels: Label[] = [];
   private things = new Things();
   private wall = new Wall();
@@ -108,11 +100,10 @@ export class Stage {
   /** The day a finger chose on the wall. */
   private touched = -1;
   private upright: Mesh[] = [];
-  /** The product's logo: whether there is one, as it lies on its card, and as it is picked up. */
+  /** The product's logo and the cloth round it, and whether they are there. */
   readonly logo = new Logo();
   private hasLogo = false;
-  private laid: Mesh[] = [];
-  private raised: (Mesh | LineSegments)[] = [];
+  private readonly cloth = new Cloth();
   private trash: { dispose(): void }[] = [];
   private frame = 0;
   private last = 0;
@@ -170,7 +161,7 @@ export class Stage {
   async load() {
     const scan = scanPage();
     if (!scan) return false;
-    [this.model] = await Promise.all([loadModel(), pictures.load(scan.ops), document.fonts.ready]);
+    await Promise.all([pictures.load(scan.ops), document.fonts.ready]);
     if (this.dead) return false;
     this.build(scan);
     return true;
@@ -213,8 +204,7 @@ export class Stage {
 
     this.lying = [];
     this.upright = [];
-    this.laid = [];
-    this.raised = [];
+    this.cloth.clear();
     const lines = new Lines();
     const density = Math.min(3, Math.max(2, this.renderer.getPixelRatio() * (this.view.width >= 768 ? 1.35 : 1.15)));
     const limit = this.renderer.capabilities.maxTextureSize;
@@ -274,20 +264,22 @@ export class Stage {
     add(cut, material(solidVertex, solidFragment, plain), 4);
     this.shadow(cut, plain, material, add);
 
-    this.hasLogo = !!(this.model && scan.logo && card);
-    if (this.model && scan.logo && card) {
-      const parts = readModel(this.model, scan.logo, half, card);
-      this.logo.set(parts);
-      const lying = new Triangles();
-      addModel(lying, parts, LOGO_ID);
-      const geometry = lying.geometry();
-      this.laid.push(add(geometry, material(solidVertex, solidFragment, plain), 4) as Mesh);
-      this.shadow(geometry, { ...plain, uShade: this.logo.shadow }, material, add);
-      const own: Uniforms = { ...base, ...this.logo.uniforms };
-      this.raised.push(
-        add(this.logo.geometry(parts), material(logoVertex, logoFragment, own, { polygonOffset: true, polygonOffsetFactor: 1.2, polygonOffsetUnits: 2 }), 7),
-        add(this.logo.edges(parts), material(logoVertex, logoEdgeFragment, own, { transparent: true, depthWrite: false }), 8, true)
-      );
+    this.hasLogo = !!(scan.logo && card);
+    if (scan.logo && card) {
+      const place = this.cloth.set(card, half, this.view.width < 768);
+      this.logo.set(place);
+      const own: Uniforms = { ...base, ...this.cloth.uniforms, ...this.logo.uniforms };
+      const points = new Points(this.cloth.sparks, material(clothSparkVertex, clothSparkFragment, own, LAID_OVER));
+      points.frustumCulled = false;
+      points.renderOrder = 7.6;
+      root.add(points);
+      this.trash.push(this.cloth.sparks);
+      this.cloth.keep([
+        add(this.cloth.glow(), material(glowVertex, glowFragment, own, { ...LAID_OVER, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 3.5),
+        add(this.logo.geometry(place.unit), material(logoVertex, logoFragment, own), 7),
+        add(this.cloth.shape, material(clothVertex, clothFragment, own, LAID_OVER), 7.5),
+        points
+      ]);
     }
 
     if (scan.mark) {
@@ -563,8 +555,9 @@ export class Stage {
     // The logo has words under it, so the page goes darker behind that.
     const hush = (this.shared.uHush.value = smooth(this.logo.up / 0.85));
     this.shared.uDim.value = Math.max(0.74 * smooth(this.wall.up / 0.7), 0.94 * hush);
-    for (const mesh of this.laid) mesh.visible = this.logo.up === 0;
-    for (const mesh of this.raised) mesh.visible = this.logo.up > 0;
+    // The cloth stands still for a visitor who asked for less motion.
+    const sharp = this.path.distance * this.renderer.getPixelRatio();
+    this.cloth.update(this.reduced ? 0 : (now - this.started) / 1000, this.middle, this.path, sharp, this.logo.up > 0);
     for (const mesh of this.lying) mesh.visible = this.wall.up === 0;
     for (const mesh of this.upright) mesh.visible = this.wall.up > 0;
     this.things.update(this.path, this.middle, this.view, this.open, this.reduced ? 1e6 : dt);
@@ -632,6 +625,7 @@ export class Stage {
     this.dead = true;
     cancelAnimationFrame(this.frame);
     this.clear();
+    this.cloth.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }
@@ -662,18 +656,4 @@ function cutTiles(scan: Scan): Tile[] {
     from = to;
   }
   return tiles;
-}
-
-/** A length of the sheet, cut fine enough down the page to bend smoothly. */
-function strip(half: number, from: number, to: number) {
-  const cuts = Math.max(1, Math.ceil((to - from) / 16));
-  const position = new Float32Array(cuts * 18);
-  for (let i = 0; i < cuts; i++) {
-    const a = from + ((to - from) * i) / cuts;
-    const b = from + ((to - from) * (i + 1)) / cuts;
-    position.set([-half, a, 0, -half, b, 0, half, b, 0, -half, a, 0, half, b, 0, half, a, 0], i * 18);
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(position, 3));
-  return geometry;
 }

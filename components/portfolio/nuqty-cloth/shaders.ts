@@ -17,18 +17,18 @@ export const COLOURS = {
   uRim: [1.3, 0.45, 2.4]
 } as const;
 
-/** `tPath` holds the path, a column for each of the cloth's rows: where it is, which way is across, which way is out. */
-export const clothVertex = /* glsl */ `
-precision highp float;
-precision highp int;
-uniform mat4 projectionMatrix, viewMatrix, modelMatrix;
+/**
+ * Where a point of the cloth is. `tPath` holds the path, a column for each of the cloth's rows: where
+ * it is, which way is across, which way is out.
+ */
+export const clothShape = /* glsl */ `
 uniform sampler2D tPath;
 uniform float uTime, uWide, uLength, uTail;
 in vec3 position;
 out vec4 at;
 out vec3 world;
 out float sheet;
-void main() {
+vec3 clothPoint() {
   int row = int(position.x + .5);
   float v = position.y;
   sheet = position.z;
@@ -43,16 +43,34 @@ void main() {
   p.x += loose * .06 * sin(t * .8);
   float wave = (.030 * sin(u * 4.2 + t * 1.5 + v * 1.3) + .018 * sin(u * 8.3 + t * 2.1 - v * 2.4 + sheet) + .012 * sin(v * 7. + u * 2. + t * .7)) * mix(1., 3.2, loose);
   float wide = uWide * (1. + .07 * sin(u * 3.1 + t * .9 + sheet * 2.) + .05 * sheet) * mix(1., 1.9 + .3 * sin(u * 2.4 + t), loose);
-  p += across * (v * wide) + outward * (wave + (sheet - 1.) * .022 + .1 * uWide * (1. - v * v));
-  vec4 q = modelMatrix * vec4(p, 1.);
-  world = q.xyz;
   at = vec4(u, v, w, uLength - u);
+  return p + across * (v * wide) + outward * (wave + (sheet - 1.) * .022 + .1 * uWide * (1. - v * v));
+}`;
+
+export const clothVertex = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform mat4 projectionMatrix, viewMatrix, modelMatrix;
+${clothShape}
+void main() {
+  vec4 q = modelMatrix * vec4(clothPoint(), 1.);
+  world = q.xyz;
   gl_Position = projectionMatrix * viewMatrix * q;
 }`;
 
-export const clothFragment = /* glsl */ `
+/** The film curve, and from light to the screen's own numbers. */
+export const FILM = /* glsl */ `
+vec3 film(vec3 c) {
+  c *= .85;
+  c = clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
+}`;
+
+/** `shown` turns its light, already laid out for blending, into what is drawn; `head` is what that needs. */
+export const clothPaint = (head = '', shown = 'lit') => /* glsl */ `
 precision highp float;
 precision highp int;
+${head}
 in vec4 at;
 in vec3 world;
 in float sheet;
@@ -123,8 +141,10 @@ void main() {
   c += mix(colour, uHot, .18) * rim * (.25 + 1.1 * fine) * (sheet > .5 && sheet < 1.5 ? 1. : .30);
 
   float cover = clamp(mix(.90, .99, fold) * thin + sheen * .1 + core * .4, 0., 1.);
-  o = vec4(c * (cover + rim * .4 * (1. - gone)) * A, cover * A * mix(.98, .5, far));
+  vec4 lit = vec4(c * (cover + rim * .4 * (1. - gone)) * A, cover * A * mix(.98, .5, far));
+  o = ${shown};
 }`;
+export const clothFragment = clothPaint();
 
 /** Where the cloth is, for the light round it. */
 export const maskFragment = /* glsl */ `
@@ -139,26 +159,34 @@ void main() {
 }`;
 
 /** Sparks that leave the cloth and drift off. Each one's whole flight follows from its seed and the time. */
-export const sparkVertex = /* glsl */ `
-precision highp float;
-precision highp int;
-uniform mat4 projectionMatrix, viewMatrix, modelMatrix;
+export const sparkShape = /* glsl */ `
 uniform sampler2D tPath;
 uniform float uTime, uScale, uWide;
 in vec4 seed;
 in vec3 position;
 out float bright;
-void main() {
+vec3 sparkPoint() {
   float c = uTime / mix(2.5, 6., seed.x) + seed.y, t = fract(c), r = fract(seed.z + floor(c) * .618);
   int row = int(r * r * ${ROWS - 20}.);
   vec3 p = texelFetch(tPath, ivec2(row, 0), 0).xyz + texelFetch(tPath, ivec2(row, 1), 0).xyz * uWide * (seed.w * 2. - 1.) * 1.1;
   p += vec3(-.75, .10 + (seed.w - .6) * .7, (seed.x - .5) * .5) * t * (1. + seed.w);
   p.y += .06 * sin(uTime * 1.5 + seed.y * 40.);
-  vec4 v = viewMatrix * modelMatrix * vec4(p, 1.);
-  gl_Position = projectionMatrix * v;
-  float s = mix(.004, .011, seed.w * seed.z);
-  gl_PointSize = max(1.5, s * uScale / -v.z);
+  return p;
+}
+void sparkSize(float away) {
+  float t = fract(uTime / mix(2.5, 6., seed.x) + seed.y), s = mix(.004, .011, seed.w * seed.z);
+  gl_PointSize = max(1.5, s * uScale / away);
   bright = smoothstep(0., .1, t) * smoothstep(1., .4, t) * (.5 + .5 * sin(uTime * (3. + seed.x * 6.) + seed.y * 50.)) * .010 / s;
+}`;
+export const sparkVertex = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform mat4 projectionMatrix, viewMatrix, modelMatrix;
+${sparkShape}
+void main() {
+  vec4 v = viewMatrix * modelMatrix * vec4(sparkPoint(), 1.);
+  gl_Position = projectionMatrix * v;
+  sparkSize(-v.z);
 }`;
 
 export const sparkFragment = /* glsl */ `
@@ -274,11 +302,10 @@ out vec4 o;
 uniform sampler2D tMap, tBloom0, tBloom1, tBloom2;
 uniform vec3 uCard;
 uniform float uTime;
+${FILM}
 void main() {
   vec3 c = texture(tMap, v).rgb + texture(tBloom0, v).rgb * .11 + texture(tBloom1, v).rgb * .09 + texture(tBloom2, v).rgb * .11;
-  c *= .85;
-  c = clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.);
-  c = mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
+  c = film(c);
   float grain = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 61., vec2(12.9898, 78.233))) * 43758.5453);
   o = vec4(sqrt(uCard * uCard + c * c * (1. - uCard * uCard)) + (grain - .5) / 255., 1.);
 }`;

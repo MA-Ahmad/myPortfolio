@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { COLOURS, COLS, ROWS, SHEETS, backFragment, blurFragment, clothFragment, clothVertex, coverVertex, filmFragment, halveFragment, litFragment, litVertex, maskFragment, sparkFragment, sparkVertex } from './shaders';
+import { SEED, SQUARES, START, TAIL, TILE, FACE, STEP, WIDE, buildCloth, buildSparks, frameOf, squareAt, squareSlab, tileSlab } from './cloth';
+import { COLOURS, backFragment, blurFragment, clothFragment, clothVertex, coverVertex, filmFragment, halveFragment, litFragment, litVertex, maskFragment, sparkFragment, sparkVertex } from './shaders';
 
 /**
  * The product card's picture: Nuqty's logo as a solid tile, and a glowing cloth that runs round it
@@ -7,150 +8,27 @@ import { COLOURS, COLS, ROWS, SHEETS, backFragment, blurFragment, clothFragment,
  * round them follows from that); the picture itself; then bloom and film.
  */
 
-/** The moment the picture begins at, and the one the posters in `public/nuqty/` show. */
-const START = 5.3;
-const SEED = 1.3;
 const DISTANCE = 8.6;
 /** The card's own colour, `#0b0b0d`. */
 const CARD = new THREE.Vector3(11, 11, 13).divideScalar(255);
 
-/** The logo's squares: column, row, colour. */
-const SQUARES: [number, number, string][] = [
-  [2, 0, '#3f9fd0'],
-  [3, 0, '#8b6cf5'],
-  [2, 1, '#9a50e8'],
-  [3, 1, '#5a5fdc'],
-  [0, 3, '#3f92d8'],
-  [0, 4, '#4488dc'],
-  [0, 5, '#5f5fd8'],
-  [0, 6, '#3a8fb4'],
-  [1, 6, '#b455e0'],
-  [2, 6, '#ff70e0'],
-  [3, 6, '#ffa848'],
-  [4, 6, '#ff9a5a'],
-  [5, 6, '#efcf48'],
-  [5, 5, '#efcf58'],
-  [5, 4, '#ffcf8c']
-];
-const TILE = 1.06;
-
-/** The cloth's path, its loose end first: over the words, down, then once round the tile. */
-const PATH = [
-  [-2.75, 0.95, -0.6],
-  [-2.85, 0.62, -0.4],
-  [-2.5, 0.36, -0.1],
-  [-1.95, 0.42, 0.1],
-  [-1.42, 0.3, 0.25],
-  [-1.08, -0.2, 0.4],
-  ...Array.from({ length: 12 }, (_, i) => {
-    const a = 2.4 - (3.9 * i) / 11;
-    return [Math.cos(a) * 0.8, -0.29 - Math.sin(a) * 0.3, Math.sin(a) * 0.6];
-  })
-].map(([x, y, z]) => new THREE.Vector3(x, y, z));
-
 type Uniforms = Record<string, THREE.IUniform>;
-
-function rounded(size: number, radius: number) {
-  const shape = new THREE.Shape();
-  const [a, b] = [size / 2, size / 2 - radius];
-  shape.moveTo(-b, -a);
-  shape.lineTo(b, -a);
-  shape.absarc(b, -b, radius, -Math.PI / 2, 0);
-  shape.lineTo(a, b);
-  shape.absarc(b, b, radius, 0, Math.PI / 2);
-  shape.lineTo(-b, a);
-  shape.absarc(-b, b, radius, Math.PI / 2, Math.PI);
-  shape.lineTo(-a, -b);
-  shape.absarc(-b, -b, radius, Math.PI, Math.PI * 1.5);
-  return shape;
-}
-
-function slab(size: number, radius: number, depth: number, bevel: number, curveSegments: number) {
-  const geometry = new THREE.ExtrudeGeometry(rounded(size, radius), { depth, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 6, curveSegments });
-  return geometry.translate(0, 0, -depth / 2);
-}
 
 function buildLogo() {
   const logo = new THREE.Group();
-  const step = TILE * 0.109;
-  const face = TILE * 0.063;
-  logo.add(new THREE.Mesh(slab(TILE, TILE * 0.225, TILE * 0.09, TILE * 0.018, 24), new THREE.MeshPhysicalMaterial({ color: 0x0a0a0d, roughness: 0.38, metalness: 0.2, clearcoat: 0.7, clearcoatRoughness: 0.34 })));
-  const square = slab(step * 0.9, step * 0.14, step * 0.34, step * 0.07, 6);
+  logo.add(new THREE.Mesh(tileSlab(), new THREE.MeshPhysicalMaterial({ color: 0x0a0a0d, roughness: 0.38, metalness: 0.2, clearcoat: 0.7, clearcoatRoughness: 0.34 })));
+  const square = squareSlab();
   for (const [column, row, color] of SQUARES) {
     const mesh = new THREE.Mesh(square, new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, clearcoat: 0.6, emissive: color, emissiveIntensity: 0.55 }));
-    mesh.position.set((column - 2.5) * step, (3.15 - row) * step, face + step * 0.25);
+    mesh.position.set(...squareAt(column, row));
     logo.add(mesh);
   }
   // The faint grid of dots the logo is drawn on.
   const dots: number[] = [];
-  for (let i = -3.5; i < 4; i++) for (let j = -3.35; j < 4; j++) dots.push(i * step, j * step, face + 0.002);
+  for (let i = -3.5; i < 4; i++) for (let j = -3.35; j < 4; j++) dots.push(i * STEP, j * STEP, FACE + 0.002);
   const grid = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(dots, 3));
   logo.add(new THREE.Points(grid, new THREE.PointsMaterial({ color: 0x1c1c22, size: TILE * 0.01 })));
   return logo;
-}
-
-/** The path as a texture: where each row is, which way is across it and which way is out, carried along without twisting. */
-function buildPath(points: THREE.Vector3[]) {
-  const n = points.length;
-  const data = new Float32Array(n * 3 * 4);
-  const along = points.map((_, i) => points[Math.min(n - 1, i + 1)].clone().sub(points[Math.max(0, i - 1)]).normalize());
-  const square = (v: THREE.Vector3, to: THREE.Vector3) => v.addScaledVector(to, -v.dot(to)).normalize();
-  const from = Math.round(0.66 * ROWS);
-  const across: THREE.Vector3[] = [];
-  across[from] = square(new THREE.Vector3(0, 1, 0.2), along[from]);
-  for (let i = from + 1; i < n; i++) across[i] = square(across[i - 1].clone(), along[i]);
-  for (let i = from - 1; i >= 0; i--) across[i] = square(across[i + 1].clone(), along[i]);
-  const out = new THREE.Vector3();
-  for (let i = 0; i < n; i++) {
-    points[i].toArray(data, i * 4);
-    across[i].toArray(data, (n + i) * 4);
-    out.crossVectors(along[i], across[i]).toArray(data, (2 * n + i) * 4);
-  }
-  const texture = new THREE.DataTexture(data, n, 3, THREE.RGBAFormat, THREE.FloatType);
-  texture.needsUpdate = true;
-  return texture;
-}
-
-/** The cloth's grid. What runs behind the tile is drawn first, then what runs in front, each stretch whole and in order. */
-function buildCloth(points: THREE.Vector3[]) {
-  const stretches: number[][] = [];
-  for (const front of [false, true]) {
-    let stretch: number[] | null = null;
-    for (let i = 0; i < ROWS; i++) {
-      if (points[i].z > 0 !== front) {
-        stretch = null;
-        continue;
-      }
-      if (!stretch) stretches.push((stretch = []));
-      stretch.push(i);
-    }
-  }
-  const position: number[] = [];
-  const index: number[] = [];
-  const row = COLS + 1;
-  for (let k = 0; k < SHEETS; k++) for (let i = 0; i <= ROWS; i++) for (let j = 0; j <= COLS; j++) position.push(i, (j / COLS) * 2 - 1, k);
-  for (const stretch of stretches) {
-    for (let k = 0; k < SHEETS; k++) {
-      for (const i of stretch) {
-        for (let j = 0; j < COLS; j++) {
-          const q = (k * (ROWS + 1) + i) * row + j;
-          index.push(q, q + 1, q + row + 1, q, q + row + 1, q + row);
-        }
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  geometry.setIndex(index);
-  return geometry;
-}
-
-function buildSparks(count: number) {
-  let state = 7;
-  const random = () => (state = (state * 16807) % 2147483647) / 2147483647;
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  geometry.setAttribute('seed', new THREE.BufferAttribute(new Float32Array(count * 4).map(random), 4));
-  return geometry;
 }
 
 /** A dark studio with a few soft lamps, for the tile to mirror. */
@@ -244,18 +122,16 @@ export class ClothScene {
     this.scene.environmentIntensity = 1.5;
     this.scene.add(this.turning);
 
-    const curve = new THREE.CatmullRomCurve3(PATH, false, 'centripetal');
-    curve.arcLengthDivisions = 3000;
-    const points = curve.getSpacedPoints(ROWS);
-    this.path = buildPath(points);
+    const { geometry, path, length } = buildCloth();
+    this.path = path;
     this.uniforms = {
       tPath: { value: this.path },
       tNear: { value: this.masks[0][0].texture },
       tWide: { value: this.masks[1][0].texture },
       uTime: { value: START },
-      uWide: { value: 0.17 },
-      uLength: { value: curve.getLength() },
-      uTail: { value: 0.46 },
+      uWide: { value: WIDE },
+      uLength: { value: length },
+      uTail: { value: TAIL },
       uSeed: { value: SEED },
       uScale: { value: 1 },
       uSize: { value: new THREE.Vector2(1, 1) },
@@ -263,7 +139,7 @@ export class ClothScene {
     };
     for (const [name, value] of Object.entries(COLOURS)) this.uniforms[name] = { value: new THREE.Vector3(...value) };
 
-    this.cloth = new THREE.Mesh(buildCloth(points), raw(clothVertex, clothFragment, this.uniforms, 'over'));
+    this.cloth = new THREE.Mesh(geometry, raw(clothVertex, clothFragment, this.uniforms, 'over'));
     this.clothMask = raw(clothVertex, maskFragment, this.uniforms, 'light');
     this.sparks = new THREE.Points(buildSparks(46), raw(sparkVertex, sparkFragment, this.uniforms, 'light'));
     this.cloth.renderOrder = 2;
@@ -336,7 +212,7 @@ export class ClothScene {
     this.blooms.forEach((pair, i) => size(pair, i + Math.max(1, fine)));
 
     // The camera never turns: it slides over to make room for the words.
-    const [x, y, half] = narrow ? [0.06, -0.42, Math.max(1.12 / aspect, 1.3)] : [-0.8, 0, 0.95];
+    const [x, y, half] = frameOf(aspect, narrow);
     this.camera.position.set(x, y, DISTANCE);
     this.camera.fov = (Math.atan(half / DISTANCE) * 360) / Math.PI;
     this.camera.aspect = aspect;
