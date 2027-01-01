@@ -258,7 +258,7 @@ export const logoFragment = /* glsl */ `
     // The lamps stand close, so their light runs across a flat face too.
     vec3 from = normalize(reflect(-toward, n) + vOff * 0.95);
     float light = 0.42 + 0.5 * max(dot(n, normalize(vec3(-0.35, 0.75, 0.6))), 0.0);
-    vec3 c = vColour * (0.55 + light) + lamps(from) * (mix(0.006, 0.018, uHeld) + 0.5 * pow(1.0 - facing, 4.0));
+    vec3 c = vColour * (0.18 + light) + lamps(from) * (mix(0.006, 0.018, uHeld) + 0.5 * pow(1.0 - facing, 4.0));
 
     // The cloth, as so many small lamps along its path.
     vec3 facing_ = normalize(vFacing), sum = vec3(0.0);
