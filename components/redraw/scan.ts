@@ -230,8 +230,9 @@ export function scanPage(root: Element): Scan {
       return;
     }
 
-    // A stack of pictures filling one box (an image under its canvases) is one picture.
-    if (sized && isPictureStack(el, box)) {
+    // A stack of pictures filling one box (an image under its canvases) is one picture, and so is
+    // a box that says it is: its canvas may come later.
+    if (sized && (el.hasAttribute('data-redraw-picture') || isPictureStack(el, box))) {
       push(el, 'media', parent, depth, fixed);
       return;
     }

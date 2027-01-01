@@ -1,6 +1,7 @@
-import { BufferAttribute, BufferGeometry, EdgesGeometry, Euler, Matrix4, Quaternion, Vector3, Vector4 } from 'three';
+import { BufferAttribute, BufferGeometry, Color, Euler, Matrix4, Quaternion, Vector3, Vector4 } from 'three';
+import { SQUARES, squareAt, squareSlab, tileSlab } from 'components/portfolio/nuqty-cloth/cloth';
+import { FILM, ROWS } from 'components/portfolio/nuqty-cloth/shaders';
 import { COMMON, FALLOFF } from './shaders';
-import type { ModelParts } from './build';
 import type { Path, View } from './path';
 
 /**
@@ -21,6 +22,8 @@ const DRAG = 0.0095;
 const STEEP = 1.25;
 /** The card's own hover id for it. */
 export const LOGO_ID = 2000;
+
+const TILE_COLOUR = new Color(0x0a0a0d);
 
 const clamp = (value: number, min = 0, max = 1) => Math.min(max, Math.max(min, value));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -46,11 +49,8 @@ export class Logo {
     uCard: { value: new Vector4() },
     /** 0 on the card, 1 held. */
     uHeld: { value: 0 },
-    uDeep: { value: 1 },
     uSize: { value: 1 }
   };
-  /** How much of its shadow is left on the card. */
-  readonly shadow = { value: 1 };
 
   private size = 1;
   private yaw = 0;
@@ -66,25 +66,28 @@ export class Logo {
   private laid = new Quaternion();
   private scale = new Vector3();
 
-  set({ x, y, z, cy, size }: ModelParts) {
+  set({ x, y, z, cy, size }: { x: number; y: number; z: number; cy: number; size: number }) {
     this.uniforms.uCard.value.set(x, y, z, cy);
     this.size = this.uniforms.uSize.value = size;
   }
 
-  geometry({ position, normal, light }: ModelParts) {
+  /** The tile and its squares in their colours, as one, about its own middle: y up the page, `unit` pixels to a unit. */
+  geometry(unit: number) {
+    const pieces: [BufferGeometry, readonly [number, number, number], Color][] = [[tileSlab(), [0, 0, 0], TILE_COLOUR]];
+    for (const [column, row, colour] of SQUARES) pieces.push([squareSlab(), squareAt(column, row), new Color(colour)]);
+    const [position, normal, colour]: number[][] = [[], [], []];
+    for (const [piece, at, { r, g, b }] of pieces) {
+      const [p, n] = [piece.getAttribute('position'), piece.getAttribute('normal')];
+      for (let i = 0; i < p.count; i++) {
+        position.push((p.getX(i) + at[0]) * unit, (p.getY(i) + at[1]) * unit, (p.getZ(i) + at[2]) * unit);
+        normal.push(n.getX(i), n.getY(i), n.getZ(i));
+        colour.push(r, g, b);
+      }
+      piece.dispose();
+    }
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('light', new BufferAttribute(light, 1));
+    for (const [name, values] of Object.entries({ position, normal, colour })) geometry.setAttribute(name, new BufferAttribute(new Float32Array(values), 3));
     return geometry;
-  }
-
-  edges({ position }: ModelParts) {
-    const solid = new BufferGeometry();
-    solid.setAttribute('position', new BufferAttribute(position, 3));
-    const edges = new EdgesGeometry(solid, 40);
-    solid.dispose();
-    return edges;
   }
 
   pickUp(on: boolean) {
@@ -135,8 +138,6 @@ export class Logo {
   update(path: Path, middle: number, view: View, dt: number, reduced: boolean, lean: { x: number; y: number }) {
     const aim = this.held ? 1 : 0;
     this.up = reduced ? aim : clamp(this.up + (this.held ? dt / RISE_MS : -dt / FALL_MS));
-    this.shadow.value = 1 - clamp(this.up / 0.3);
-    if (!this.up) return;
     // Scrolling on puts it back.
     if (this.held && Math.abs(window.scrollY - this.from) > view.height * 0.22) this.pickUp(false);
 
@@ -152,7 +153,7 @@ export class Logo {
     if (!this.grip) this.time += dt;
     const sway = reduced ? 0 : Math.sin(this.time / 1700) * 0.09;
 
-    const { uPose, uLaid, uCard, uHeld, uDeep } = this.uniforms;
+    const { uPose, uLaid, uCard, uHeld } = this.uniforms;
     const { x, y, z, w } = uCard.value;
     const [moved, spun] = [glide(this.up), glide((this.up - 0.06) / 0.94)];
 
@@ -185,49 +186,64 @@ export class Logo {
     const big = mix(1, spot.width / shrink / this.size, moved);
     uPose.value.compose(this.place, this.turn, this.scale.set(big, big, big));
     uHeld.value = moved;
-    uDeep.value = mix(rise, 1, moved);
   }
 }
 
 export const logoVertex = /* glsl */ `${COMMON}
   in vec3 position;
   in vec3 normal;
-  in float light;
+  in vec3 colour;
   uniform mat4 uPose;
   uniform mat4 uLaid;
   uniform vec4 uCard;
   uniform float uHeld;
-  uniform float uDeep;
+  uniform float uSize;
+  uniform float uUnit;
   out vec3 vNormal;
   out vec3 vSeen;
-  out float vLight;
-  uniform float uSize;
+  out vec3 vColour;
   out vec3 vOff;
+  out vec3 vAt;
+  out vec3 vFacing;
   void main() {
     float up = rise(uCard.w, 0.5);
     float over = hovered(${LOGO_ID.toFixed(1)});
     vec3 lies = bend(uCard.x + position.x, uCard.y - position.y - uScroll, (uCard.z + position.z) * up + over * HOVER);
     vec3 flat_ = (uLaid * vec4(position.xy, position.z * up, 1.0)).xyz;
-    vec3 at = (uPose * vec4(position.xy, position.z * uDeep, 1.0)).xyz + (lies - flat_) * (1.0 - uHeld);
+    vec3 at = (uPose * vec4(position.xy, position.z * mix(up, 1.0, uHeld), 1.0)).xyz + (lies - flat_) * (1.0 - uHeld);
     vec4 seen = modelViewMatrix * vec4(at, 1.0);
+    mat3 turn = mat3(modelViewMatrix) * mat3(uPose);
     vSeen = seen.xyz;
-    vNormal = mat3(modelViewMatrix) * mat3(uPose) * normal;
-    vOff = mat3(modelViewMatrix) * normalize(mat3(uPose)[0]) * position.x / uSize + mat3(modelViewMatrix) * normalize(mat3(uPose)[1]) * position.y / uSize;
-    vLight = light * (1.0 + 0.16 * over);
+    vNormal = turn * normal;
+    vOff = (normalize(turn[0]) * position.x + normalize(turn[1]) * position.y) / uSize;
+    vColour = colour * (1.0 + 0.16 * over);
+    vAt = position / uUnit;
+    vFacing = normal;
     gl_Position = projectionMatrix * seen;
   }
 `;
 
-/** On the card it is the plain dark piece it was; held up it is metal, in a room with a few soft lamps. */
+/**
+ * A black glossy tile with its squares in their colours, in a room with a few soft lamps. On its card
+ * the cloth round it lights it too; held up, a little of that light stays along its edges.
+ */
 export const logoFragment = /* glsl */ `
   precision highp float;
+  precision highp int;
   uniform float uHeld;
+  uniform float uTime;
+  uniform float uLength;
+  uniform sampler2D tPath;
+  uniform vec3 uA, uB, uC, uRim;
   in vec3 vNormal;
   in vec3 vSeen;
-  in float vLight;
+  in vec3 vColour;
   in vec3 vOff;
+  in vec3 vAt;
+  in vec3 vFacing;
   out vec4 color;
   ${FALLOFF}
+  ${FILM}
   float lamps(vec3 r) {
     float above = smoothstep(0.3, 0.95, r.y);
     float left = exp(-pow((r.x + 0.62) / 0.3, 2.0)) * smoothstep(-1.0, 0.1, r.y);
@@ -241,18 +257,23 @@ export const logoFragment = /* glsl */ `
     float facing = max(dot(n, toward), 0.0);
     // The lamps stand close, so their light runs across a flat face too.
     vec3 from = normalize(reflect(-toward, n) + vOff * 0.95);
-    float metal = 0.075 + 0.72 * lamps(from) + 0.035 * n.y + 0.22 * pow(1.0 - facing, 4.0);
-    float held = smoothstep(0.05, 0.75, uHeld);
-    float grey = mix(0.985 * vLight * falloff(), metal, held);
-    color = vec4(vec3(grey, grey, grey * mix(1.0, 1.05, held)), 1.0);
-  }
-`;
+    float light = 0.42 + 0.5 * max(dot(n, normalize(vec3(-0.35, 0.75, 0.6))), 0.0);
+    vec3 c = vColour * (0.18 + light) + lamps(from) * (mix(0.006, 0.018, uHeld) + 0.5 * pow(1.0 - facing, 4.0));
 
-export const logoEdgeFragment = /* glsl */ `
-  precision highp float;
-  uniform float uHeld;
-  out vec4 color;
-  void main() {
-    color = vec4(vec3(1.0), 0.3 * smoothstep(0.25, 0.9, uHeld));
+    // The cloth, as so many small lamps along its path.
+    vec3 facing_ = normalize(vFacing), sum = vec3(0.0);
+    float closest = 9.0;
+    for (int i = 0; i < 26; i++) {
+      float f = 0.28 + float(i) * 0.027;
+      vec3 d = texelFetch(tPath, ivec2(int(f * ${ROWS}.0), 0), 0).xyz - vAt;
+      float r2 = dot(d, d), m = 0.5 + 0.5 * sin(f * uLength * 1.15 - uTime * 0.22);
+      closest = min(closest, r2);
+      sum += (m < 0.5 ? mix(uA, uB, m * 2.0) : mix(uB, uC, m * 2.0 - 1.0)) * (0.25 + 0.75 * max(0.0, dot(facing_, d) / sqrt(r2))) / (r2 * 16.0 + 0.9);
+    }
+    float side = 1.0 - smoothstep(0.2, 0.9, facing_.z);
+    vec3 thrown = sum * 0.004 + uRim * 0.2 * side * exp(-closest * 3.0);
+    vec3 kept = uRim * 0.35 * pow(1.0 - facing, 3.0);
+    c += mix(thrown, kept, uHeld);
+    color = vec4(film(c) * mix(falloff(), 1.0, uHeld), 1.0);
   }
 `;

@@ -61,7 +61,7 @@ export type Scan = {
 /** What stands up, and how far. Earlier rules win; a rule's pieces may sit on another's. */
 const RISES: [kind: string, selector: string, lift: number][] = [
   ['avatar', '[data-spider-avatar]', 8],
-  ['card', '#product .rounded-xl.grid', 7],
+  ['card', '#product .rounded-xl.relative', 7],
   ['button', '#product a.rounded-lg', 5],
   ['cover', '#blocks li .rounded-xl.overflow-hidden', 6],
   ['social', '[data-preview-group] a', 5],
@@ -78,7 +78,7 @@ const TITLES: [selector: string, lift: number][] = [
 
 /** Drawn as real solids instead, or not part of the page. */
 const SKIP =
-  'script,style,template,noscript,canvas,model-viewer,iframe,video,.sr-only,[data-redraw-skip],[data-redraw-rails],.guide-rails';
+  'script,style,template,noscript,canvas,model-viewer,iframe,video,[data-product-picture],.sr-only,[data-redraw-skip],[data-redraw-rails],.guide-rails';
 
 const clear = (color: string) => !color || color === 'transparent' || /[,/]\s*0(\.0+)?\)$/.test(color);
 
@@ -336,8 +336,8 @@ function scan(): Scan | null {
       return box.h > 0 && years ? [{ y: box.y + box.h / 2, years }] : [];
     }),
     mark: find('main figure svg'),
-    // The product's film is not painted: its logo stands there as a model.
-    logo: find('#product video')
+    // The product's picture is not painted: its logo and cloth stand there as solid things.
+    logo: find('#product [data-product-logo]')
   };
 }
 
@@ -453,7 +453,7 @@ function readSections(scope: Element, boxOf: BoxOf, solidOf: Map<Element, Solid>
   }
   const NAMES = { product: 'Product', blocks: 'Blocks', stack: 'Stack', experience: 'Experience', education: 'Education', projects: 'Projects' };
   const PICKS: Record<string, string> = {
-    product: '#product .rounded-xl.grid',
+    product: '#product .rounded-xl.relative',
     blocks: '#blocks li .rounded-xl.overflow-hidden',
     stack: '#stack [id^="stack-"]',
     experience: '#experience [data-slot="icon-tile"]',
