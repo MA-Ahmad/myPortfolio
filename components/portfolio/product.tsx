@@ -33,7 +33,7 @@ export function Product() {
                 href={PRODUCT.url}
                 target="_blank"
                 rel="noopener"
-                className="pointer-events-auto mt-5 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-sm font-medium text-black no-underline transition-[background-color,transform] duration-150 ease-out hover:bg-[#e4e4e7] active:scale-[0.97]"
+                className="pointer-events-auto mt-5 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-sm font-medium text-black no-underline transition-[background-color,transform] duration-150 ease-out hover:bg-[#e4e4e7] hover:text-black active:scale-[0.97]"
               >
                 Try {PRODUCT.name}
               </a>
